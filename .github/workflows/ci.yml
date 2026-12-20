@@ -47,6 +47,57 @@ jobs:
         shell: bash
         run: cargo run -q -p pongate -- validate examples/*.pg
 
+  databases:
+    name: Bancos (PostgreSQL, MySQL, MongoDB)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: pongate
+          POSTGRES_DB: pongate
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: pongate
+          MYSQL_DATABASE: pongate
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -ppongate"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mongodb:
+        image: mongo:7
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PONGATE_TEST_POSTGRES: postgres://postgres:pongate@127.0.0.1:5432/pongate
+      PONGATE_TEST_MYSQL: mysql://root:pongate@127.0.0.1:3306/pongate
+      PONGATE_TEST_MONGODB: mongodb://127.0.0.1:27017/pongate_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-db-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-db-
+
+      - name: Testes do store e do inventário nos quatro bancos
+        run: cargo test -p pongate-store -p pongate-inventory --all-features
+
   msrv:
     name: MSRV (Rust 1.89)
     runs-on: ubuntu-latest
@@ -109,3 +160,4 @@ jobs:
         run: |
           ./target/release/pongate --version
           ./target/release/pongate validate examples/*.pg
+          ./target/release/pongate databases

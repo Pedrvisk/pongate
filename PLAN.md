@@ -27,7 +27,7 @@ pongate/
 │   ├── pongate-template/      # variáveis e templates ({{ var }}), filtros
 │   ├── pongate-engine/        # executor: roda o AST nos dispositivos
 │   ├── pongate-inventory/     # equipamentos, grupos, credenciais (cofre)
-│   ├── pongate-store/         # persistência (SQLite padrão, Postgres opcional)
+│   ├── pongate-store/         # trait Store + SQLite (padrão), PostgreSQL, MySQL/MariaDB, MongoDB
 │   ├── pongate-scheduler/     # cron, fila de jobs, histórico
 │   ├── pongate-api/           # API REST (axum) + OpenAPI
 │   ├── transports/
@@ -49,6 +49,8 @@ Regras de dependência (de baixo para cima, sem ciclos):
 - `engine` depende de `core`, `script`, `template` e dos transports por
   *feature flags* (`ssh`, `telnet`, `netconf`, `snmp`), assim dá para compilar
   só o que precisa.
+- `store` só depende de crates externos; `inventory` depende de `core` e
+  `store`.
 - `api` e `scheduler` dependem de `engine`, `inventory` e `store`.
 - `plugin-host` depende de `core` e expõe um `Registry` que o `engine`, a
   `api` e o `scheduler` consultam. Os protocolos nativos se registram no mesmo
@@ -132,14 +134,43 @@ variáveis. Assim não inventamos uma linguagem de programação dentro das tags
 
 ## 4. Inventário e credenciais
 
-- `Device { id, name, host, port, platform, groups, tags, vars }`
-- `Credential { id, kind: Password | Key | SnmpV2(community) | SnmpV3{...}, ... }`
-- Associação por dispositivo ou por grupo, com herança (grupo → dispositivo).
+- `Device { name, host, platform, ports, groups, tags, vars }` + credencial
+  própria opcional (por nome).
+- `Group { name, description, credential, vars }`.
+- `Credential { name, kind: Password | Key | SnmpCommunity | SnmpV3{...} }`
+- Herança grupo → equipamento: variáveis dos grupos na ordem da lista (o
+  último vence), variáveis do equipamento vencem as dos grupos; credencial
+  do equipamento ou do primeiro grupo que tiver uma.
 - `platform` escolhe o driver (`cisco_ios`, `huawei_vrp`, `juniper_junos`,
   `mikrotik_routeros`, `generic` ...).
-- Segredos cifrados em repouso (AES-256-GCM / `age`), chave mestra fora do
-  banco (env var ou arquivo). Nunca aparecem em logs nem na API.
-- Import/export em YAML para versionar o inventário em git.
+- Segredos cifrados em repouso com AES-256-GCM: nonce aleatório por valor,
+  formato versionado (`1 || nonce || cifrado`) e o nome da credencial como
+  dado associado. Chave mestra de 256 bits fora do banco (arquivo 0600 ou
+  `PONGATE_MASTER_KEY`), com um valor de verificação no banco para recusar
+  chave errada. Nunca aparecem em logs, no export nem na API.
+- As referências (grupo de um equipamento, credencial de um grupo) são
+  conferidas no `pongate-inventory`, não por chave estrangeira, para valer
+  igual em todos os bancos.
+- Import/export em YAML (sem segredos) para versionar o inventário em git.
+
+### 4.1 Bancos de dados
+
+`pongate-store` define a trait `Store`: registros JSON identificados por
+nome dentro de uma coleção (`devices`, `groups`, `credentials`, `meta`, e
+depois `runs`, `schedules`, dados de plugins). Toda regra de negócio fica
+acima dela, então qualquer banco que guarde um documento por chave serve.
+
+| Banco | Implementação | Feature |
+| --- | --- | --- |
+| SQLite (padrão) | `rusqlite` com SQLite embutido, arquivo local em WAL | `sqlite` |
+| PostgreSQL | `sqlx` + rustls | `postgres` |
+| MySQL / MariaDB | `sqlx` + rustls, nomes com `utf8mb4_bin` | `mysql` |
+| MongoDB | driver oficial `mongodb`, documento nativo | `mongodb` |
+
+SQL usa uma tabela `pongate_records (collection, name, data)`; o MongoDB usa
+uma coleção `pongate_<coleção>` com o nome em `_id`. O banco é escolhido
+pela URL (`--db`/`PONGATE_DB`). A mesma bateria de testes roda nos quatro
+(SQLite sempre; os outros no CI com serviços reais).
 
 ## 5. Drivers de fabricante (SSH/Telnet)
 
@@ -257,7 +288,8 @@ url = { type = "string", required = true }
 | Lógica embutida | `rhai` |
 | Plugins | `wasmtime` (Component Model, WIT) |
 | API | `axum` + `utoipa` |
-| Banco | `sqlx` (SQLite / Postgres) |
+| Banco | `rusqlite` (SQLite), `sqlx` (PostgreSQL / MySQL) e `mongodb` |
+| Cofre | `aes-gcm` (AES-256-GCM), `zeroize` |
 | Cron | `croner` |
 | CLI | `clap` |
 | Logs | `tracing` |
@@ -269,7 +301,8 @@ url = { type = "string", required = true }
    script com testes de snapshot.
 2. ✅ **SSH CLI**: `pongate-ssh` + drivers `generic` e `cisco_ios`; `pongate run
    script.pg --host x` funcionando com variáveis.
-3. **Inventário e cofre**: SQLite, CRUD, credenciais cifradas, grupos.
+3. ✅ **Inventário e cofre**: CRUD, grupos com herança, credenciais
+   cifradas, import/export YAML; SQLite, PostgreSQL, MySQL/MariaDB e MongoDB.
 4. **Engine paralelo**: muitos dispositivos, `if/for/set`, `on_error`, relatório.
 5. **NETCONF** e **SNMP**.
 6. **Telnet** e mais drivers (Huawei, Juniper, MikroTik).

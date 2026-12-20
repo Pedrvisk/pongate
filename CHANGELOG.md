@@ -5,6 +5,45 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+### Adicionado
+
+- `pongate-store`: camada de persistência com a trait `Store` e quatro
+  bancos, cada um atrás de uma feature: SQLite (padrão, arquivo local via
+  `rusqlite` com o SQLite embutido), PostgreSQL e MySQL/MariaDB (`sqlx`) e
+  MongoDB (driver oficial). O banco é escolhido pela URL
+  (`--db` ou `PONGATE_DB`); um caminho sem esquema é um arquivo SQLite.
+  Senhas na URL são mascaradas em mensagens.
+- `pongate-inventory`: equipamentos, grupos e credenciais sobre qualquer
+  banco. Grupos passam credencial e variáveis para os membros (o último
+  grupo vence, as variáveis do equipamento vencem as dos grupos).
+  Referências conferidas: grupo ou credencial em uso não pode ser removido.
+- Cofre de credenciais: segredos cifrados com AES-256-GCM, nonce aleatório
+  por valor e amarrados ao nome da credencial. A chave mestra fica fora do
+  banco (arquivo `master.key` com permissão 0600 ou variável
+  `PONGATE_MASTER_KEY`) e uma chave diferente da original é recusada.
+- Import/export do inventário em YAML, sem segredos
+  (`examples/inventory.yaml`).
+- CLI: `pongate vault init|status`, `pongate credential add|list|show|remove`
+  (segredos só por variável de ambiente ou digitados sem eco),
+  `pongate group add|edit|list|show|remove`,
+  `pongate device add|edit|list|show|remove`,
+  `pongate inventory import|export` e `pongate databases`.
+- `pongate run script.pg --device sw01`: dados, variáveis herdadas e
+  credencial vêm do inventário (`device.vars.*` no script). `--credential`
+  usa uma credencial do cofre também com `--host`.
+- CI com PostgreSQL, MySQL e MongoDB reais rodando a mesma bateria de
+  testes do SQLite.
+- `.cargo/audit.toml` ignora o RUSTSEC-2023-0071 (`rsa`, sem correção),
+  que só entra pelo login do `sqlx-mysql` sem TLS.
+
+### Alterado
+
+- Erros da CLI saem como `erro: ...`.
+- `pongate run`: `--host` deixou de ser obrigatório (use `--host` ou
+  `--device`); `-u` só é exigido sem `--device`/`--credential`.
+
 ## [0.2.0] - 2026-12-20
 
 ### Adicionado

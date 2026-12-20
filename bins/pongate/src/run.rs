@@ -13,30 +13,41 @@ use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
 use pongate_ssh::{HostKeyPolicy, SshConfig};
 
+use crate::context::StoreArgs;
+
 #[derive(Args)]
 pub struct RunArgs {
     /// Script .pg
     script: PathBuf,
 
-    /// Endereço do equipamento
+    /// Equipamento cadastrado no inventário (dados, variáveis dos grupos e
+    /// credencial vêm de lá)
+    #[arg(short, long, required_unless_present = "host", conflicts_with_all = ["host", "name", "platform", "key"])]
+    device: Option<String>,
+
+    /// Endereço do equipamento, para rodar sem inventário
     #[arg(long)]
-    host: String,
+    host: Option<String>,
 
     /// Nome do equipamento (`device.name` no script). Padrão: o host
     #[arg(long)]
     name: Option<String>,
 
-    /// Driver de fabricante (veja `pongate drivers`)
-    #[arg(long, default_value = "generic")]
-    platform: String,
+    /// Driver de fabricante (veja `pongate drivers`). Padrão: generic
+    #[arg(long)]
+    platform: Option<String>,
 
-    /// Porta SSH
-    #[arg(long, default_value_t = 22)]
-    port: u16,
+    /// Porta SSH (padrão 22 ou a do inventário)
+    #[arg(long)]
+    port: Option<u16>,
+
+    /// Credencial do cofre, no lugar da do inventário ou de -u/senha
+    #[arg(long, conflicts_with = "key")]
+    credential: Option<String>,
 
     /// Usuário
     #[arg(short, long, env = "PONGATE_USERNAME")]
-    username: String,
+    username: Option<String>,
 
     /// Senha (prefira a variável de ambiente, que não aparece no `ps`)
     #[arg(long, env = "PONGATE_PASSWORD", hide_env_values = true)]
@@ -106,7 +117,7 @@ pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
     Ok(drivers)
 }
 
-fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
+pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
     let mut vars = Vars::new();
     for item in items {
         let Some((name, value)) = item.split_once('=') else {
@@ -126,17 +137,22 @@ fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
 }
 
 fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
+    let Some(username) = &args.username else {
+        bail!(
+            "informe o usuário (-u ou PONGATE_USERNAME), uma credencial do cofre (--credential) ou use --device"
+        );
+    };
     let kind = if let Some(path) = &args.key {
         let private_key = std::fs::read_to_string(path)
             .with_context(|| format!("não consegui ler a chave {}", path.display()))?;
         CredentialKind::Key {
-            username: args.username.clone(),
+            username: username.clone(),
             private_key: Secret::new(private_key),
             passphrase: args.key_passphrase.as_deref().map(Secret::new),
         }
     } else if let Some(password) = &args.password {
         CredentialKind::Password {
-            username: args.username.clone(),
+            username: username.clone(),
             password: Secret::new(password.as_str()),
             enable: args.enable_password.as_deref().map(Secret::new),
         }
@@ -149,7 +165,55 @@ fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
     })
 }
 
-pub async fn run(args: RunArgs) -> anyhow::Result<ExitCode> {
+/// Equipamento e credencial: do inventário (`--device`) ou da linha de
+/// comando (`--host`).
+async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Credential)> {
+    if let Some(name) = &args.device {
+        let inventory = store.open().await?;
+        let vault = store.vault()?;
+        let (mut device, credential) = match &args.credential {
+            Some(credential) => {
+                let (device, _) = inventory.effective(name).await?;
+                (device, inventory.credential(&vault, credential).await?)
+            }
+            None => {
+                let resolved = inventory.resolve(&vault, name).await?;
+                tracing::debug!(
+                    credential = %resolved.credential.name,
+                    source = %resolved.credential_source,
+                    "credencial do inventário"
+                );
+                (resolved.device, resolved.credential)
+            }
+        };
+        if let Some(port) = args.port {
+            device.ports.insert("ssh".to_owned(), port);
+        }
+        return Ok((device, credential));
+    }
+
+    let host = args.host.clone().unwrap_or_default();
+    let mut device = Device::new(
+        args.name.clone().unwrap_or_else(|| host.clone()),
+        host,
+        args.platform
+            .clone()
+            .unwrap_or_else(|| "generic".to_owned()),
+    );
+    if let Some(port) = args.port {
+        device.ports.insert("ssh".to_owned(), port);
+    }
+    let credential = match &args.credential {
+        Some(name) => {
+            let inventory = store.open().await?;
+            inventory.credential(&store.vault()?, name).await?
+        }
+        None => credential(args)?,
+    };
+    Ok((device, credential))
+}
+
+pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let source = std::fs::read_to_string(&args.script)
         .with_context(|| format!("não consegui ler {}", args.script.display()))?;
     let script = pongate_script::parse(&source).map_err(|e| {
@@ -162,11 +226,12 @@ pub async fn run(args: RunArgs) -> anyhow::Result<ExitCode> {
         )
     })?;
 
+    let (device, credential) = target(&args, store).await?;
     let drivers = load_drivers(args.drivers_dir.as_deref())?;
-    if drivers.get(&args.platform).is_none() {
+    if drivers.get(&device.platform).is_none() {
         bail!(
             "plataforma desconhecida `{}` (disponíveis: {})",
-            args.platform,
+            device.platform,
             drivers.names().collect::<Vec<_>>().join(", ")
         );
     }
@@ -182,16 +247,9 @@ pub async fn run(args: RunArgs) -> anyhow::Result<ExitCode> {
         (None, HostKeyMode::AcceptAny) => HostKeyPolicy::AcceptAny,
     };
 
-    let mut device = Device::new(
-        args.name.clone().unwrap_or_else(|| args.host.clone()),
-        args.host.clone(),
-        args.platform.clone(),
-    );
-    device.ports.insert("ssh".to_owned(), args.port);
-
     let input = RunInput {
         device,
-        credential: credential(&args)?,
+        credential,
         vars: parse_vars(&args.vars)?,
     };
     let engine = Engine::new(

@@ -7,20 +7,32 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["sqlite", "postgres", "mysql", "mongodb"]
+sqlite = ["pongate-inventory/sqlite", "pongate-store/sqlite"]
+postgres = ["pongate-inventory/postgres", "pongate-store/postgres"]
+mysql = ["pongate-inventory/mysql", "pongate-store/mysql"]
+mongodb = ["pongate-inventory/mongodb", "pongate-store/mongodb"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+dirs.workspace = true
 pongate-core.workspace = true
 pongate-drivers.workspace = true
 pongate-engine.workspace = true
+pongate-inventory.workspace = true
 pongate-script.workspace = true
 pongate-ssh.workspace = true
+pongate-store.workspace = true
+rpassword.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 pongate-testkit.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

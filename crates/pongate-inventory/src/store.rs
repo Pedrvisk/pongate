@@ -1,0 +1,504 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use pongate_core::{Credential, CredentialKind, Device};
+use pongate_store::{Collection, Record, Store, StoreError};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+use crate::model::check_name;
+use crate::{
+    CredentialInfo, DeviceEntry, Group, ImportSummary, InventoryError, InventoryFile, Resolved,
+    Result, Vault,
+};
+
+const KEY_CHECK: &str = "key_check";
+const KEY_CHECK_AAD: &[u8] = b"pongate:meta:key_check";
+const KEY_CHECK_TEXT: &[u8] = b"pongate";
+
+const DEVICE: &str = "equipamento";
+const GROUP: &str = "grupo";
+const CREDENTIAL: &str = "credencial";
+
+/// Inventário de equipamentos, grupos e credenciais sobre qualquer
+/// [`Store`].
+///
+/// As referências (grupo de um equipamento, credencial de um grupo) são
+/// conferidas aqui, não no banco, para funcionar igual em todos eles.
+pub struct Inventory {
+    store: Box<dyn Store>,
+}
+
+fn credential_aad(name: &str) -> Vec<u8> {
+    format!("pongate:credential:{name}").into_bytes()
+}
+
+fn kind_name(kind: &CredentialKind) -> &'static str {
+    match kind {
+        CredentialKind::Password { .. } => "password",
+        CredentialKind::Key { .. } => "key",
+        CredentialKind::SnmpCommunity { .. } => "snmp_community",
+        CredentialKind::SnmpV3 { .. } => "snmp_v3",
+    }
+}
+
+fn decode<T: DeserializeOwned>(collection: Collection, record: Record) -> Result<T> {
+    serde_json::from_value(record.data).map_err(|e| {
+        InventoryError::Corrupt(format!("{}/{}: {e}", collection.as_str(), record.name))
+    })
+}
+
+fn encode<T: Serialize>(name: &str, value: &T) -> Result<Record> {
+    let data =
+        serde_json::to_value(value).map_err(|e| InventoryError::Corrupt(format!("{name}: {e}")))?;
+    Ok(Record::new(name, data))
+}
+
+fn sealed_field(record: &Record) -> Result<Vec<u8>> {
+    record
+        .data
+        .get("sealed")
+        .and_then(Value::as_str)
+        .and_then(|s| BASE64.decode(s).ok())
+        .ok_or_else(|| InventoryError::Corrupt(format!("credencial {}", record.name)))
+}
+
+impl Inventory {
+    /// Abre o inventário no banco da URL (veja [`pongate_store::connect`]).
+    pub async fn connect(url: &str) -> Result<Self> {
+        Ok(Self::from_store(pongate_store::connect(url).await?))
+    }
+
+    pub fn from_store(store: Box<dyn Store>) -> Self {
+        Self { store }
+    }
+
+    /// Nome do banco em uso.
+    pub fn backend(&self) -> &'static str {
+        self.store.backend()
+    }
+
+    async fn get<T: DeserializeOwned>(
+        &self,
+        collection: Collection,
+        kind: &'static str,
+        name: &str,
+    ) -> Result<T> {
+        match self.store.get(collection, name).await? {
+            Some(record) => decode(collection, record),
+            None => Err(InventoryError::NotFound {
+                kind,
+                name: name.to_owned(),
+            }),
+        }
+    }
+
+    async fn exists(&self, collection: Collection, name: &str) -> Result<bool> {
+        Ok(self.store.get(collection, name).await?.is_some())
+    }
+
+    async fn list<T: DeserializeOwned>(&self, collection: Collection) -> Result<Vec<T>> {
+        self.store
+            .list(collection)
+            .await?
+            .into_iter()
+            .map(|r| decode(collection, r))
+            .collect()
+    }
+
+    /// Grava o registro. `create_only` falha se ele já existir; senão cria ou
+    /// substitui. Devolve `true` quando criou.
+    async fn write(
+        &self,
+        collection: Collection,
+        kind: &'static str,
+        record: Record,
+        create_only: bool,
+    ) -> Result<bool> {
+        if !create_only && self.store.update(collection, &record).await? {
+            return Ok(false);
+        }
+        match self.store.insert(collection, &record).await {
+            Ok(()) => Ok(true),
+            Err(StoreError::Duplicate { name, .. }) => {
+                Err(InventoryError::AlreadyExists { kind, name })
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn remove(&self, collection: Collection, kind: &'static str, name: &str) -> Result<()> {
+        if self.store.delete(collection, name).await? {
+            Ok(())
+        } else {
+            Err(InventoryError::NotFound {
+                kind,
+                name: name.to_owned(),
+            })
+        }
+    }
+
+    async fn check_credential_ref(&self, credential: Option<&str>) -> Result<()> {
+        if let Some(name) = credential
+            && !self.exists(Collection::Credentials, name).await?
+        {
+            return Err(InventoryError::NotFound {
+                kind: CREDENTIAL,
+                name: name.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    // ---- equipamentos ----------------------------------------------------
+
+    async fn check_device(
+        &self,
+        entry: &DeviceEntry,
+        known_groups: &BTreeSet<String>,
+    ) -> Result<()> {
+        let device = &entry.device;
+        check_name(&device.name)?;
+        if device.host.trim().is_empty() {
+            return Err(InventoryError::Corrupt(format!(
+                "o equipamento `{}` está sem host",
+                device.name
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        for group in &device.groups {
+            if !seen.insert(group) {
+                return Err(InventoryError::Corrupt(format!(
+                    "o grupo `{group}` aparece duas vezes em `{}`",
+                    device.name
+                )));
+            }
+            if !known_groups.contains(group) && !self.exists(Collection::Groups, group).await? {
+                return Err(InventoryError::NotFound {
+                    kind: GROUP,
+                    name: group.clone(),
+                });
+            }
+        }
+        self.check_credential_ref(entry.credential.as_deref()).await
+    }
+
+    /// Cadastra um equipamento novo.
+    pub async fn add_device(&self, entry: &DeviceEntry) -> Result<()> {
+        self.check_device(entry, &BTreeSet::new()).await?;
+        let record = encode(&entry.device.name, entry)?;
+        self.write(Collection::Devices, DEVICE, record, true)
+            .await?;
+        Ok(())
+    }
+
+    /// Cria ou substitui um equipamento. Devolve `true` quando criou.
+    pub async fn save_device(&self, entry: &DeviceEntry) -> Result<bool> {
+        self.check_device(entry, &BTreeSet::new()).await?;
+        let record = encode(&entry.device.name, entry)?;
+        self.write(Collection::Devices, DEVICE, record, false).await
+    }
+
+    pub async fn device(&self, name: &str) -> Result<DeviceEntry> {
+        self.get(Collection::Devices, DEVICE, name).await
+    }
+
+    /// Todos os equipamentos, ordenados por nome.
+    pub async fn devices(&self) -> Result<Vec<DeviceEntry>> {
+        self.list(Collection::Devices).await
+    }
+
+    pub async fn remove_device(&self, name: &str) -> Result<()> {
+        self.remove(Collection::Devices, DEVICE, name).await
+    }
+
+    // ---- grupos ----------------------------------------------------------
+
+    async fn check_group(&self, group: &Group) -> Result<()> {
+        check_name(&group.name)?;
+        self.check_credential_ref(group.credential.as_deref()).await
+    }
+
+    pub async fn add_group(&self, group: &Group) -> Result<()> {
+        self.check_group(group).await?;
+        let record = encode(&group.name, group)?;
+        self.write(Collection::Groups, GROUP, record, true).await?;
+        Ok(())
+    }
+
+    /// Cria ou substitui um grupo. Devolve `true` quando criou.
+    pub async fn save_group(&self, group: &Group) -> Result<bool> {
+        self.check_group(group).await?;
+        let record = encode(&group.name, group)?;
+        self.write(Collection::Groups, GROUP, record, false).await
+    }
+
+    pub async fn group(&self, name: &str) -> Result<Group> {
+        self.get(Collection::Groups, GROUP, name).await
+    }
+
+    pub async fn groups(&self) -> Result<Vec<Group>> {
+        self.list(Collection::Groups).await
+    }
+
+    /// Remove um grupo que nenhum equipamento usa.
+    pub async fn remove_group(&self, name: &str) -> Result<()> {
+        let members: Vec<String> = self
+            .devices()
+            .await?
+            .into_iter()
+            .filter(|e| e.device.groups.iter().any(|g| g == name))
+            .map(|e| e.device.name)
+            .collect();
+        if !members.is_empty() {
+            return Err(InventoryError::InUse {
+                kind: GROUP,
+                name: name.to_owned(),
+                by: format!("{} equipamento(s): {}", members.len(), members.join(", ")),
+            });
+        }
+        self.remove(Collection::Groups, GROUP, name).await
+    }
+
+    // ---- credenciais -----------------------------------------------------
+
+    /// Confere se a chave do cofre é a deste inventário. Na primeira vez
+    /// grava a verificação, e a partir daí outra chave é recusada.
+    pub async fn verify_key(&self, vault: &Vault) -> Result<()> {
+        if let Some(record) = self.store.get(Collection::Meta, KEY_CHECK).await? {
+            let sealed = sealed_field(&record)?;
+            let text = vault.open(KEY_CHECK_AAD, &sealed)?;
+            return if text.as_slice() == KEY_CHECK_TEXT {
+                Ok(())
+            } else {
+                Err(InventoryError::WrongKey)
+            };
+        }
+        // Sem verificação gravada mas com credenciais: a chave tem que abrir
+        // uma delas antes de virar a chave oficial.
+        if let Some(record) = self
+            .store
+            .list(Collection::Credentials)
+            .await?
+            .into_iter()
+            .next()
+        {
+            let sealed = sealed_field(&record)?;
+            vault.open(&credential_aad(&record.name), &sealed)?;
+        }
+        let sealed = vault.seal(KEY_CHECK_AAD, KEY_CHECK_TEXT)?;
+        let record = Record::new(KEY_CHECK, json!({ "sealed": BASE64.encode(sealed) }));
+        match self.store.insert(Collection::Meta, &record).await {
+            // Outro processo gravou ao mesmo tempo: confere de novo.
+            Err(StoreError::Duplicate { .. }) => Box::pin(self.verify_key(vault)).await,
+            other => Ok(other?),
+        }
+    }
+
+    async fn write_credential(
+        &self,
+        vault: &Vault,
+        credential: &Credential,
+        create_only: bool,
+    ) -> Result<bool> {
+        check_name(&credential.name)?;
+        self.verify_key(vault).await?;
+        let plain = Zeroizing::new(
+            serde_json::to_vec(&credential.kind)
+                .map_err(|e| InventoryError::Corrupt(format!("credencial: {e}")))?,
+        );
+        let sealed = vault.seal(&credential_aad(&credential.name), &plain)?;
+        let record = Record::new(
+            credential.name.clone(),
+            json!({ "kind": kind_name(&credential.kind), "sealed": BASE64.encode(sealed) }),
+        );
+        self.write(Collection::Credentials, CREDENTIAL, record, create_only)
+            .await
+    }
+
+    /// Guarda uma credencial nova, cifrada.
+    pub async fn add_credential(&self, vault: &Vault, credential: &Credential) -> Result<()> {
+        self.write_credential(vault, credential, true).await?;
+        Ok(())
+    }
+
+    /// Cria ou substitui (ex.: troca de senha). Devolve `true` quando criou.
+    pub async fn save_credential(&self, vault: &Vault, credential: &Credential) -> Result<bool> {
+        self.write_credential(vault, credential, false).await
+    }
+
+    /// Decifra uma credencial.
+    pub async fn credential(&self, vault: &Vault, name: &str) -> Result<Credential> {
+        self.verify_key(vault).await?;
+        let record = self
+            .store
+            .get(Collection::Credentials, name)
+            .await?
+            .ok_or_else(|| InventoryError::NotFound {
+                kind: CREDENTIAL,
+                name: name.to_owned(),
+            })?;
+        let sealed = sealed_field(&record)?;
+        let plain = vault.open(&credential_aad(name), &sealed)?;
+        let kind = serde_json::from_slice(&plain)
+            .map_err(|_| InventoryError::Corrupt(format!("credencial {name}")))?;
+        Ok(Credential {
+            name: name.to_owned(),
+            kind,
+        })
+    }
+
+    /// Lista as credenciais sem decifrar nada.
+    pub async fn credentials(&self) -> Result<Vec<CredentialInfo>> {
+        let devices = self.devices().await?;
+        let groups = self.groups().await?;
+        let mut out = Vec::new();
+        for record in self.store.list(Collection::Credentials).await? {
+            let name = record.name;
+            let used_by = devices
+                .iter()
+                .filter(|d| d.credential.as_deref() == Some(name.as_str()))
+                .count()
+                + groups
+                    .iter()
+                    .filter(|g| g.credential.as_deref() == Some(name.as_str()))
+                    .count();
+            let kind = record
+                .data
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("?")
+                .to_owned();
+            out.push(CredentialInfo {
+                name,
+                kind,
+                used_by: u32::try_from(used_by).unwrap_or(u32::MAX),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Remove uma credencial que nenhum equipamento ou grupo usa.
+    pub async fn remove_credential(&self, name: &str) -> Result<()> {
+        let mut users: Vec<String> = self
+            .devices()
+            .await?
+            .into_iter()
+            .filter(|e| e.credential.as_deref() == Some(name))
+            .map(|e| format!("equipamento {}", e.device.name))
+            .collect();
+        users.extend(
+            self.groups()
+                .await?
+                .into_iter()
+                .filter(|g| g.credential.as_deref() == Some(name))
+                .map(|g| format!("grupo {}", g.name)),
+        );
+        if !users.is_empty() {
+            return Err(InventoryError::InUse {
+                kind: CREDENTIAL,
+                name: name.to_owned(),
+                by: users.join(", "),
+            });
+        }
+        self.remove(Collection::Credentials, CREDENTIAL, name).await
+    }
+
+    // ---- herança ---------------------------------------------------------
+
+    /// O equipamento com as variáveis herdadas dos grupos e o nome da
+    /// credencial efetiva, com a origem (`device` ou `group:<nome>`). Não
+    /// precisa da chave mestra.
+    pub async fn effective(&self, name: &str) -> Result<(Device, Option<(String, String)>)> {
+        let entry = self.device(name).await?;
+        let mut device = entry.device;
+        let mut vars: BTreeMap<String, Value> = BTreeMap::new();
+        let mut credential = entry.credential.map(|c| (c, "device".to_owned()));
+        for group_name in &device.groups {
+            let group = self.group(group_name).await?;
+            vars.extend(group.vars);
+            if credential.is_none() {
+                credential = group
+                    .credential
+                    .map(|c| (c, format!("group:{}", group.name)));
+            }
+        }
+        vars.extend(std::mem::take(&mut device.vars));
+        device.vars = vars;
+        Ok((device, credential))
+    }
+
+    /// Tudo o que é preciso para rodar um script no equipamento.
+    pub async fn resolve(&self, vault: &Vault, name: &str) -> Result<Resolved> {
+        let (device, credential) = self.effective(name).await?;
+        let (credential_name, source) =
+            credential.ok_or_else(|| InventoryError::NoCredential(name.to_owned()))?;
+        let credential = self.credential(vault, &credential_name).await?;
+        Ok(Resolved {
+            device,
+            credential,
+            credential_source: source,
+        })
+    }
+
+    // ---- import/export ---------------------------------------------------
+
+    /// Grupos e equipamentos (sem segredos), pronto para virar YAML.
+    pub async fn export(&self) -> Result<InventoryFile> {
+        Ok(InventoryFile {
+            groups: self.groups().await?,
+            devices: self.devices().await?,
+        })
+    }
+
+    /// Cria ou atualiza os grupos e equipamentos do arquivo. Tudo é
+    /// conferido antes da primeira gravação; as credenciais citadas já
+    /// precisam existir no cofre.
+    pub async fn import(&self, file: &InventoryFile) -> Result<ImportSummary> {
+        let mut file_groups = BTreeSet::new();
+        for group in &file.groups {
+            self.check_group(group).await?;
+            if !file_groups.insert(group.name.clone()) {
+                return Err(InventoryError::Corrupt(format!(
+                    "o grupo `{}` aparece duas vezes no arquivo",
+                    group.name
+                )));
+            }
+        }
+        let mut file_devices = BTreeSet::new();
+        for entry in &file.devices {
+            self.check_device(entry, &file_groups).await?;
+            if !file_devices.insert(entry.device.name.clone()) {
+                return Err(InventoryError::Corrupt(format!(
+                    "o equipamento `{}` aparece duas vezes no arquivo",
+                    entry.device.name
+                )));
+            }
+        }
+
+        let mut summary = ImportSummary::default();
+        for group in &file.groups {
+            let record = encode(&group.name, group)?;
+            if self.write(Collection::Groups, GROUP, record, false).await? {
+                summary.groups_created += 1;
+            } else {
+                summary.groups_updated += 1;
+            }
+        }
+        for entry in &file.devices {
+            let record = encode(&entry.device.name, entry)?;
+            if self
+                .write(Collection::Devices, DEVICE, record, false)
+                .await?
+            {
+                summary.devices_created += 1;
+            } else {
+                summary.devices_updated += 1;
+            }
+        }
+        Ok(summary)
+    }
+}

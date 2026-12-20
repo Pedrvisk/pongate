@@ -1,5 +1,7 @@
 //! CLI do pongate.
 
+mod context;
+mod inventory;
 mod run;
 
 use std::path::PathBuf;
@@ -14,6 +16,9 @@ struct Cli {
     /// Mostra logs de depuração (repita para mais detalhes: -vv)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
+
+    #[command(flatten)]
+    store: context::StoreArgs,
 
     #[command(subcommand)]
     command: Command,
@@ -32,6 +37,23 @@ enum Command {
     },
     /// Executa um script .pg em um equipamento
     Run(Box<run::RunArgs>),
+    /// Equipamentos do inventário
+    #[command(subcommand)]
+    Device(inventory::DeviceCommand),
+    /// Grupos de equipamentos (herdam credencial e variáveis)
+    #[command(subcommand)]
+    Group(inventory::GroupCommand),
+    /// Credenciais cifradas no cofre
+    #[command(subcommand)]
+    Credential(inventory::CredentialCommand),
+    /// Chave mestra do cofre
+    #[command(subcommand)]
+    Vault(inventory::VaultCommand),
+    /// Import/export do inventário em YAML
+    #[command(subcommand)]
+    Inventory(inventory::InventoryCommand),
+    /// Bancos de dados compilados neste binário
+    Databases,
     /// Lista os drivers de fabricante disponíveis
     Drivers {
         /// Diretório com drivers próprios em TOML
@@ -40,17 +62,32 @@ enum Command {
     },
 }
 
-fn main() -> anyhow::Result<ExitCode> {
+fn main() -> ExitCode {
     let cli = Cli::parse();
     init_logs(cli.verbose);
+    match dispatch(cli) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("erro: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Validate { files, tree } => validate(&files, tree),
-        Command::Run(args) => {
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .context("não consegui iniciar o runtime")?;
-            runtime.block_on(run::run(*args))
+        Command::Run(args) => block_on(run::run(*args, &cli.store)),
+        Command::Device(c) => block_on(inventory::device(c, &cli.store)),
+        Command::Group(c) => block_on(inventory::group(c, &cli.store)),
+        Command::Credential(c) => block_on(inventory::credential(c, &cli.store)),
+        Command::Vault(c) => block_on(inventory::vault(c, &cli.store)),
+        Command::Inventory(c) => block_on(inventory::inventory(c, &cli.store)),
+        Command::Databases => {
+            for name in pongate_store::backends() {
+                println!("{name}");
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Command::Drivers { drivers_dir } => {
             let drivers = run::load_drivers(drivers_dir.as_deref())?;
@@ -61,6 +98,16 @@ fn main() -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn block_on(
+    future: impl std::future::Future<Output = anyhow::Result<ExitCode>>,
+) -> anyhow::Result<ExitCode> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("não consegui iniciar o runtime")?;
+    runtime.block_on(future)
 }
 
 fn init_logs(verbose: u8) {

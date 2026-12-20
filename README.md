@@ -6,10 +6,12 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** fase 2. Scripts com blocos `<ssh>` já rodam de ponta a ponta
+> **Status:** fase 3. Scripts com blocos `<ssh>` já rodam de ponta a ponta
 > em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
 > `generic`), com variáveis, modo de configuração e paginação automática.
-> NETCONF, SNMP, Telnet, inventário e API chegam nas próximas fases. Veja o
+> Equipamentos, grupos e credenciais cifradas ficam no inventário, em
+> SQLite, PostgreSQL, MySQL/MariaDB ou MongoDB. NETCONF, SNMP, Telnet,
+> execução paralela e API chegam nas próximas fases. Veja o
 > [roadmap](PLAN.md#10-roadmap).
 
 ## Por que
@@ -122,6 +124,82 @@ bloco falhar.
 | `--timeout`, `--connect-timeout` | Limites em segundos por comando e para conectar |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
 
+## Inventário e credenciais
+
+Equipamentos, grupos e credenciais ficam num banco; as senhas vão cifradas
+para um cofre cuja chave mestra nunca entra no banco.
+
+```bash
+# 1. Gera a chave mestra (~/.config/pongate/master.key) e prepara o banco
+pongate vault init
+
+# 2. Guarda uma credencial. Segredos vêm de variáveis de ambiente ou são
+#    digitados sem eco, nunca de argumentos da linha de comando
+PONGATE_PASSWORD='senha' PONGATE_ENABLE_PASSWORD='enable' \
+  pongate credential add noc -u admin
+
+# 3. Grupo com credencial e variáveis herdadas pelos membros
+pongate group add core --credential noc --var site=sp
+
+# 4. Equipamento
+pongate device add sw01 --host 10.0.0.1 --platform cisco_ios \
+  --group core --tag prod --var uplink=Gi1/0/48
+
+# 5. Roda o script usando o cadastro
+pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
+```
+
+```text
+$ pongate device show sw01
+nome:        sw01
+host:        10.0.0.1
+plataforma:  cisco_ios
+grupos:      core
+tags:        prod
+credencial:  noc (group:core)
+variáveis (já com as dos grupos):
+  site = "sp"
+  uplink = "Gi1/0/48"
+```
+
+| Comando | Para quê |
+| --- | --- |
+| `pongate vault init` / `status` | Cria a chave mestra; mostra banco, contagens e se a chave confere |
+| `pongate credential add\|list\|show\|remove` | Credenciais `password` (com enable), `key` (chave SSH) e `snmp-community`. `--replace` troca a senha |
+| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--credential`, `--var` e descrição |
+| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential` |
+| `pongate inventory export\|import` | Inventário em YAML, sem segredos, para versionar em git ([exemplo](examples/inventory.yaml)) |
+| `pongate run --device` | Usa host, porta, plataforma, variáveis e credencial do inventário |
+
+**Herança:** o equipamento recebe as variáveis dos seus grupos, na ordem em
+que eles aparecem (o último vence), e as próprias variáveis vencem as dos
+grupos. A credencial é a do equipamento ou, se ele não tiver, a do primeiro
+grupo que tiver uma. No script, as variáveis ficam em `device.vars.*`.
+
+**Segurança do cofre:** cada segredo é cifrado com AES-256-GCM, com nonce
+aleatório e amarrado ao nome da credencial (copiar o valor para outro
+registro não decifra). Uma chave diferente da usada na criação é recusada.
+A chave vem de `PONGATE_MASTER_KEY` (base64) ou do arquivo
+`--master-key-file` / `PONGATE_MASTER_KEY_FILE`, gravado com permissão
+0600. Faça backup dela: sem a chave, as credenciais não voltam.
+
+### Bancos de dados
+
+O banco é escolhido pela URL em `--db` ou `PONGATE_DB`. Sem nada, o
+pongate usa um arquivo SQLite na pasta de dados do usuário.
+
+| Banco | URL | Feature |
+| --- | --- | --- |
+| SQLite | `/caminho/pongate.db`, `sqlite:///caminho/pongate.db` | `sqlite` |
+| PostgreSQL | `postgres://usuario:senha@host:5432/pongate` | `postgres` |
+| MySQL / MariaDB | `mysql://usuario:senha@host:3306/pongate` | `mysql` |
+| MongoDB | `mongodb://host:27017/pongate`, `mongodb+srv://...` | `mongodb` |
+
+Os binários das releases vêm com os quatro (`pongate databases` lista os
+compilados). Para um binário menor, compile só o que precisa:
+`cargo build --release -p pongate --no-default-features --features sqlite`.
+A tabela (ou coleção) é criada sozinha na primeira conexão.
+
 Binários prontos para Linux, macOS e Windows saem em cada
 [GitHub Release](https://github.com/Pedrvisk/pongate/releases).
 
@@ -194,10 +272,12 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
 | [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
+| [`pongate-store`](crates/pongate-store) | Trait `Store` e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
+| [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso e servidor SSH local para os testes (não publicado) |
-| [`pongate`](bins/pongate) | CLI: `validate`, `run` e `drivers` |
+| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
-Planejados: `pongate-inventory`, `pongate-store`, `pongate-scheduler`,
+Planejados: `pongate-scheduler`,
 `pongate-api`, os transportes `pongate-telnet`, `pongate-netconf`,
 `pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
@@ -206,7 +286,7 @@ Planejados: `pongate-inventory`, `pongate-store`, `pongate-scheduler`,
 
 1. **Fundação**: workspace, core, parser de scripts, CI ✅
 2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
-3. **Inventário e cofre** de credenciais (SQLite)
+3. **Inventário e cofre** de credenciais (SQLite, PostgreSQL, MySQL, MongoDB) ✅
 4. **Engine paralelo** com `if`/`for`/`set` e `on_error`
 5. **NETCONF** e **SNMP**
 6. **Telnet** e drivers Huawei, Juniper, MikroTik
@@ -223,8 +303,23 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
+Os testes de banco rodam sempre no SQLite. Para rodar a mesma bateria nos
+outros bancos, suba os serviços e passe as URLs:
+
+```bash
+docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=pongate -e POSTGRES_DB=pongate postgres:16-alpine
+docker run -d -p 3306:3306 -e MYSQL_ROOT_PASSWORD=pongate -e MYSQL_DATABASE=pongate mysql:8.4
+docker run -d -p 27017:27017 mongo:7
+
+PONGATE_TEST_POSTGRES=postgres://postgres:pongate@127.0.0.1/pongate \
+PONGATE_TEST_MYSQL=mysql://root:pongate@127.0.0.1/pongate \
+PONGATE_TEST_MONGODB=mongodb://127.0.0.1/pongate_test \
+  cargo test -p pongate-store -p pongate-inventory --all-features
+```
+
 Requer Rust 1.89+ (conferido no CI). O CI roda em Linux, macOS e Windows,
-além da checagem de MSRV e do `cargo audit`. Os testes de SSH sobem um
+além da checagem de MSRV, do `cargo audit` e de um job com PostgreSQL,
+MySQL e MongoDB reais. Os testes de SSH sobem um
 servidor SSH local que se comporta como um Cisco IOS (login, enable,
 `--More--`, modo de configuração, VLANs e erros), então nenhum teste
 precisa de equipamento real.
