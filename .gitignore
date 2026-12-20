@@ -1,0 +1,32 @@
+# Instruções locais para agentes (não versionar)
+agents.md
+AGENTS.md
+
+# Rust
+/target/
+**/target/
+**/*.rs.bk
+*.pdb
+
+# Banco local, dados e segredos
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+/data/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+master.key
+
+# Plugins compilados localmente
+/plugins/*.wasm
+
+# Logs e editores
+*.log
+.idea/
+.vscode/
+*.swp
+.DS_Store
