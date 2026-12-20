@@ -16,6 +16,14 @@ pub enum EngineError {
         source: TemplateError,
     },
 
+    #[error("linha {line}: <wait> esgotou {timeout_secs}s após {attempts} tentativa(s): {reason}")]
+    WaitTimeout {
+        line: usize,
+        timeout_secs: f64,
+        attempts: u32,
+        reason: String,
+    },
+
     #[error("linha {line}: bloco <{tag}> falhou: {source}")]
     Block {
         line: usize,

@@ -99,13 +99,13 @@ jobs:
         run: cargo test -p pongate-store -p pongate-inventory --all-features
 
   msrv:
-    name: MSRV (Rust 1.89)
+    name: MSRV (Rust 1.94)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust 1.89
-        uses: dtolnay/rust-toolchain@1.89
+      - name: Instalar Rust 1.94
+        uses: dtolnay/rust-toolchain@1.94
 
       - name: Cache do cargo
         uses: actions/cache@v4

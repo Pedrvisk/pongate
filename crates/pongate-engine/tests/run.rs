@@ -244,3 +244,177 @@ fn output_status_serializes_as_snake_case() {
         json!("failed")
     );
 }
+
+fn wait_messages(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Wait { message, .. } => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn run_script(
+    server: &FakeSshServer,
+    source: &str,
+) -> (Result<pongate_engine::RunReport, EngineError>, Vec<Event>) {
+    let script = pongate_script::parse(source).unwrap();
+    let mut events = Vec::new();
+    let result = engine()
+        .run(&script, &input(server, Vars::new()), |e| events.push(e))
+        .await;
+    (result, events)
+}
+
+#[tokio::test]
+async fn wait_until_text_after_config() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let (result, events) = run_script(
+        &server,
+        r#"
+<ssh mode="config">
+vlan 150
+ name AGUARDADA
+</ssh>
+<wait until="AGUARDADA" timeout="10" interval="0.1" as="w">
+  <ssh as="vlans">show vlan brief</ssh>
+</wait>
+<ssh as="clock">show clock</ssh>
+"#,
+    )
+    .await;
+    let report = result.unwrap();
+    assert_eq!(report.vars["w"]["matched"], json!(true));
+    assert_eq!(report.vars["w"]["attempts"], json!(1));
+    assert!(
+        report.vars["w"]["raw"]
+            .as_str()
+            .unwrap()
+            .contains("AGUARDADA")
+    );
+    assert_eq!(report.vars["clock"]["status"], json!("ok"));
+    assert!(wait_messages(&events)[0].starts_with("ok na tentativa 1"));
+}
+
+#[tokio::test]
+async fn wait_repeats_until_regex_matches_variable() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let (result, events) = run_script(
+        &server,
+        r#"
+<vars>
+  n = 0
+</vars>
+<wait from="n" regex="^3$" timeout="10" interval="0.05" as="w">
+  <set var="n" value="{{ n + 1 }}" />
+</wait>
+"#,
+    )
+    .await;
+    let report = result.unwrap();
+    assert_eq!(report.vars["n"], json!(3));
+    assert_eq!(report.vars["w"]["attempts"], json!(3));
+    let messages = wait_messages(&events);
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(messages[0].contains("não casa com /^3$/"), "{messages:?}");
+}
+
+#[tokio::test]
+async fn wait_without_pattern_needs_only_a_reply() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let (result, _) = run_script(
+        &server,
+        r#"<wait timeout="5"><ssh as="c">show clock</ssh></wait>"#,
+    )
+    .await;
+    assert_eq!(result.unwrap().vars["c"]["status"], json!("ok"));
+}
+
+#[tokio::test]
+async fn wait_times_out_and_failures_become_retries() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+
+    // Bloco com erro dentro do <wait>: não para o script, conta como
+    // tentativa, e no fim o tempo esgota.
+    let (result, events) = run_script(
+        &server,
+        r#"<wait timeout="0.5" interval="0.1"><ssh>show bogus</ssh></wait>"#,
+    )
+    .await;
+    let err = result.unwrap_err();
+    assert!(
+        matches!(err, EngineError::WaitTimeout { line: 1, attempts, .. } if attempts >= 2),
+        "{err}"
+    );
+    assert!(err.to_string().contains("Invalid input"), "{err}");
+    let nexts: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::BlockFailed { next, .. } => Some(*next),
+            _ => None,
+        })
+        .collect();
+    assert!(nexts.iter().all(|n| *n == "wait"), "{nexts:?}");
+
+    // Com on_error="continue" o script segue e a variável diz que não deu.
+    let (result, _) = run_script(
+        &server,
+        r#"
+<wait until="NUNCA" timeout="0.3" interval="0.1" on_error="continue" as="w">
+  <ssh>show clock</ssh>
+</wait>
+<ssh as="depois">show clock</ssh>
+"#,
+    )
+    .await;
+    let report = result.unwrap();
+    assert_eq!(report.vars["w"]["matched"], json!(false));
+    assert!(report.vars["w"]["attempts"].as_u64().unwrap() >= 2);
+    assert_eq!(report.vars["depois"]["status"], json!("ok"));
+}
+
+#[tokio::test]
+async fn wait_seconds_pauses() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    let (result, events) = run_script(&server, r#"<wait seconds="0.3"/>"#).await;
+    result.unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    assert_eq!(wait_messages(&events), ["aguardando 0.3s"]);
+    assert!(server.commands().is_empty(), "pausa não conecta");
+}
+
+#[tokio::test]
+async fn wait_attributes_are_checked_before_connecting() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    for (source, expected) in [
+        (
+            r#"<wait seconds="1" secs="3"/>"#,
+            "não conhece o atributo `secs`",
+        ),
+        (r#"<wait seconds="-1"/>"#, "seconds=\"-1\" inválido"),
+        (r#"<wait regex="(" ><ssh>x</ssh></wait>"#, "regex inválida"),
+        (
+            r#"<wait on_error="retry(2)"><ssh>x</ssh></wait>"#,
+            "use fail ou continue",
+        ),
+    ] {
+        let (result, _) = run_script(&server, source).await;
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+    assert!(server.commands().is_empty());
+}

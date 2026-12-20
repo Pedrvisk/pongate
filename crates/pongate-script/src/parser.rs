@@ -1,4 +1,4 @@
-use crate::ast::{Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode};
+use crate::ast::{Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, WaitNode};
 use crate::error::ParseError;
 
 /// Analisa o texto de um script `.pg`.
@@ -115,6 +115,45 @@ impl Parser<'_> {
                 Ok(Node::For(ForNode {
                     item,
                     iter,
+                    body,
+                    line,
+                }))
+            }
+            "wait" => {
+                if tag.attrs.contains_key("until") && tag.attrs.contains_key("regex") {
+                    return Err(self.error_at(
+                        tag.start,
+                        "<wait> aceita `until` (texto) ou `regex`, não os dois",
+                    ));
+                }
+                let body = if tag.self_closing {
+                    if !tag.attrs.contains_key("seconds") {
+                        return Err(self.error_at(
+                            tag.start,
+                            "<wait/> sem conteúdo precisa de `seconds`; para esperar um retorno, coloque os blocos dentro: <wait until=\"...\">...</wait>",
+                        ));
+                    }
+                    for attr in ["until", "regex", "from", "timeout", "interval"] {
+                        if tag.attrs.contains_key(attr) {
+                            return Err(self.error_at(
+                                tag.start,
+                                format!("`{attr}` só vale em <wait> com blocos dentro"),
+                            ));
+                        }
+                    }
+                    Vec::new()
+                } else {
+                    let (body, _) = self.nodes(Some("wait"))?;
+                    if body.is_empty() {
+                        return Err(self.error_at(
+                            tag.start,
+                            "<wait> vazio: use <wait seconds=\"N\"/> para só esperar",
+                        ));
+                    }
+                    body
+                };
+                Ok(Node::Wait(WaitNode {
+                    attrs: tag.attrs,
                     body,
                     line,
                 }))

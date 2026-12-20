@@ -5,6 +5,33 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+### Adicionado
+
+- Tag `<wait>` nos scripts, com três usos:
+  - `<wait seconds="10"/>`: pausa fixa (aceita fração, ex.: `0.5`).
+  - `<wait> ... </wait>` sem padrão: repete os blocos de dentro até eles
+    responderem sem erro (ex.: o equipamento voltar depois de um reload).
+  - `<wait until="texto">` ou `<wait regex="...">`: repete até a saída do
+    último bloco (ou da variável em `from`) conter o texto ou casar com a
+    regex.
+  Atributos `timeout` (padrão 300 s), `interval` (padrão 5 s), `seconds`
+  como espera inicial, `on_error="fail|continue"` e `as` (guarda
+  `matched`, `attempts`, `duration_ms` e `raw`). Dentro do `<wait>`, erro
+  de bloco vira nova tentativa (a sessão é reaberta) em vez de parar o
+  script. Exemplo em `examples/wait.pg`.
+- Evento `Wait` no engine; a CLI mostra cada tentativa como
+  `... [linha] <wait> ...`.
+
+### Alterado
+
+- MSRV agora é Rust 1.94.
+- SQLite, PostgreSQL e MySQL usam o `sqlx` 0.9 (o SQLite volta para o
+  `sqlx`, com o SQLite embutido atualizado). Com isso o `rsa` corrigido
+  entra no lugar do vulnerável e o `.cargo/audit.toml` deixou de ser
+  necessário.
+
 ## [0.3.0] - 2026-12-20
 
 ### Adicionado

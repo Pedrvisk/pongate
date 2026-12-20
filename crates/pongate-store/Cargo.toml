@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [features]
 default = ["sqlite"]
-sqlite = ["dep:rusqlite", "dep:tokio"]
+sqlite = ["dep:sqlx", "sqlx/sqlite"]
 postgres = ["dep:sqlx", "sqlx/postgres", "sqlx/tls-rustls-ring-webpki"]
 mysql = ["dep:sqlx", "sqlx/mysql", "sqlx/tls-rustls-ring-webpki"]
 mongodb = ["dep:mongodb", "dep:futures-util"]
@@ -18,11 +18,9 @@ mongodb = ["dep:mongodb", "dep:futures-util"]
 async-trait.workspace = true
 futures-util = { workspace = true, optional = true }
 mongodb = { workspace = true, optional = true }
-rusqlite = { workspace = true, optional = true }
 serde_json.workspace = true
 sqlx = { workspace = true, optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, optional = true }
 tracing.workspace = true
 
 [dev-dependencies]

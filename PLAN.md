@@ -128,6 +128,12 @@ Variáveis disponíveis: `device.*` (dados do inventário), `vars.*`, saídas
 anteriores por nome (`ver.raw`, `ver.lines[0]`, `ifaces.structured...`),
 `env.*` e `run.*` (id, horário, quem disparou).
 
+Espera: `<wait seconds="N"/>` pausa; `<wait> blocos </wait>` repete os
+blocos até responderem sem erro e, se houver `until="texto"` ou
+`regex="..."`, até a saída (do último bloco ou da variável em `from`)
+bater. `interval`, `timeout`, `on_error="fail|continue"` e `as`. Erro de
+bloco dentro do `<wait>` vira nova tentativa com sessão reaberta.
+
 Lógica: `<if>`, `<for>`, `<set>` cobrem o básico. Para lógica mais pesada,
 um bloco `<rhai>...</rhai>` (linguagem embutida Rhai) com acesso às mesmas
 variáveis. Assim não inventamos uma linguagem de programação dentro das tags.
@@ -162,7 +168,7 @@ acima dela, então qualquer banco que guarde um documento por chave serve.
 
 | Banco | Implementação | Feature |
 | --- | --- | --- |
-| SQLite (padrão) | `rusqlite` com SQLite embutido, arquivo local em WAL | `sqlite` |
+| SQLite (padrão) | `sqlx`, SQLite embutido, arquivo local em WAL | `sqlite` |
 | PostgreSQL | `sqlx` + rustls | `postgres` |
 | MySQL / MariaDB | `sqlx` + rustls, nomes com `utf8mb4_bin` | `mysql` |
 | MongoDB | driver oficial `mongodb`, documento nativo | `mongodb` |
@@ -288,7 +294,7 @@ url = { type = "string", required = true }
 | Lógica embutida | `rhai` |
 | Plugins | `wasmtime` (Component Model, WIT) |
 | API | `axum` + `utoipa` |
-| Banco | `rusqlite` (SQLite), `sqlx` (PostgreSQL / MySQL) e `mongodb` |
+| Banco | `sqlx` (SQLite / PostgreSQL / MySQL) e `mongodb` |
 | Cofre | `aes-gcm` (AES-256-GCM), `zeroize` |
 | Cron | `croner` |
 | CLI | `clap` |

@@ -1,0 +1,25 @@
+<!--
+  Salva a configuração, recarrega o equipamento e espera ele voltar.
+
+  pongate run examples/wait.pg --device sw01
+-->
+<ssh as="ver">show version</ssh>
+
+<!-- Pausa fixa. -->
+<wait seconds="2"/>
+
+<!--
+  Espera sem padrão: repete o bloco até ele responder sem erro (aqui, até o
+  SSH voltar a aceitar conexão depois do reload). Primeiro aguarda 60 s,
+  depois tenta a cada 10 s por até 10 min.
+-->
+<wait seconds="60" interval="10" timeout="600">
+  <ssh as="up">show clock</ssh>
+</wait>
+
+<!-- Espera um texto na saída (regex também vale: regex="..."). -->
+<wait until="Success rate is 100 percent" interval="5" timeout="120" as="ping">
+  <ssh as="p">ping 10.0.0.254</ssh>
+</wait>
+
+<log>{{ device.name }} voltou em {{ ping.duration_ms }} ms após {{ ping.attempts }} tentativa(s)</log>

@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** fase 3. Scripts com blocos `<ssh>` já rodam de ponta a ponta
+> **Status:** fase 3 (v0.4). Scripts com blocos `<ssh>` já rodam de ponta a ponta
 > em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
 > `generic`), com variáveis, modo de configuração e paginação automática.
 > Equipamentos, grupos e credenciais cifradas ficam no inventário, em
@@ -214,6 +214,7 @@ Binários prontos para Linux, macOS e Windows saem em cada
 | `<set/>` | Cria variável a partir de outra: `from`, `regex`, `value` |
 | `<if cond>` / `<else/>` | Condicional |
 | `<for item in>` | Repete o corpo para cada item de uma lista |
+| `<wait>` | Pausa (`seconds`) ou repete os blocos de dentro até responderem, opcionalmente até a saída conter um texto (`until`) ou casar com uma regex (`regex`) |
 | `<log>` | Mensagem no histórico da execução |
 | `<rhai>` | Lógica livre na linguagem [Rhai](https://rhai.rs) |
 | `<plugin:tag>` | Qualquer outra tag é resolvida pelos plugins instalados |
@@ -228,10 +229,43 @@ A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
 indefinida no template é erro, para um nome digitado errado não virar um
 comando incompleto no equipamento.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<set/>` e `<log>` em um
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<set/>`, `<wait>` e `<log>` em um
 > equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, outros
 > protocolos ou `device`/`group` são recusados com a linha exata antes de
 > qualquer conexão; esses recursos chegam nas fases 4 a 9.
+
+### Esperando um retorno: `<wait>`
+
+```xml
+<!-- Pausa fixa -->
+<wait seconds="10"/>
+
+<!-- Sem padrão: repete até o bloco responder sem erro (ex.: após um reload) -->
+<wait seconds="60" interval="10" timeout="600">
+  <ssh>show clock</ssh>
+</wait>
+
+<!-- Com texto (ou regex="...") na saída do último bloco -->
+<wait until="Success rate is 100 percent" timeout="120" as="ping">
+  <ssh>ping 10.0.0.254</ssh>
+</wait>
+```
+
+| Atributo | Padrão | Para quê |
+| --- | --- | --- |
+| `seconds` | - | Pausa fixa; com blocos dentro, é a espera antes da primeira tentativa |
+| `until` | - | Texto que a saída precisa conter (opcional) |
+| `regex` | - | Regex que a saída precisa casar (opcional, no lugar de `until`) |
+| `from` | último bloco | Variável a conferir em vez da saída do último bloco |
+| `interval` | 5 | Segundos entre tentativas |
+| `timeout` | 300 | Tempo máximo; ao esgotar, o script para |
+| `on_error` | `fail` | `continue` segue o script mesmo sem a condição |
+| `as` | - | Guarda `matched`, `attempts`, `duration_ms` e `raw` |
+
+Dentro do `<wait>`, um bloco que falha (comando inválido, conexão
+recusada, timeout) não para o script: conta como tentativa e a sessão é
+reaberta na próxima. Todos os tempos aceitam fração e template
+(`timeout="{{ vars.limite }}"`).
 
 ## Drivers de fabricante
 
@@ -317,7 +351,7 @@ PONGATE_TEST_MONGODB=mongodb://127.0.0.1/pongate_test \
   cargo test -p pongate-store -p pongate-inventory --all-features
 ```
 
-Requer Rust 1.89+ (conferido no CI). O CI roda em Linux, macOS e Windows,
+Requer Rust 1.94+ (conferido no CI). O CI roda em Linux, macOS e Windows,
 além da checagem de MSRV, do `cargo audit` e de um job com PostgreSQL,
 MySQL e MongoDB reais. Os testes de SSH sobem um
 servidor SSH local que se comporta como um Cisco IOS (login, enable,

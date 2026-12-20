@@ -3,11 +3,11 @@ resolver = "3"
 members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
-rust-version = "1.89"
+rust-version = "1.94"
 
 [workspace.dependencies]
 pongate-core = { path = "crates/pongate-core" }
@@ -32,7 +32,6 @@ minijinja = { version = "3", features = ["serde"] }
 mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls", "dns-resolver"] }
 regex = "1"
 rpassword = "7"
-rusqlite = { version = "0.44", features = ["bundled"] }
 russh = { version = "0.66", default-features = false, features = [
   "ring",
   "cipher-aes-cbc",
@@ -48,9 +47,7 @@ russh = { version = "0.66", default-features = false, features = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-saphyr = "3"
-# 0.9 exige Rust 1.94; fica no 0.8 enquanto o MSRV for 1.89. O SQLite usa
-# rusqlite, que traz o SQLite atualizado.
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

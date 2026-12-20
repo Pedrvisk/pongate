@@ -103,3 +103,45 @@ fn errors_have_line_and_column() {
         assert_eq!(err.to_string(), expected, "script: {source:?}");
     }
 }
+
+#[test]
+fn wait_forms() {
+    let script = parse(
+        r#"
+<wait seconds="5"/>
+<wait until="Success rate is 100" timeout="120">
+  <ssh as="p">ping 10.0.0.1</ssh>
+</wait>
+"#,
+    )
+    .unwrap();
+    let Node::Wait(pause) = &script.nodes[0] else {
+        panic!("{:?}", script.nodes[0]);
+    };
+    assert!(pause.body.is_empty());
+    assert_eq!(pause.attrs["seconds"], "5");
+    let Node::Wait(poll) = &script.nodes[1] else {
+        panic!("{:?}", script.nodes[1]);
+    };
+    assert_eq!(poll.line, 3);
+    assert_eq!(poll.attrs["until"], "Success rate is 100");
+    assert_eq!(script.blocks().len(), 1, "blocks() entra no <wait>");
+
+    for (bad, expected) in [
+        ("<wait/>", "precisa de `seconds`"),
+        (r#"<wait until="x"/>"#, "precisa de `seconds`"),
+        (
+            r#"<wait seconds="1" until="x"/>"#,
+            "só vale em <wait> com blocos",
+        ),
+        ("<wait></wait>", "<wait> vazio"),
+        (
+            r#"<wait until="a" regex="b"><ssh>x</ssh></wait>"#,
+            "não os dois",
+        ),
+        ("<wait><ssh>x</ssh>", "faltou fechar <wait>"),
+    ] {
+        let err = parse(bad).unwrap_err();
+        assert!(err.message.contains(expected), "{bad}: {}", err.message);
+    }
+}

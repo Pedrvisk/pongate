@@ -24,6 +24,7 @@ impl Script {
                         walk(&n.otherwise, out);
                     }
                     Node::For(n) => walk(&n.body, out),
+                    Node::Wait(n) => walk(&n.body, out),
                     _ => {}
                 }
             }
@@ -50,6 +51,10 @@ pub enum Node {
     If(IfNode),
     /// `<for item="i" in="lista"> ... </for>`
     For(ForNode),
+    /// `<wait seconds="10"/>` ou `<wait until="texto"> ... </wait>`: pausa
+    /// fixa e/ou repete o corpo até ele responder (e a saída conter o
+    /// texto ou casar com a regex).
+    Wait(WaitNode),
     /// `<log>texto com {{ variaveis }}</log>`
     Log { line: usize, message: String },
     /// `<rhai>codigo</rhai>` executado no interpretador Rhai.
@@ -126,6 +131,16 @@ pub struct IfNode {
 pub struct ForNode {
     pub item: String,
     pub iter: String,
+    pub body: Vec<Node>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WaitNode {
+    /// `seconds`, `until`, `regex`, `from`, `timeout`, `interval`, `as`,
+    /// `on_error`.
+    pub attrs: Attrs,
+    /// Blocos repetidos até a condição valer. Vazio = só pausa.
     pub body: Vec<Node>,
     pub line: usize,
 }

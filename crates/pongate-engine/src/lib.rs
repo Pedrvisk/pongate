@@ -6,7 +6,7 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<set/>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
+//! `<ssh>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
 //! protocolos chegam nas próximas fases do roadmap; scripts que usam esses
 //! recursos são recusados antes de qualquer conexão.
 
@@ -15,13 +15,13 @@ mod value;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pongate_core::{
     BlockRequest, Credential, Device, Output, OutputStatus, Target, Transport, Vars,
 };
 use pongate_drivers::Drivers;
-use pongate_script::{Block, BlockKind, Node, Script, SetNode};
+use pongate_script::{Block, BlockKind, Node, Script, SetNode, WaitNode};
 use pongate_template::Templates;
 use serde_json::Value;
 
@@ -75,6 +75,12 @@ pub enum Event {
         value: Value,
     },
     Log {
+        line: usize,
+        message: String,
+    },
+    /// Andamento de um `<wait>`: pausa, tentativa sem sucesso, condição
+    /// atendida.
+    Wait {
         line: usize,
         message: String,
     },
@@ -183,6 +189,7 @@ impl Engine {
             script_vars: serde_json::Map::new(),
             sessions: BTreeMap::new(),
             blocks: Vec::new(),
+            waiting: 0,
         };
         let result = run.nodes(&script.nodes, &mut on_event).await;
         run.close_all().await;
@@ -254,12 +261,106 @@ fn check_nodes(nodes: &[Node]) -> Result<(), EngineError> {
                 }
             }
             Node::Log { .. } => {}
+            Node::Wait(wait) => {
+                check_wait(wait)?;
+                check_nodes(&wait.body)?;
+            }
             Node::If(n) => return unsupported(n.line, "<if>".to_owned()),
             Node::For(n) => return unsupported(n.line, "<for>".to_owned()),
             Node::Rhai { line, .. } => return unsupported(*line, "<rhai>".to_owned()),
         }
     }
     Ok(())
+}
+
+/// Atributos aceitos pelo `<wait>`.
+const WAIT_ATTRS: &[&str] = &[
+    "seconds", "until", "regex", "from", "timeout", "interval", "as", "on_error",
+];
+const WAIT_DEFAULT_TIMEOUT: f64 = 300.0;
+const WAIT_DEFAULT_INTERVAL: f64 = 5.0;
+/// Limite de qualquer tempo do `<wait>`: 24 horas.
+const WAIT_MAX_SECONDS: f64 = 86_400.0;
+
+fn check_wait(wait: &WaitNode) -> Result<(), EngineError> {
+    let attr_error = |message: String| EngineError::Attr {
+        line: wait.line,
+        message,
+    };
+    for name in wait.attrs.keys() {
+        if !WAIT_ATTRS.contains(&name.as_str()) {
+            return Err(attr_error(format!(
+                "<wait> não conhece o atributo `{name}` (use {})",
+                WAIT_ATTRS.join(", ")
+            )));
+        }
+    }
+    // Valores com template só podem ser conferidos na hora de rodar.
+    let fixed = |name: &str| wait.attrs.get(name).filter(|v| !v.contains("{{"));
+    for name in ["seconds", "timeout", "interval"] {
+        if let Some(value) = fixed(name) {
+            parse_seconds(wait.line, name, value)?;
+        }
+    }
+    if let Some(pattern) = fixed("regex") {
+        regex::Regex::new(pattern).map_err(|e| attr_error(format!("regex inválida: {e}")))?;
+    }
+    match wait.attrs.get("on_error").map(|v| v.trim()) {
+        None | Some("fail" | "continue") => {}
+        Some(other) => {
+            return Err(attr_error(format!(
+                "on_error=\"{other}\" inválido no <wait> (use fail ou continue)"
+            )));
+        }
+    }
+    if let Some(var) = wait.attrs.get("as") {
+        check_var_name(wait.line, var)?;
+    }
+    Ok(())
+}
+
+/// Segundos (aceita fração, ex.: `0.5`) entre 0 e 24 h.
+fn parse_seconds(line: usize, name: &str, value: &str) -> Result<f64, EngineError> {
+    value
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|s| s.is_finite() && (0.0..=WAIT_MAX_SECONDS).contains(s))
+        .ok_or_else(|| EngineError::Attr {
+            line,
+            message: format!("{name}=\"{value}\" inválido (segundos de 0 a 86400)"),
+        })
+}
+
+/// Texto de uma variável para comparar: a própria string ou o `raw` de uma
+/// saída de bloco.
+fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Object(map) => match map.get("raw") {
+            Some(Value::String(raw)) => raw.clone(),
+            _ => value.to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
+/// O que o `<wait>` procura na saída.
+enum WaitMatch {
+    /// Qualquer resposta sem erro serve.
+    Any,
+    Text(String),
+    Regex(regex::Regex),
+}
+
+impl WaitMatch {
+    fn matches(&self, text: &str) -> bool {
+        match self {
+            WaitMatch::Any => true,
+            WaitMatch::Text(needle) => text.contains(needle.as_str()),
+            WaitMatch::Regex(re) => re.is_match(text),
+        }
+    }
 }
 
 fn check_var_name(line: usize, name: &str) -> Result<(), EngineError> {
@@ -285,6 +386,23 @@ fn initial_vars(input: &RunInput) -> Vars {
     vars
 }
 
+/// `5s`, `0.5s`, `2min 5s`.
+fn human_secs(seconds: f64) -> String {
+    if seconds >= 60.0 {
+        let total = seconds.round() as u64;
+        let (min, sec) = (total / 60, total % 60);
+        if sec == 0 {
+            format!("{min}min")
+        } else {
+            format!("{min}min {sec}s")
+        }
+    } else if seconds.fract() == 0.0 {
+        format!("{seconds:.0}s")
+    } else {
+        format!("{seconds:.1}s")
+    }
+}
+
 struct Run<'a> {
     engine: &'a Engine,
     input: &'a RunInput,
@@ -292,6 +410,9 @@ struct Run<'a> {
     script_vars: Vars,
     sessions: BTreeMap<String, Box<dyn Transport>>,
     blocks: Vec<BlockResult>,
+    /// Quantos `<wait>` estão abertos: lá dentro uma falha de bloco não
+    /// para o script, vira nova tentativa.
+    waiting: usize,
 }
 
 impl Run<'_> {
@@ -304,6 +425,7 @@ impl Run<'_> {
                 Node::Vars { line, vars } => self.define_vars(*line, vars, on_event)?,
                 Node::Block(block) => self.block(block, on_event).await?,
                 Node::Set(set) => self.set(set, on_event)?,
+                Node::Wait(wait) => Box::pin(self.wait(wait, on_event)).await?,
                 Node::Log { line, message } => {
                     let message = self.render(*line, message)?;
                     tracing::info!(line, %message, "log");
@@ -378,14 +500,7 @@ impl Run<'_> {
                 line: set.line,
                 message: format!("variável `{from}` não existe"),
             })?;
-            let text = match source {
-                Value::String(s) => s.clone(),
-                Value::Object(map) => match map.get("raw") {
-                    Some(Value::String(raw)) => raw.clone(),
-                    _ => source.to_string(),
-                },
-                other => other.to_string(),
-            };
+            let text = value_text(source);
             match set.attrs.get("regex") {
                 None => Value::String(text),
                 Some(pattern) => {
@@ -408,6 +523,163 @@ impl Run<'_> {
         };
         self.assign(set.line, &set.var, value, on_event);
         Ok(())
+    }
+
+    /// Atributo de tempo do `<wait>`, já com o template aplicado.
+    fn wait_seconds(
+        &self,
+        wait: &WaitNode,
+        name: &str,
+        default: Option<f64>,
+    ) -> Result<Option<f64>, EngineError> {
+        match wait.attrs.get(name) {
+            Some(raw) => {
+                let value = self.render(wait.line, raw)?;
+                parse_seconds(wait.line, name, &value).map(Some)
+            }
+            None => Ok(default),
+        }
+    }
+
+    async fn wait<F>(&mut self, wait: &WaitNode, on_event: &mut F) -> Result<(), EngineError>
+    where
+        F: FnMut(Event) + Send,
+    {
+        let line = wait.line;
+        if let Some(seconds) = self.wait_seconds(wait, "seconds", None)?
+            && seconds > 0.0
+        {
+            on_event(Event::Wait {
+                line,
+                message: format!("aguardando {}", human_secs(seconds)),
+            });
+            tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+        }
+        if wait.body.is_empty() {
+            return Ok(());
+        }
+
+        let timeout = self
+            .wait_seconds(wait, "timeout", Some(WAIT_DEFAULT_TIMEOUT))?
+            .unwrap_or(WAIT_DEFAULT_TIMEOUT);
+        let interval = self
+            .wait_seconds(wait, "interval", Some(WAIT_DEFAULT_INTERVAL))?
+            .unwrap_or(WAIT_DEFAULT_INTERVAL);
+        let matcher = if let Some(text) = wait.attrs.get("until") {
+            WaitMatch::Text(self.render(line, text)?)
+        } else if let Some(pattern) = wait.attrs.get("regex") {
+            let pattern = self.render(line, pattern)?;
+            WaitMatch::Regex(regex::Regex::new(&pattern).map_err(|e| EngineError::Attr {
+                line,
+                message: format!("regex inválida: {e}"),
+            })?)
+        } else {
+            WaitMatch::Any
+        };
+        let continue_on_timeout = wait.attrs.get("on_error").map(|v| v.trim()) == Some("continue");
+        let var = wait.attrs.get("as").cloned();
+
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs_f64(timeout);
+        let mut attempt: u32 = 0;
+        loop {
+            attempt += 1;
+            let first_block = self.blocks.len();
+            self.waiting += 1;
+            let round = self.nodes(&wait.body, on_event).await;
+            self.waiting -= 1;
+
+            let (matched, reason, text) = match round {
+                Ok(()) => {
+                    let text = match wait.attrs.get("from") {
+                        Some(name) => lookup(&self.vars, name).map(value_text),
+                        None => self.blocks[first_block..]
+                            .last()
+                            .map(|b| b.output.raw.clone()),
+                    };
+                    let failed = self.blocks[first_block..]
+                        .iter()
+                        .any(|b| b.output.status == OutputStatus::Failed);
+                    let text = text.unwrap_or_default();
+                    if failed {
+                        (false, "um bloco falhou".to_owned(), text)
+                    } else if matcher.matches(&text) {
+                        (true, String::new(), text)
+                    } else {
+                        let reason = match &matcher {
+                            WaitMatch::Text(t) => format!("a saída ainda não contém {t:?}"),
+                            WaitMatch::Regex(re) => {
+                                format!("a saída ainda não casa com /{}/", re.as_str())
+                            }
+                            WaitMatch::Any => String::new(),
+                        };
+                        (false, reason, text)
+                    }
+                }
+                Err(EngineError::Block { source, .. }) => {
+                    (false, source.to_string(), String::new())
+                }
+                Err(other) => return Err(other),
+            };
+
+            let elapsed = started.elapsed();
+            let summary = |matched: bool| {
+                serde_json::json!({
+                    "matched": matched,
+                    "attempts": attempt,
+                    "duration_ms": u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+                    "raw": text,
+                })
+            };
+            if matched {
+                on_event(Event::Wait {
+                    line,
+                    message: format!(
+                        "ok na tentativa {attempt} ({})",
+                        human_secs(elapsed.as_secs_f64())
+                    ),
+                });
+                if let Some(name) = &var {
+                    self.assign(line, name, summary(true), on_event);
+                }
+                return Ok(());
+            }
+
+            let pause = Duration::from_secs_f64(interval);
+            if Instant::now() + pause > deadline {
+                on_event(Event::Wait {
+                    line,
+                    message: format!(
+                        "tempo esgotado após {attempt} tentativa(s): {reason}{}",
+                        if continue_on_timeout {
+                            " (seguindo, on_error=continue)"
+                        } else {
+                            ""
+                        }
+                    ),
+                });
+                if continue_on_timeout {
+                    if let Some(name) = &var {
+                        self.assign(line, name, summary(false), on_event);
+                    }
+                    return Ok(());
+                }
+                return Err(EngineError::WaitTimeout {
+                    line,
+                    timeout_secs: timeout,
+                    attempts: attempt,
+                    reason,
+                });
+            }
+            on_event(Event::Wait {
+                line,
+                message: format!(
+                    "tentativa {attempt}: {reason}; de novo em {}",
+                    human_secs(interval)
+                ),
+            });
+            tokio::time::sleep(pause).await;
+        }
     }
 
     async fn block<F>(&mut self, block: &Block, on_event: &mut F) -> Result<(), EngineError>
@@ -445,6 +717,8 @@ impl Run<'_> {
                         "retry"
                     } else if on_error == OnError::Continue {
                         "continue"
+                    } else if self.waiting > 0 {
+                        "wait"
                     } else {
                         "fail"
                     };
@@ -465,6 +739,7 @@ impl Run<'_> {
                             output.structured = Some(serde_json::json!({ "error": message }));
                             break output;
                         }
+                        // "fail" e "wait": quem decide é o chamador.
                         _ => {
                             return Err(EngineError::Block {
                                 line: block.line,

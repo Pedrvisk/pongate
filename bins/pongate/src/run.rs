@@ -318,12 +318,14 @@ fn print_event(event: &Event, json: bool) {
             let next = match *next {
                 "retry" => "tentando de novo",
                 "continue" => "seguindo (on_error=continue)",
+                "wait" => "o <wait> tenta de novo",
                 _ => "parando",
             };
             writeln!(out, "!!! [{line}] <{tag}> falhou: {error} ({next})")
         }
         Event::VarSet { line, name, value } => writeln!(out, "    [{line}] {name} = {value}"),
         Event::Log { line, message } => writeln!(out, "--- [{line}] {message}"),
+        Event::Wait { line, message } => writeln!(out, "... [{line}] <wait> {message}"),
     };
 }
 

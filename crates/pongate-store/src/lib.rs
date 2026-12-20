@@ -196,7 +196,7 @@ pub fn redact_url(url: &str) -> String {
 }
 
 /// Erro de banco sem a URL de conexão (que pode ter senha).
-#[cfg(any(feature = "postgres", feature = "mysql"))]
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 pub(crate) fn sqlx_error(collection: Collection, name: &str, err: sqlx::Error) -> StoreError {
     if err
         .as_database_error()
