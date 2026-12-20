@@ -35,6 +35,8 @@ fn http(address: &str, request: &str) -> (u16, String) {
     (status, body)
 }
 
+/// Só o teste de SIGTERM (Unix) usa.
+#[cfg(unix)]
 fn post(address: &str, path: &str, key: &str, body: &str) -> (u16, String) {
     http(
         address,
