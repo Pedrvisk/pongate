@@ -5,16 +5,19 @@
 //! - [`FakeSshServer`]: servidor SSH local que atende como o emulador e,
 //!   no subsistema `netconf`, como um servidor NETCONF com datastores
 //!   `running` e `candidate`.
+//! - [`FakeSnmpAgent`]: agente SNMP v1/v2c local com uma MIB-2 pequena.
 //! - [`FakeTelnetServer`]: servidor Telnet local (negociação + login) que
 //!   atende como o emulador.
 
 mod cisco;
 mod netconf;
+mod snmp;
 mod ssh;
 mod telnet;
 
 pub use cisco::{CiscoOptions, FakeCisco};
 pub use netconf::NetconfOptions;
+pub use snmp::{FakeSnmpAgent, SnmpAgentOptions};
 pub use ssh::{FakeSshServer, SshServerOptions};
 pub use telnet::{FakeTelnetServer, Negotiated, TelnetServerOptions};
 

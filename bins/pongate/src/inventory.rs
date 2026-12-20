@@ -72,6 +72,10 @@ pub struct DeviceAdd {
     /// grupo)
     #[arg(long)]
     credential: Option<String>,
+    /// Credencial só para um protocolo, ex.: --credential-for snmp=comunidade
+    /// (pode repetir)
+    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    protocol_credentials: Vec<String>,
 }
 
 #[derive(Args)]
@@ -109,6 +113,12 @@ pub struct DeviceEdit {
     /// Tira a credencial própria (passa a valer a do grupo)
     #[arg(long)]
     no_credential: bool,
+    /// Credencial só para um protocolo, ex.: --credential-for snmp=comunidade
+    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    protocol_credentials: Vec<String>,
+    /// Tira a credencial própria do protocolo
+    #[arg(long = "unset-credential-for", value_name = "PROTOCOLO")]
+    unset_protocol_credentials: Vec<String>,
 }
 
 fn parse_ports(items: &[String]) -> anyhow::Result<BTreeMap<String, u16>> {
@@ -122,6 +132,22 @@ fn parse_ports(items: &[String]) -> anyhow::Result<BTreeMap<String, u16>> {
             bail!("--port {item:?}: use PROTOCOLO=PORTA, ex.: ssh=2222");
         };
         out.insert(proto.to_owned(), port);
+    }
+    Ok(out)
+}
+
+/// `snmp=comunidade` repetido vira mapa protocolo -> credencial.
+pub fn parse_protocol_credentials(items: &[String]) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for item in items {
+        let parsed = item
+            .split_once('=')
+            .map(|(p, c)| (p.trim(), c.trim()))
+            .filter(|(p, c)| !p.is_empty() && !c.is_empty());
+        let Some((protocol, credential)) = parsed else {
+            bail!("--credential-for {item:?}: use PROTOCOLO=CREDENCIAL, ex.: snmp=comunidade");
+        };
+        out.insert(protocol.to_owned(), credential.to_owned());
     }
     Ok(out)
 }
@@ -165,6 +191,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 .add_device(&DeviceEntry {
                     device,
                     credential: args.credential,
+                    protocol_credentials: parse_protocol_credentials(&args.protocol_credentials)?,
                 })
                 .await?;
             println!("equipamento {} cadastrado", args.name);
@@ -195,6 +222,12 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 entry.credential = None;
             } else if let Some(credential) = args.credential {
                 entry.credential = Some(credential);
+            }
+            entry
+                .protocol_credentials
+                .extend(parse_protocol_credentials(&args.protocol_credentials)?);
+            for protocol in &args.unset_protocol_credentials {
+                entry.protocol_credentials.remove(protocol);
             }
             inventory.save_device(&entry).await?;
             println!("equipamento {} alterado", args.name);
@@ -234,11 +267,17 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
         DeviceCommand::Show { name, json } => {
             let (device, credential) = inventory.effective(&name).await?;
             let (credential, source) = credential.unzip();
+            let by_protocol = inventory.effective_protocol_credentials(&name).await?;
             if json {
+                let protocols: BTreeMap<&String, Value> = by_protocol
+                    .iter()
+                    .map(|(p, (c, s))| (p, json!({ "credential": c, "source": s })))
+                    .collect();
                 let value = json!({
                     "device": device,
                     "credential": credential,
                     "credential_source": source,
+                    "protocol_credentials": protocols,
                 });
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
@@ -258,6 +297,9 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 match (credential, source) {
                     (Some(c), Some(s)) => println!("credencial:  {c} ({s})"),
                     _ => println!("credencial:  - (nenhuma)"),
+                }
+                for (protocol, (c, s)) in &by_protocol {
+                    println!("  {protocol}: {c} ({s})");
                 }
                 if !device.vars.is_empty() {
                     println!("variáveis (já com as dos grupos):");
@@ -327,6 +369,10 @@ pub enum GroupCommand {
         /// Credencial herdada pelos equipamentos do grupo
         #[arg(long)]
         credential: Option<String>,
+        /// Credencial de um protocolo herdada pelos membros, ex.:
+        /// --credential-for snmp=comunidade
+        #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+        protocol_credentials: Vec<String>,
         /// Variável herdada, ex.: --var site=sp (pode repetir)
         #[arg(long = "var", value_name = "NOME=VALOR")]
         vars: Vec<String>,
@@ -341,6 +387,10 @@ pub enum GroupCommand {
         /// Tira a credencial do grupo
         #[arg(long)]
         no_credential: bool,
+        #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+        protocol_credentials: Vec<String>,
+        #[arg(long = "unset-credential-for", value_name = "PROTOCOLO")]
+        unset_protocol_credentials: Vec<String>,
         #[arg(long = "var", value_name = "NOME=VALOR")]
         vars: Vec<String>,
         #[arg(long = "unset-var", value_name = "NOME")]
@@ -368,12 +418,14 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
             name,
             description,
             credential,
+            protocol_credentials,
             vars,
         } => {
             let group = Group {
                 name: name.clone(),
                 description,
                 credential,
+                protocol_credentials: parse_protocol_credentials(&protocol_credentials)?,
                 vars: vars_map(&vars)?,
             };
             inventory.add_group(&group).await?;
@@ -384,6 +436,8 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
             description,
             credential,
             no_credential,
+            protocol_credentials,
+            unset_protocol_credentials,
             vars,
             unset_vars,
         } => {
@@ -395,6 +449,12 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 group.credential = None;
             } else if credential.is_some() {
                 group.credential = credential;
+            }
+            group
+                .protocol_credentials
+                .extend(parse_protocol_credentials(&protocol_credentials)?);
+            for protocol in &unset_protocol_credentials {
+                group.protocol_credentials.remove(protocol);
             }
             group.vars.extend(vars_map(&vars)?);
             for var in &unset_vars {
@@ -453,6 +513,9 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                     "credencial:    {}",
                     group.credential.as_deref().unwrap_or("-")
                 );
+                for (protocol, c) in &group.protocol_credentials {
+                    println!("  {protocol}: {c}");
+                }
                 println!("equipamentos:  {}", list_or_dash(&members));
                 if !group.vars.is_empty() {
                     println!("variáveis:");

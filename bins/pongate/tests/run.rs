@@ -4,7 +4,10 @@
 
 use std::process::Command;
 
-use pongate_testkit::{FakeSshServer, FakeTelnetServer, SshServerOptions, TelnetServerOptions};
+use pongate_testkit::{
+    FakeSnmpAgent, FakeSshServer, FakeTelnetServer, SnmpAgentOptions, SshServerOptions,
+    TelnetServerOptions,
+};
 
 fn example(name: &str) -> String {
     format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -216,4 +219,55 @@ async fn netconf_example_against_fake_server() {
     assert!(ifaces.iter().any(|i| i["name"] == "GigabitEthernet2"
         && i["description"] == "gerenciado pelo pongate (WS-C3850-24T)"));
     assert!(stderr.contains("r1: 2 interfaces; hostname R1"), "{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snmp_only_script_with_community_from_env() {
+    let agent = FakeSnmpAgent::start(SnmpAgentOptions::default())
+        .await
+        .unwrap();
+    let port = agent.port.to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("snmp.pg");
+    std::fs::write(
+        &script,
+        "<snmp op=\"walk\" as=\"ifaces\">1.3.6.1.2.1.2.2.1.2</snmp>\n",
+    )
+    .unwrap();
+    let script = script.to_string_lossy().into_owned();
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--snmp-port",
+                &port,
+                "--json",
+            ])
+            .env("PONGATE_SNMP_COMMUNITY", "public")
+            .env("PONGATE_DB", dir.path().join("inv.db"))
+            .env_remove("PONGATE_USERNAME")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["vars"]["ifaces"]["structured"]["by_index"]["2"],
+        "GigabitEthernet2"
+    );
+    assert!(
+        stderr.contains("1.3.6.1.2.1.2.2.1.2.3 = STRING: \"GigabitEthernet3\""),
+        "{stderr}"
+    );
 }

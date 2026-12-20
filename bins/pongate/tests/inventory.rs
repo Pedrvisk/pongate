@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use pongate_testkit::{FakeSshServer, SshServerOptions};
+use pongate_testkit::{FakeSnmpAgent, FakeSshServer, SnmpAgentOptions, SshServerOptions};
 
 fn pongate(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pongate"));
@@ -17,7 +17,8 @@ fn pongate(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
         .env_remove("PONGATE_MASTER_KEY")
         .env_remove("PONGATE_PASSWORD")
         .env_remove("PONGATE_ENABLE_PASSWORD")
-        .env_remove("PONGATE_USERNAME");
+        .env_remove("PONGATE_USERNAME")
+        .env_remove("PONGATE_SNMP_COMMUNITY");
     for (k, v) in envs {
         command.env(k, v);
     }
@@ -169,4 +170,122 @@ async fn run_device_from_inventory() {
     );
     assert!(!stdout.contains("enable123"));
     assert!(!db.windows(9).any(|w| w == b"enable123"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snmp_credential_per_protocol() {
+    let ssh = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let agent = FakeSnmpAgent::start(SnmpAgentOptions::default())
+        .await
+        .unwrap();
+    let (ssh_port, snmp_port) = (ssh.port, agent.port);
+    let dir = tempfile::tempdir().unwrap();
+    let script = format!("{}/../../examples/snmp.pg", env!("CARGO_MANIFEST_DIR"));
+    let d = dir.path().to_owned();
+
+    let (stdout, stderr) = tokio::task::spawn_blocking(move || {
+        let d = d.as_path();
+        ok(d, &["vault", "init"], &[]);
+        ok(
+            d,
+            &["credential", "add", "noc", "-u", "admin"],
+            &[
+                ("PONGATE_PASSWORD", "cisco"),
+                ("PONGATE_ENABLE_PASSWORD", "enable123"),
+            ],
+        );
+        ok(
+            d,
+            &["credential", "add", "snmp-rw", "--type", "snmp-community"],
+            &[("PONGATE_SNMP_COMMUNITY", "private")],
+        );
+        ok(
+            d,
+            &["group", "add", "core", "--credential-for", "snmp=snmp-rw"],
+            &[],
+        );
+        ok(
+            d,
+            &[
+                "device",
+                "add",
+                "r1",
+                "--host",
+                "127.0.0.1",
+                "--platform",
+                "cisco_ios",
+                "--credential",
+                "noc",
+                "--group",
+                "core",
+                "--port",
+                &format!("ssh={ssh_port}"),
+                "--port",
+                &format!("snmp={snmp_port}"),
+            ],
+            &[],
+        );
+        let show = ok(d, &["device", "show", "r1", "--json"], &[]);
+        let show: serde_json::Value = serde_json::from_str(&show).unwrap();
+        assert_eq!(
+            show["protocol_credentials"]["snmp"],
+            serde_json::json!({ "credential": "snmp-rw", "source": "group:core" })
+        );
+        let list = ok(d, &["credential", "list", "--json"], &[]);
+        assert!(list.contains("snmp-rw"), "{list}");
+        assert!(
+            fails(d, &["credential", "remove", "snmp-rw"]).contains("em uso"),
+            "credencial usada só por protocolo também conta"
+        );
+        assert!(
+            fails(
+                d,
+                &["device", "edit", "r1", "--credential-for", "snmp=nada"]
+            )
+            .contains("não existe")
+        );
+
+        let out = pongate(
+            d,
+            &[
+                "run",
+                &script,
+                "--device",
+                "r1",
+                "--host-key",
+                "accept-any",
+                "--json",
+            ],
+            &[],
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "stdout:\n{stdout}\nstderr:\n{stderr}");
+        (stdout, stderr)
+    })
+    .await
+    .unwrap();
+
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["vars"]["sys"]["structured"]["values"]["1.3.6.1.2.1.1.5.0"],
+        "R1"
+    );
+    assert!(
+        stderr.contains("R1: 3 interfaces, uptime 86400 s"),
+        "{stderr}"
+    );
+    assert!(
+        ssh.commands()
+            .contains(&"snmp-server location SP-DC1 (3 interfaces)".to_owned())
+    );
+    assert_eq!(
+        agent.get("1.3.6.1.2.1.1.4.0"),
+        Some(pongate_snmp::ber::Value::OctetString(
+            b"noc@example.com".to_vec()
+        ))
+    );
+    assert!(!stdout.contains("private") && !stderr.contains("private"));
 }

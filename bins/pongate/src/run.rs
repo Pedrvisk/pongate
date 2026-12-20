@@ -1,5 +1,6 @@
 //! `pongate run`: executa um script em um equipamento.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,6 +13,7 @@ use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
 use pongate_netconf::NetconfConfig;
+use pongate_snmp::SnmpConfig;
 use pongate_ssh::{HostKeyPolicy, SshConfig};
 use pongate_telnet::TelnetConfig;
 
@@ -51,9 +53,23 @@ pub struct RunArgs {
     #[arg(long)]
     netconf_port: Option<u16>,
 
+    /// Porta SNMP (padrão 161 ou a do inventário)
+    #[arg(long)]
+    snmp_port: Option<u16>,
+
     /// Credencial do cofre, no lugar da do inventário ou de -u/senha
     #[arg(long, conflicts_with = "key")]
     credential: Option<String>,
+
+    /// Credencial do cofre só para um protocolo, ex.: --credential-for
+    /// snmp=comunidade (pode repetir; vence a do inventário)
+    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    protocol_credentials: Vec<String>,
+
+    /// Comunidade SNMP v1/v2c para os blocos <snmp> (use a variável de
+    /// ambiente)
+    #[arg(long, env = "PONGATE_SNMP_COMMUNITY", hide_env_values = true)]
+    snmp_community: Option<String>,
 
     /// Usuário
     #[arg(short, long, env = "PONGATE_USERNAME")]
@@ -181,6 +197,7 @@ fn apply_ports(args: &RunArgs, device: &mut Device) {
         ("ssh", args.port),
         ("telnet", args.telnet_port),
         ("netconf", args.netconf_port),
+        ("snmp", args.snmp_port),
     ] {
         if let Some(port) = port {
             device.ports.insert(protocol.to_owned(), port);
@@ -188,16 +205,57 @@ fn apply_ports(args: &RunArgs, device: &mut Device) {
     }
 }
 
-/// Equipamento e credencial: do inventário (`--device`) ou da linha de
-/// comando (`--host`).
-async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Credential)> {
+/// Credenciais por protocolo da linha de comando: `--credential-for`
+/// (cofre) e a comunidade SNMP da variável de ambiente.
+async fn cli_protocol_credentials(
+    args: &RunArgs,
+    store: &StoreArgs,
+) -> anyhow::Result<BTreeMap<String, Credential>> {
+    let mut out = BTreeMap::new();
+    let wanted = crate::inventory::parse_protocol_credentials(&args.protocol_credentials)?;
+    if !wanted.is_empty() {
+        let inventory = store.open().await?;
+        let vault = store.vault()?;
+        for (protocol, name) in wanted {
+            out.insert(protocol, inventory.credential(&vault, &name).await?);
+        }
+    }
+    if let Some(community) = &args.snmp_community {
+        out.insert(
+            "snmp".to_owned(),
+            Credential {
+                name: "cli-snmp".to_owned(),
+                kind: CredentialKind::SnmpCommunity {
+                    community: Secret::new(community.as_str()),
+                },
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Equipamento e credenciais (geral e por protocolo): do inventário
+/// (`--device`) ou da linha de comando (`--host`).
+async fn target(
+    args: &RunArgs,
+    store: &StoreArgs,
+) -> anyhow::Result<(Device, Credential, BTreeMap<String, Credential>)> {
+    let from_cli = cli_protocol_credentials(args, store).await?;
     if let Some(name) = &args.device {
         let inventory = store.open().await?;
         let vault = store.vault()?;
-        let (mut device, credential) = match &args.credential {
+        let (mut device, credential, mut protocols) = match &args.credential {
             Some(credential) => {
                 let (device, _) = inventory.effective(name).await?;
-                (device, inventory.credential(&vault, credential).await?)
+                let mut protocols = BTreeMap::new();
+                for (protocol, (c, _)) in inventory.effective_protocol_credentials(name).await? {
+                    protocols.insert(protocol, inventory.credential(&vault, &c).await?);
+                }
+                (
+                    device,
+                    inventory.credential(&vault, credential).await?,
+                    protocols,
+                )
             }
             None => {
                 let resolved = inventory.resolve(&vault, name).await?;
@@ -206,11 +264,16 @@ async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Cr
                     source = %resolved.credential_source,
                     "credencial do inventário"
                 );
-                (resolved.device, resolved.credential)
+                (
+                    resolved.device,
+                    resolved.credential,
+                    resolved.protocol_credentials,
+                )
             }
         };
+        protocols.extend(from_cli);
         apply_ports(args, &mut device);
-        return Ok((device, credential));
+        return Ok((device, credential, protocols));
     }
 
     let host = args.host.clone().unwrap_or_default();
@@ -227,9 +290,13 @@ async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Cr
             let inventory = store.open().await?;
             inventory.credential(&store.vault()?, name).await?
         }
+        // Script só com <snmp>: a comunidade basta.
+        None if args.username.is_none() && from_cli.contains_key("snmp") => {
+            from_cli["snmp"].clone()
+        }
         None => credential(args)?,
     };
-    Ok((device, credential))
+    Ok((device, credential, from_cli))
 }
 
 pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
@@ -245,7 +312,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         )
     })?;
 
-    let (device, credential) = target(&args, store).await?;
+    let (device, credential, credentials) = target(&args, store).await?;
     let drivers = load_drivers(args.drivers_dir.as_deref())?;
     if drivers.get(&device.platform).is_none() {
         bail!(
@@ -269,6 +336,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let input = RunInput {
         device,
         credential,
+        credentials,
         vars: parse_vars(&args.vars)?,
     };
     let ssh = SshConfig {
@@ -284,6 +352,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
                 rpc_timeout: Duration::from_secs(args.timeout),
             },
             ssh,
+            snmp: SnmpConfig::default(),
             telnet: TelnetConfig {
                 connect_timeout: Duration::from_secs(args.connect_timeout),
                 command_timeout: Duration::from_secs(args.timeout),

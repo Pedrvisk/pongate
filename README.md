@@ -6,14 +6,15 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** v0.6. Scripts com blocos `<ssh>`, `<telnet>` e `<netconf>` já
-> rodam de ponta a ponta: CLI em equipamentos Cisco IOS/IOS-XE (ou qualquer
-> CLI com o driver `generic`), com variáveis, modo de configuração e
-> paginação automática, e NETCONF com a resposta convertida para JSON. A
-> saída de um protocolo pode ser usada no outro. Equipamentos, grupos e
+> **Status:** v0.7. Os quatro protocolos já rodam de ponta a ponta nos
+> scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
+> com o driver `generic`, com modo de configuração e paginação automática),
+> `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
+> `walk`, `bulk-walk`, `set`). A saída de um protocolo pode ser usada no
+> outro, e cada protocolo pode ter a sua credencial. Equipamentos, grupos e
 > credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
-> MySQL/MariaDB ou MongoDB. SNMP, histórico de execuções, execução
-> paralela e API chegam nas próximas versões. Veja o
+> MySQL/MariaDB ou MongoDB. Histórico de execuções, execução paralela e API
+> chegam nas próximas versões. Veja o
 > [roadmap](#roadmap).
 
 ## Por que
@@ -201,6 +202,9 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--port` | Porta SSH (padrão 22 ou a do cadastro) |
 | `--telnet-port` | Porta Telnet (padrão 23 ou a do cadastro) |
 | `--netconf-port` | Porta NETCONF (padrão 830 ou a do cadastro) |
+| `--snmp-port` | Porta SNMP (padrão 161 ou a do cadastro) |
+| `--credential-for snmp=NOME` | Credencial do cofre só para um protocolo (vence a do cadastro; pode repetir) |
+| `PONGATE_SNMP_COMMUNITY` | Comunidade SNMP para os blocos `<snmp>` sem usar o cofre (variável de ambiente) |
 | `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
 | `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
@@ -240,15 +244,17 @@ variáveis (já com as dos grupos):
 | --- | --- |
 | `pongate vault init` / `status` | Cria a chave mestra; mostra banco, contagens e se a chave confere |
 | `pongate credential add\|list\|show\|remove` | Credenciais `password` (com enable), `key` (chave SSH) e `snmp-community`. `--replace` troca a senha |
-| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--credential`, `--var` e descrição |
-| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential` |
+| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--credential`, `--credential-for snmp=NOME`, `--var` e descrição |
+| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
 | `pongate inventory export\|import` | Inventário em YAML, sem segredos, para versionar em git ([exemplo](examples/inventory.yaml)) |
 | `pongate run --device` | Usa host, porta, plataforma, variáveis e credencial do inventário |
 
 **Herança:** o equipamento recebe as variáveis dos seus grupos, na ordem em
 que eles aparecem (o último vence), e as próprias variáveis vencem as dos
 grupos. A credencial é a do equipamento ou, se ele não tiver, a do primeiro
-grupo que tiver uma. No script, as variáveis ficam em `device.vars.*`.
+grupo que tiver uma. Uma credencial própria de protocolo
+(`--credential-for snmp=NOME`) segue a mesma regra e vale só para aquele
+protocolo. No script, as variáveis ficam em `device.vars.*`.
 
 **Segurança do cofre:** cada segredo é cifrado com AES-256-GCM, com nonce
 aleatório e amarrado ao nome da credencial (copiar o valor para outro
@@ -283,7 +289,7 @@ Binários prontos para Linux, macOS e Windows saem em cada
 | --- | --- |
 | `<ssh>` / `<telnet>` | Envia comandos de CLI, um por linha. Atributos: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
 | `<netconf>` | Operação NETCONF (`op="get-config"`, `edit-config`, `commit`, `lock` ... ou RPC livre) com o XML no corpo; resposta em JSON |
-| `<snmp>` | `op="get"`, `walk`, `set` com os OIDs no corpo |
+| `<snmp>` | SNMP v1/v2c: `op="get"`, `get-next`, `walk`, `bulk-walk` ou `set`, com os OIDs no corpo; resposta em JSON |
 | `<vars>` | Variáveis do script, uma por linha: `nome = valor` |
 | `<set/>` | Cria variável a partir de outra: `from`, `regex`, `value` |
 | `<if cond>` / `<else/>` | Condicional |
@@ -303,9 +309,9 @@ A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
 indefinida no template é erro, para um nome digitado errado não virar um
 comando incompleto no equipamento.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`, `<set/>`, `<wait>` e `<log>` em um
-> equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, outros
-> protocolos ou `device`/`group` são recusados com a linha exata antes de
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e `<log>` em um
+> equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, tags de
+> plugin ou `device`/`group` são recusados com a linha exata antes de
 > qualquer conexão; esses recursos chegam nas fases 4 a 9.
 
 ### Telnet: `<telnet>`
@@ -448,6 +454,102 @@ $env:PONGATE_PASSWORD = 'minha-senha'
 pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --netconf-port 830
 ```
 
+### SNMP: `<snmp>`
+
+SNMP v1 e v2c sobre UDP (porta 161), implementado no próprio pongate (sem
+bibliotecas nativas). O corpo tem um OID numérico por linha; no `set`, cada
+linha é `OID TIPO VALOR`, com os tipos do net-snmp: `i` (inteiro), `u`
+(Gauge32), `c` (Counter32), `t` (Timeticks), `s` (texto), `x` (hexa), `a`
+(IPv4) e `o` (OID).
+
+```xml
+<!-- examples/snmp.pg -->
+<snmp as="sys">
+  1.3.6.1.2.1.1.5.0
+  1.3.6.1.2.1.1.3.0
+</snmp>
+
+<snmp op="bulk-walk" as="ifaces">1.3.6.1.2.1.2.2.1.2</snmp>
+
+<ssh mode="config">
+  snmp-server location {{ local }} ({{ ifaces.structured.by_index | length }} interfaces)
+</ssh>
+
+<snmp op="set" as="contact">
+  1.3.6.1.2.1.1.4.0 s "{{ contato }}"
+</snmp>
+
+<log>{{ sys.structured.values["1.3.6.1.2.1.1.5.0"] }}: uptime {{ sys.structured.varbinds[1].value // 100 }} s</log>
+```
+
+| Atributo | Padrão | Para quê |
+| --- | --- | --- |
+| `op` | `get` | `get`, `get-next`, `walk`, `bulk-walk` (v2c, mais rápido) ou `set` |
+| `version` | `2c` | `1` ou `2c` (SNMPv3 ainda não) |
+| `timeout` | 5 s | Espera por resposta em cada tentativa (`500ms`, `5s` ...) |
+| `retries` | 2 | Novas tentativas quando a resposta não chega (UDP perde pacote) |
+| `max_repetitions` | 10 | Linhas por pedido no `bulk-walk` |
+| `max_rows` | 10000 | Limite de linhas de um walk |
+
+A saída fica em `x.raw`, uma linha por valor no formato do net-snmp
+(`1.3.6.1.2.1.1.5.0 = STRING: "R1"`), e em `x.structured`:
+
+| Campo | O que tem |
+| --- | --- |
+| `varbinds` | Lista com `oid`, `type` (`INTEGER`, `STRING`, `Hex-STRING`, `Counter64`, `Timeticks` ...) e `value`; no walk também `index` |
+| `values` | Valor por OID: `x.structured.values["1.3.6.1.2.1.1.5.0"]` |
+| `value` | O valor, quando o bloco devolve um só |
+| `by_index` | No walk, valor por índice da tabela: `ifaces.structured.by_index["2"]` |
+
+Números (contadores, inteiros, timeticks) viram número no JSON; texto que
+não é imprimível (MAC, por exemplo) vira hexa (`00 1A 2B 3C 4D 02`). No v2c
+um OID que não existe volta com tipo `noSuchObject`/`noSuchInstance` e
+valor `null`; no v1 isso é erro. `error-status` do agente (`noAccess`,
+`notWritable` ...) faz o bloco falhar com o OID que causou o erro. Comunidade
+errada não tem resposta: o bloco falha por tempo esgotado.
+
+**Credencial por protocolo.** A comunidade fica no cofre como credencial
+`snmp-community` e é ligada ao protocolo `snmp` com `--credential-for`, no
+equipamento ou no grupo (o equipamento vence, depois o primeiro grupo que
+tiver). Os outros protocolos continuam usando a credencial geral. Sem
+credencial própria, o `<snmp>` usa a geral, então um equipamento só de SNMP
+pode ter a comunidade como credencial principal.
+
+**Linux / macOS:**
+
+```bash
+# A comunidade é pedida no terminal (ou vem de PONGATE_SNMP_COMMUNITY)
+pongate credential add snmp-rw --type snmp-community
+
+# Vale para todos os equipamentos do grupo
+pongate group edit core --credential-for snmp=snmp-rw
+# ... ou só para um equipamento
+pongate device edit r1 --credential-for snmp=snmp-rw --port snmp=161
+
+pongate run examples/snmp.pg --device r1
+
+# Sem cadastro: só a comunidade, para um script que usa apenas <snmp>
+export PONGATE_SNMP_COMMUNITY='public'
+pongate run consulta.pg --host 10.0.0.1
+```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate credential add snmp-rw --type snmp-community
+pongate group edit core --credential-for snmp=snmp-rw
+pongate device edit r1 --credential-for snmp=snmp-rw --port snmp=161
+
+pongate run examples/snmp.pg --device r1
+
+# Sem cadastro
+$env:PONGATE_SNMP_COMMUNITY = 'public'
+pongate run consulta.pg --host 10.0.0.1
+```
+
+> No SNMP v1/v2c a comunidade passa em texto puro pela rede. Prefira uma
+> comunidade só de leitura e restrinja o acesso por ACL no equipamento.
+
 ### Esperando um retorno: `<wait>`
 
 ```xml
@@ -518,17 +620,18 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-script`](crates/pongate-script) | Parser e AST dos scripts `.pg`, com erros de linha e coluna |
 | [`pongate-template`](crates/pongate-template) | Interpolação `{{ var }}` com filtros |
 | [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
+| [`pongate-snmp`](crates/transports/pongate-snmp) | Transporte SNMP v1/v2c com BER próprio (`get`, `get-next`, `walk`, `bulk-walk`, `set`) |
 | [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
 | [`pongate-netconf`](crates/transports/pongate-netconf) | Transporte NETCONF sobre SSH (framing 1.0 e 1.1, operações do RFC 6241, XML para JSON) |
 | [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
 | [`pongate-store`](crates/pongate-store) | Trait `Store` e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
-| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF locais para os testes (não publicado) |
+| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
 | [`pongate`](bins/pongate) | CLI: `validate`, `run`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
 Planejados: `pongate-scheduler`,
-`pongate-api`, o transporte `pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
+`pongate-api`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
@@ -538,7 +641,7 @@ Planejados: `pongate-scheduler`,
 3. **Inventário e cofre** de credenciais (SQLite, PostgreSQL, MySQL, MongoDB) ✅
 4. **Telnet** com a mesma CLI do SSH e uso cruzado entre protocolos (v0.5) ✅
 5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6) ✅
-6. **SNMP** v1/v2c com `get`, `walk` e `set` (v0.7)
+6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
 7. **Histórico de execuções** no banco e `pongate history` (v0.8)
 8. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
 9. **API REST, daemon e cron**

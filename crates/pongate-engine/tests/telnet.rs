@@ -51,6 +51,7 @@ fn input(ssh_port: Option<u16>, telnet_port: u16) -> RunInput {
             },
         },
         vars: Vars::new(),
+        credentials: Default::default(),
     }
 }
 

@@ -6,8 +6,8 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<telnet>`, `<netconf>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
-//! protocolos chegam nas próximas fases do roadmap; scripts que usam esses
+//! `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e as tags de
+//! plugin chegam nas próximas fases do roadmap; scripts que usam esses
 //! recursos são recusados antes de qualquer conexão.
 
 mod error;
@@ -40,13 +40,18 @@ pub struct EngineConfig {
     pub telnet: pongate_telnet::TelnetConfig,
     #[cfg(feature = "netconf")]
     pub netconf: pongate_netconf::NetconfConfig,
+    #[cfg(feature = "snmp")]
+    pub snmp: pongate_snmp::SnmpConfig,
 }
 
 /// O que rodar e onde.
 #[derive(Debug, Clone)]
 pub struct RunInput {
     pub device: Device,
+    /// Credencial geral, usada pelos protocolos sem credencial própria.
     pub credential: Credential,
+    /// Credencial própria de um protocolo (ex.: `snmp` com a comunidade).
+    pub credentials: BTreeMap<String, Credential>,
     /// Variáveis passadas de fora (CLI, API). Têm prioridade sobre as do
     /// bloco `<vars>`.
     pub vars: Vars,
@@ -213,6 +218,10 @@ impl Engine {
                 self.config.ssh.clone(),
                 Arc::clone(&self.drivers),
             ))),
+            #[cfg(feature = "snmp")]
+            BlockKind::Snmp => Some(Box::new(pongate_snmp::SnmpTransport::new(
+                self.config.snmp.clone(),
+            ))),
             #[cfg(feature = "netconf")]
             BlockKind::Netconf => Some(Box::new(pongate_netconf::NetconfTransport::new(
                 self.config.netconf.clone(),
@@ -234,6 +243,7 @@ fn supported(kind: &BlockKind) -> bool {
         BlockKind::Ssh => cfg!(feature = "ssh"),
         BlockKind::Telnet => cfg!(feature = "telnet"),
         BlockKind::Netconf => cfg!(feature = "netconf"),
+        BlockKind::Snmp => cfg!(feature = "snmp"),
         _ => false,
     }
 }
@@ -803,7 +813,12 @@ impl Run<'_> {
                 .ok_or_else(|| pongate_core::Error::Unsupported(tag.clone()))?;
             let port = self.input.device.port(&tag, transport.default_port());
             let target = Target::from_device(&self.input.device, port);
-            transport.connect(&target, &self.input.credential).await?;
+            let credential = self
+                .input
+                .credentials
+                .get(&tag)
+                .unwrap_or(&self.input.credential);
+            transport.connect(&target, credential).await?;
             self.sessions.insert(tag.clone(), transport);
         }
         let Some(transport) = self.sessions.get_mut(&tag) else {

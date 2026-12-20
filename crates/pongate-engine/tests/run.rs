@@ -42,6 +42,7 @@ fn input(server: &FakeSshServer, vars: Vars) -> RunInput {
             },
         },
         vars,
+        credentials: Default::default(),
     }
 }
 

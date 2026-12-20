@@ -1,0 +1,22 @@
+[package]
+name = "pongate-snmp"
+description = "Transporte SNMP v1/v2c (get, walk, set) do pongate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+pongate-core.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pongate-testkit.workspace = true
+
+[lints]
+workspace = true

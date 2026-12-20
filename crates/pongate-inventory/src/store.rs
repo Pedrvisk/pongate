@@ -183,7 +183,27 @@ impl Inventory {
                 });
             }
         }
-        self.check_credential_ref(entry.credential.as_deref()).await
+        self.check_credential_ref(entry.credential.as_deref())
+            .await?;
+        self.check_protocol_credentials(&entry.protocol_credentials)
+            .await
+    }
+
+    async fn check_protocol_credentials(&self, map: &BTreeMap<String, String>) -> Result<()> {
+        for (protocol, credential) in map {
+            let valid = !protocol.is_empty()
+                && protocol.len() <= 32
+                && protocol
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == ':');
+            if !valid {
+                return Err(InventoryError::Corrupt(format!(
+                    "protocolo `{protocol}` inválido (use o nome da tag, ex.: snmp)"
+                )));
+            }
+            self.check_credential_ref(Some(credential)).await?;
+        }
+        Ok(())
     }
 
     /// Cadastra um equipamento novo.
@@ -219,7 +239,10 @@ impl Inventory {
 
     async fn check_group(&self, group: &Group) -> Result<()> {
         check_name(&group.name)?;
-        self.check_credential_ref(group.credential.as_deref()).await
+        self.check_credential_ref(group.credential.as_deref())
+            .await?;
+        self.check_protocol_credentials(&group.protocol_credentials)
+            .await
     }
 
     pub async fn add_group(&self, group: &Group) -> Result<()> {
@@ -358,14 +381,8 @@ impl Inventory {
         let mut out = Vec::new();
         for record in self.store.list(Collection::Credentials).await? {
             let name = record.name;
-            let used_by = devices
-                .iter()
-                .filter(|d| d.credential.as_deref() == Some(name.as_str()))
-                .count()
-                + groups
-                    .iter()
-                    .filter(|g| g.credential.as_deref() == Some(name.as_str()))
-                    .count();
+            let used_by = devices.iter().filter(|d| d.uses_credential(&name)).count()
+                + groups.iter().filter(|g| g.uses_credential(&name)).count();
             let kind = record
                 .data
                 .get("kind")
@@ -387,14 +404,14 @@ impl Inventory {
             .devices()
             .await?
             .into_iter()
-            .filter(|e| e.credential.as_deref() == Some(name))
+            .filter(|e| e.uses_credential(name))
             .map(|e| format!("equipamento {}", e.device.name))
             .collect();
         users.extend(
             self.groups()
                 .await?
                 .into_iter()
-                .filter(|g| g.credential.as_deref() == Some(name))
+                .filter(|g| g.uses_credential(name))
                 .map(|g| format!("grupo {}", g.name)),
         );
         if !users.is_empty() {
@@ -431,16 +448,43 @@ impl Inventory {
         Ok((device, credential))
     }
 
+    /// Credenciais por protocolo (nome e origem), herdadas dos grupos: a do
+    /// equipamento vence, depois a do primeiro grupo que tiver.
+    pub async fn effective_protocol_credentials(
+        &self,
+        name: &str,
+    ) -> Result<BTreeMap<String, (String, String)>> {
+        let entry = self.device(name).await?;
+        let mut out: BTreeMap<String, (String, String)> = entry
+            .protocol_credentials
+            .into_iter()
+            .map(|(p, c)| (p, (c, "device".to_owned())))
+            .collect();
+        for group_name in &entry.device.groups {
+            let group = self.group(group_name).await?;
+            for (protocol, credential) in group.protocol_credentials {
+                out.entry(protocol)
+                    .or_insert_with(|| (credential, format!("group:{}", group.name)));
+            }
+        }
+        Ok(out)
+    }
+
     /// Tudo o que é preciso para rodar um script no equipamento.
     pub async fn resolve(&self, vault: &Vault, name: &str) -> Result<Resolved> {
         let (device, credential) = self.effective(name).await?;
         let (credential_name, source) =
             credential.ok_or_else(|| InventoryError::NoCredential(name.to_owned()))?;
         let credential = self.credential(vault, &credential_name).await?;
+        let mut protocol_credentials = BTreeMap::new();
+        for (protocol, (credential, _)) in self.effective_protocol_credentials(name).await? {
+            protocol_credentials.insert(protocol, self.credential(vault, &credential).await?);
+        }
         Ok(Resolved {
             device,
             credential,
             credential_source: source,
+            protocol_credentials,
         })
     }
 

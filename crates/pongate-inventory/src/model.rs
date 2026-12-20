@@ -14,6 +14,10 @@ pub struct DeviceEntry {
     pub device: Device,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+    /// Credencial própria de um protocolo, ex.: `{ snmp = "comunidade-ro" }`.
+    /// Vence a credencial geral para aquele protocolo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub protocol_credentials: BTreeMap<String, String>,
 }
 
 impl DeviceEntry {
@@ -21,7 +25,14 @@ impl DeviceEntry {
         Self {
             device,
             credential: None,
+            protocol_credentials: BTreeMap::new(),
         }
+    }
+
+    /// `true` quando usa a credencial, como geral ou de um protocolo.
+    pub fn uses_credential(&self, name: &str) -> bool {
+        self.credential.as_deref() == Some(name)
+            || self.protocol_credentials.values().any(|c| c == name)
     }
 }
 
@@ -33,6 +44,9 @@ pub struct Group {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+    /// Credencial própria de um protocolo, passada para os membros.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub protocol_credentials: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, Value>,
 }
@@ -43,6 +57,12 @@ impl Group {
             name: name.into(),
             ..Self::default()
         }
+    }
+
+    /// `true` quando usa a credencial, como geral ou de um protocolo.
+    pub fn uses_credential(&self, name: &str) -> bool {
+        self.credential.as_deref() == Some(name)
+            || self.protocol_credentials.values().any(|c| c == name)
     }
 }
 
@@ -64,6 +84,8 @@ pub struct Resolved {
     pub credential: Credential,
     /// De onde veio a credencial: `device` ou `group:<nome>`.
     pub credential_source: String,
+    /// Credenciais próprias de protocolos (ex.: `snmp`), já decifradas.
+    pub protocol_credentials: BTreeMap<String, Credential>,
 }
 
 /// Formato de import/export (YAML). Credenciais aparecem só pelo nome: os

@@ -315,7 +315,7 @@ url = { type = "string", required = true }
 5. ✅ **NETCONF** (v0.6): `pongate-netconf` sobre o subsistema SSH `netconf`,
    framing 1.0 e 1.1, `get`, `get-config`, `edit-config`, `commit`,
    `lock`/`unlock` e RPC livre, com a resposta convertida para JSON.
-6. **SNMP** (v0.7): `pongate-snmp` v1/v2c com `get`, `get-next`, `walk`,
+6. ✅ **SNMP** (v0.7): `pongate-snmp` v1/v2c com `get`, `get-next`, `walk`,
    `bulk-walk` e `set`; credencial por protocolo no inventário.
 7. **Histórico de execuções** (v0.8): cada execução e cada passo gravados
    no banco (origem manual/agendada/API, usuário, tempos, status, saídas e

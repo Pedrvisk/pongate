@@ -1,0 +1,29 @@
+<!--
+  Lê nome, uptime e interfaces por SNMP, usa o resultado na CLI e grava o
+  contato com SNMP set.
+
+  pongate run examples/snmp.pg --device r1 --var local=SP-DC1
+  (o equipamento precisa de uma credencial snmp_community associada ao
+  protocolo snmp: pongate device edit r1 --credential-for snmp=comunidade)
+-->
+<vars>
+  local = SP-DC1
+  contato = noc@example.com
+</vars>
+
+<snmp as="sys">
+  1.3.6.1.2.1.1.5.0
+  1.3.6.1.2.1.1.3.0
+</snmp>
+
+<snmp op="bulk-walk" as="ifaces">1.3.6.1.2.1.2.2.1.2</snmp>
+
+<ssh mode="config">
+  snmp-server location {{ local }} ({{ ifaces.structured.by_index | length }} interfaces)
+</ssh>
+
+<snmp op="set" as="contact">
+  1.3.6.1.2.1.1.4.0 s "{{ contato }}"
+</snmp>
+
+<log>{{ sys.structured.values["1.3.6.1.2.1.1.5.0"] }}: {{ ifaces.structured.by_index | length }} interfaces, uptime {{ sys.structured.varbinds[1].value // 100 }} s</log>

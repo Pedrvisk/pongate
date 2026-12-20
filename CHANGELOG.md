@@ -5,6 +5,29 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Adicionado
+
+- Transporte SNMP (`pongate-snmp`) e blocos `<snmp>` nos scripts: v1 e
+  v2c sobre UDP com codificação BER própria (sem dependência nativa).
+  Operações `get`, `get-next`, `walk`, `bulk-walk` e `set` (tipos `i`, `u`,
+  `c`, `t`, `s`, `x`, `a`, `o`), com `timeout`, `retries`,
+  `max_repetitions` e `max_rows`.
+- Saída em `x.raw` (formato do net-snmp) e `x.structured` com
+  `varbinds`, `values` por OID, `value` (um só valor) e `by_index` (walk).
+  `error-status` do agente vira falha com o OID; no v2c,
+  `noSuchObject`/`noSuchInstance` voltam como valor `null`.
+- Credencial por protocolo: `--credential-for snmp=NOME` em `device add`,
+  `device edit`, `group add`, `group edit` e `run` (com
+  `--unset-credential-for` no edit). Herança igual à da credencial geral;
+  `device show` mostra a origem. Credencial usada só por protocolo também
+  impede a remoção e conta no `credential list`.
+- `pongate run --snmp-port` e `PONGATE_SNMP_COMMUNITY` para rodar
+  `<snmp>` sem cofre; um script só com `<snmp>` não precisa de usuário.
+- `RunInput.credentials` no engine (credencial por protocolo).
+- Exemplo `examples/snmp.pg` e agente SNMP falso no `pongate-testkit`.
+
 ## [0.6.0] - 2026-12-20
 
 ### Adicionado
