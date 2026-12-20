@@ -9,5 +9,5 @@
 mod cli;
 mod driver;
 
-pub use cli::{CliSession, Mode};
+pub use cli::{BlockOptions, CliSession, Mode};
 pub use driver::{Driver, DriverError, Drivers, Enable};

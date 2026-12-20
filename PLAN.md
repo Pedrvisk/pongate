@@ -309,14 +309,24 @@ url = { type = "string", required = true }
    script.pg --host x` funcionando com variáveis.
 3. ✅ **Inventário e cofre**: CRUD, grupos com herança, credenciais
    cifradas, import/export YAML; SQLite, PostgreSQL, MySQL/MariaDB e MongoDB.
-4. **Engine paralelo**: muitos dispositivos, `if/for/set`, `on_error`, relatório.
-5. **NETCONF** e **SNMP**.
-6. **Telnet** e mais drivers (Huawei, Juniper, MikroTik).
-7. **API + daemon + scheduler**.
-8. **Plugins**: `plugin-api` (WIT + SDK), `plugin-host`, tags e filtros
+4. ✅ **Telnet** (v0.5): `pongate-telnet` com negociação de opções e
+   login, reaproveitando a `CliSession` do SSH; um script pode misturar
+   `<ssh>` e `<telnet>` no mesmo equipamento.
+5. **NETCONF** (v0.6): `pongate-netconf` sobre o subsistema SSH `netconf`,
+   framing 1.0 e 1.1, `get`, `get-config`, `edit-config`, `commit`,
+   `lock`/`unlock` e RPC livre, com a resposta convertida para JSON.
+6. **SNMP** (v0.7): `pongate-snmp` v1/v2c com `get`, `get-next`, `walk`,
+   `bulk-walk` e `set`; credencial por protocolo no inventário.
+7. **Histórico de execuções** (v0.8): cada execução e cada passo gravados
+   no banco (origem manual/agendada/API, usuário, tempos, status, saídas e
+   variáveis, sem segredos) e `pongate history`.
+8. **Engine paralelo**: muitos dispositivos, `if/for`, relatório; mais
+   drivers (Huawei, Juniper, MikroTik).
+9. **API + daemon + scheduler**.
+10. **Plugins**: `plugin-api` (WIT + SDK), `plugin-host`, tags e filtros
    de plugin no script; depois hooks, rotas de API e dados próprios.
-9. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
-10. Extras (muitos como plugins): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
+11. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
+12. Extras (muitos como plugins): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
 
 ## 11. Regras do repositório
 

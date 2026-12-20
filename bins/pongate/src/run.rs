@@ -12,6 +12,7 @@ use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
 use pongate_ssh::{HostKeyPolicy, SshConfig};
+use pongate_telnet::TelnetConfig;
 
 use crate::context::StoreArgs;
 
@@ -40,6 +41,10 @@ pub struct RunArgs {
     /// Porta SSH (padrão 22 ou a do inventário)
     #[arg(long)]
     port: Option<u16>,
+
+    /// Porta Telnet (padrão 23 ou a do inventário)
+    #[arg(long)]
+    telnet_port: Option<u16>,
 
     /// Credencial do cofre, no lugar da do inventário ou de -u/senha
     #[arg(long, conflicts_with = "key")]
@@ -165,6 +170,15 @@ fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
     })
 }
 
+/// Portas passadas na linha de comando vencem as do inventário.
+fn apply_ports(args: &RunArgs, device: &mut Device) {
+    for (protocol, port) in [("ssh", args.port), ("telnet", args.telnet_port)] {
+        if let Some(port) = port {
+            device.ports.insert(protocol.to_owned(), port);
+        }
+    }
+}
+
 /// Equipamento e credencial: do inventário (`--device`) ou da linha de
 /// comando (`--host`).
 async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Credential)> {
@@ -186,9 +200,7 @@ async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Cr
                 (resolved.device, resolved.credential)
             }
         };
-        if let Some(port) = args.port {
-            device.ports.insert("ssh".to_owned(), port);
-        }
+        apply_ports(args, &mut device);
         return Ok((device, credential));
     }
 
@@ -200,9 +212,7 @@ async fn target(args: &RunArgs, store: &StoreArgs) -> anyhow::Result<(Device, Cr
             .clone()
             .unwrap_or_else(|| "generic".to_owned()),
     );
-    if let Some(port) = args.port {
-        device.ports.insert("ssh".to_owned(), port);
-    }
+    apply_ports(args, &mut device);
     let credential = match &args.credential {
         Some(name) => {
             let inventory = store.open().await?;
@@ -259,6 +269,11 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
                 connect_timeout: Duration::from_secs(args.connect_timeout),
                 command_timeout: Duration::from_secs(args.timeout),
                 host_key,
+            },
+            telnet: TelnetConfig {
+                connect_timeout: Duration::from_secs(args.connect_timeout),
+                command_timeout: Duration::from_secs(args.timeout),
+                ..TelnetConfig::default()
             },
         },
     );

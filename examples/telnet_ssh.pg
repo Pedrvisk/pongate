@@ -1,0 +1,22 @@
+<!--
+  Lê o modelo pelo SSH e cria a VLAN pelo Telnet no mesmo equipamento,
+  mostrando a saída de um protocolo usada no outro.
+
+  pongate run examples/telnet_ssh.pg --device sw01 --var vlan=120
+-->
+<vars>
+  vlan = 100
+</vars>
+
+<ssh as="ver">show version</ssh>
+
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
+
+<telnet as="cfg" mode="config">
+  vlan {{ vlan }}
+   name {{ model | replace("-", "_") }}
+</telnet>
+
+<telnet as="vlans">show vlan brief</telnet>
+
+<log>{{ device.name }}: VLAN {{ vlan }} criada pelo Telnet com o nome {{ model | replace("-", "_") }}</log>

@@ -1,0 +1,22 @@
+[package]
+name = "pongate-telnet"
+description = "Transporte Telnet (CLI interativa) do pongate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+pongate-core.workspace = true
+pongate-drivers.workspace = true
+regex.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pongate-testkit.workspace = true
+
+[lints]
+workspace = true

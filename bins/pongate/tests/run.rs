@@ -4,7 +4,7 @@
 
 use std::process::Command;
 
-use pongate_testkit::{FakeSshServer, SshServerOptions};
+use pongate_testkit::{FakeSshServer, FakeTelnetServer, SshServerOptions, TelnetServerOptions};
 
 fn example(name: &str) -> String {
     format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"))
@@ -105,4 +105,62 @@ async fn wrong_password_exits_with_failure() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("falha de autenticação"), "{stderr}");
     assert!(!stderr.contains("errada"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_and_telnet_in_the_same_script() {
+    let ssh = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let telnet = FakeTelnetServer::start(TelnetServerOptions::default())
+        .await
+        .unwrap();
+    let (ssh_port, telnet_port) = (ssh.port.to_string(), telnet.port.to_string());
+    let script = example("telnet_ssh.pg");
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &ssh_port,
+                "--telnet-port",
+                &telnet_port,
+                "--name",
+                "sw01",
+                "--platform",
+                "cisco_ios",
+                "-u",
+                "admin",
+                "--host-key",
+                "accept-any",
+                "--var",
+                "vlan=130",
+                "--json",
+            ])
+            .env("PONGATE_PASSWORD", "cisco")
+            .env("PONGATE_ENABLE_PASSWORD", "enable123")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(
+        report["vars"]["vlans"]["raw"]
+            .as_str()
+            .unwrap()
+            .contains("130  WS_C3850_24T")
+    );
+    assert!(telnet.commands().contains(&"vlan 130".to_owned()));
 }

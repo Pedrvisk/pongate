@@ -6,13 +6,14 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** fase 3 (v0.4). Scripts com blocos `<ssh>` já rodam de ponta a ponta
-> em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
-> `generic`), com variáveis, modo de configuração e paginação automática.
-> Equipamentos, grupos e credenciais cifradas ficam no inventário, em
-> SQLite, PostgreSQL, MySQL/MariaDB ou MongoDB. NETCONF, SNMP, Telnet,
-> execução paralela e API chegam nas próximas fases. Veja o
-> [roadmap](PLAN.md#10-roadmap).
+> **Status:** v0.5. Scripts com blocos `<ssh>` e `<telnet>` já rodam de ponta
+> a ponta em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
+> `generic`), com variáveis, modo de configuração e paginação automática, e
+> a saída de um protocolo pode ser usada no outro. Equipamentos, grupos e
+> credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
+> MySQL/MariaDB ou MongoDB. NETCONF, SNMP, histórico de execuções,
+> execução paralela e API chegam nas próximas versões. Veja o
+> [roadmap](#roadmap).
 
 ## Por que
 
@@ -197,10 +198,11 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--credential NOME` | Usa uma credencial do cofre (com `--host` ou para trocar a do cadastro) |
 | `--platform` | Driver de fabricante; `pongate drivers` lista os disponíveis (padrão `generic`) |
 | `--port` | Porta SSH (padrão 22 ou a do cadastro) |
+| `--telnet-port` | Porta Telnet (padrão 23 ou a do cadastro) |
 | `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
 | `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
-| `--timeout`, `--connect-timeout` | Limites em segundos por comando (30) e para conectar (15) |
+| `--timeout`, `--connect-timeout` | Limites em segundos por comando (30) e para conectar e fazer login (15), no SSH e no Telnet |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
 | `--json` | Relatório completo em JSON no stdout |
 
@@ -299,10 +301,64 @@ A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
 indefinida no template é erro, para um nome digitado errado não virar um
 comando incompleto no equipamento.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<set/>`, `<wait>` e `<log>` em um
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<set/>`, `<wait>` e `<log>` em um
 > equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, outros
 > protocolos ou `device`/`group` são recusados com a linha exata antes de
 > qualquer conexão; esses recursos chegam nas fases 4 a 9.
+
+### Telnet: `<telnet>`
+
+Equipamentos antigos (ou sem SSH habilitado) são acessados por Telnet com
+os mesmos atributos e o mesmo driver do `<ssh>`: `mode="config"`,
+`expect`, `timeout`, `as` e `on_error`. O pongate negocia o terminal
+(VT100, janela 200x24), responde às perguntas `Username:` e `Password:`
+com a credencial do equipamento (usuário e senha; chave SSH não serve para
+Telnet), entra no `enable` se a credencial tiver essa senha e desliga a
+paginação. Login recusado vira erro de autenticação, e equipamentos que
+pedem só a senha ou que já abrem no prompt também funcionam.
+
+```xml
+<!-- examples/telnet_ssh.pg: lê o modelo pelo SSH e cria a VLAN pelo Telnet -->
+<ssh as="ver">show version</ssh>
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
+
+<telnet as="cfg" mode="config">
+  vlan {{ vlan }}
+   name {{ model | replace("-", "_") }}
+</telnet>
+
+<telnet as="vlans">show vlan brief</telnet>
+```
+
+Cada protocolo abre a sua sessão na primeira vez que aparece e a mantém até
+o fim do script. A porta vem do cadastro (`--port telnet=2323` no
+`pongate device add`) ou de `--telnet-port` no `pongate run`.
+
+**Linux / macOS:**
+
+```bash
+pongate device add sw-antigo --host 10.0.0.9 --platform cisco_ios --credential noc --port telnet=23
+pongate run examples/telnet_ssh.pg --device sw-antigo --var vlan=120
+
+# Sem cadastro
+export PONGATE_PASSWORD='minha-senha'
+pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin --telnet-port 23
+```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate device add sw-antigo --host 10.0.0.9 --platform cisco_ios --credential noc --port telnet=23
+pongate run examples/telnet_ssh.pg --device sw-antigo --var vlan=120
+
+# Sem cadastro
+$env:PONGATE_PASSWORD = 'minha-senha'
+pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin --telnet-port 23
+```
+
+> O Telnet não cifra nada: usuário, senha e comandos passam em texto puro
+> pela rede. Use só em rede de gerência isolada e prefira SSH sempre que o
+> equipamento suportar.
 
 ### Esperando um retorno: `<wait>`
 
@@ -375,14 +431,15 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-template`](crates/pongate-template) | Interpolação `{{ var }}` com filtros |
 | [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
 | [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
+| [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
 | [`pongate-store`](crates/pongate-store) | Trait `Store` e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
-| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso e servidor SSH local para os testes (não publicado) |
+| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso e servidores SSH e Telnet locais para os testes (não publicado) |
 | [`pongate`](bins/pongate) | CLI: `validate`, `run`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
 Planejados: `pongate-scheduler`,
-`pongate-api`, os transportes `pongate-telnet`, `pongate-netconf`,
+`pongate-api`, os transportes `pongate-netconf` e
 `pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
 
@@ -391,12 +448,14 @@ Planejados: `pongate-scheduler`,
 1. **Fundação**: workspace, core, parser de scripts, CI ✅
 2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
 3. **Inventário e cofre** de credenciais (SQLite, PostgreSQL, MySQL, MongoDB) ✅
-4. **Engine paralelo** com `if`/`for`/`set` e `on_error`
-5. **NETCONF** e **SNMP**
-6. **Telnet** e drivers Huawei, Juniper, MikroTik
-7. **API REST, daemon e cron**
-8. **Plugins WASM**
-9. **Parsing** com TextFSM, regex e JSON; `<rhai>`
+4. **Telnet** com a mesma CLI do SSH e uso cruzado entre protocolos (v0.5) ✅
+5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6)
+6. **SNMP** v1/v2c com `get`, `walk` e `set` (v0.7)
+7. **Histórico de execuções** no banco e `pongate history` (v0.8)
+8. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
+9. **API REST, daemon e cron**
+10. **Plugins WASM**
+11. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
 

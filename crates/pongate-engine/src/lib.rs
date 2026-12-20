@@ -6,7 +6,7 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
+//! `<ssh>`, `<telnet>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
 //! protocolos chegam nas próximas fases do roadmap; scripts que usam esses
 //! recursos são recusados antes de qualquer conexão.
 
@@ -36,6 +36,8 @@ const RESERVED: &[&str] = &["device", "vars", "env", "run"];
 pub struct EngineConfig {
     #[cfg(feature = "ssh")]
     pub ssh: pongate_ssh::SshConfig,
+    #[cfg(feature = "telnet")]
+    pub telnet: pongate_telnet::TelnetConfig,
 }
 
 /// O que rodar e onde.
@@ -147,9 +149,9 @@ impl OnError {
 
 /// Executor de scripts.
 pub struct Engine {
-    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
     drivers: Arc<Drivers>,
-    #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
     config: EngineConfig,
     templates: Templates,
 }
@@ -209,14 +211,24 @@ impl Engine {
                 self.config.ssh.clone(),
                 Arc::clone(&self.drivers),
             ))),
+            #[cfg(feature = "telnet")]
+            BlockKind::Telnet => Some(Box::new(pongate_telnet::TelnetTransport::new(
+                self.config.telnet.clone(),
+                Arc::clone(&self.drivers),
+            ))),
             _ => None,
         }
     }
 }
 
+#[allow(clippy::match_like_matches_macro)] // um braço por protocolo fica mais legível
 fn supported(kind: &BlockKind) -> bool {
     // Novos protocolos entram aqui conforme forem implementados.
-    matches!(kind, BlockKind::Ssh if cfg!(feature = "ssh"))
+    match kind {
+        BlockKind::Ssh => cfg!(feature = "ssh"),
+        BlockKind::Telnet => cfg!(feature = "telnet"),
+        _ => false,
+    }
 }
 
 fn check_nodes(nodes: &[Node]) -> Result<(), EngineError> {

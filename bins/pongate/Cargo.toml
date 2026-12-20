@@ -24,6 +24,7 @@ pongate-engine.workspace = true
 pongate-inventory.workspace = true
 pongate-script.workspace = true
 pongate-ssh.workspace = true
+pongate-telnet.workspace = true
 pongate-store.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true

@@ -23,7 +23,7 @@ use pongate_core::{
     BlockRequest, Credential, CredentialKind, Error, Output, Result, Secret, Target, Transport,
     Vars,
 };
-use pongate_drivers::{CliSession, Drivers, Mode};
+use pongate_drivers::{BlockOptions, CliSession, Drivers};
 use russh::client;
 use russh::keys::PrivateKeyWithHashAlg;
 
@@ -230,22 +230,6 @@ async fn keyboard_interactive(
     Ok(matches!(reply, Reply::Success))
 }
 
-/// Lê `500ms`, `30s`, `2m` ou só o número (segundos).
-pub fn parse_duration(value: &str) -> Option<Duration> {
-    let value = value.trim();
-    let (number, unit) = value
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .map_or((value, ""), |i| value.split_at(i));
-    let number: f64 = number.parse().ok()?;
-    let secs = match unit.trim() {
-        "" | "s" => number,
-        "ms" => number / 1000.0,
-        "m" | "min" => number * 60.0,
-        _ => return None,
-    };
-    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs))
-}
-
 #[async_trait]
 impl Transport for SshTransport {
     fn name(&self) -> &str {
@@ -269,26 +253,7 @@ impl Transport for SshTransport {
     }
 
     async fn execute(&mut self, request: &BlockRequest, _vars: &Vars) -> Result<Output> {
-        let mode = match request.attrs.get("mode").map(String::as_str) {
-            None | Some("exec") => Mode::Exec,
-            Some("config") => Mode::Config,
-            Some(other) => {
-                return Err(Error::Other(format!(
-                    "mode=\"{other}\" inválido (use exec ou config)"
-                )));
-            }
-        };
-        let timeout = match request.attrs.get("timeout") {
-            Some(v) => parse_duration(v)
-                .ok_or_else(|| Error::Other(format!("timeout=\"{v}\" inválido")))?,
-            None => self.config.command_timeout,
-        };
-        let expect = request
-            .attrs
-            .get("expect")
-            .map(|p| regex::Regex::new(p))
-            .transpose()
-            .map_err(|e| Error::Other(format!("expect inválido: {e}")))?;
+        let options = BlockOptions::from_request(request, self.config.command_timeout)?;
 
         let session = self
             .session
@@ -298,7 +263,12 @@ impl Transport for SshTransport {
         let started = Instant::now();
         let result = session
             .cli
-            .run_block(&request.body, mode, timeout, expect.as_ref())
+            .run_block(
+                &request.body,
+                options.mode,
+                options.timeout,
+                options.expect.as_ref(),
+            )
             .await;
         match result {
             Ok(raw) => Ok(Output::ok(raw, started.elapsed())),
@@ -327,21 +297,5 @@ impl Transport for SshTransport {
                 .await;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn durations() {
-        assert_eq!(parse_duration("30"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("500ms"), Some(Duration::from_millis(500)));
-        assert_eq!(parse_duration("2m"), Some(Duration::from_secs(120)));
-        assert_eq!(parse_duration("1.5"), Some(Duration::from_millis(1500)));
-        assert_eq!(parse_duration("abc"), None);
-        assert_eq!(parse_duration("5h"), None);
     }
 }

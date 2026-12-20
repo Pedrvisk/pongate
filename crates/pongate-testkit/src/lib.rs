@@ -3,12 +3,16 @@
 //! - [`FakeCisco`]: emulador de CLI Cisco IOS (máquina de estados pura).
 //! - [`duplex_cisco`]: o emulador atrás de um `tokio::io::duplex`.
 //! - [`FakeSshServer`]: servidor SSH local que atende como o emulador.
+//! - [`FakeTelnetServer`]: servidor Telnet local (negociação + login) que
+//!   atende como o emulador.
 
 mod cisco;
 mod ssh;
+mod telnet;
 
 pub use cisco::{CiscoOptions, FakeCisco};
 pub use ssh::{FakeSshServer, SshServerOptions};
+pub use telnet::{FakeTelnetServer, Negotiated, TelnetServerOptions};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 

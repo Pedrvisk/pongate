@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "pongate"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2294,6 +2294,7 @@ dependencies = [
  "pongate-script",
  "pongate-ssh",
  "pongate-store",
+ "pongate-telnet",
  "pongate-testkit",
  "rpassword",
  "serde_json",
@@ -2305,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2315,7 +2316,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-drivers"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "pongate-core",
  "pongate-testkit",
@@ -2329,12 +2330,13 @@ dependencies = [
 
 [[package]]
 name = "pongate-engine"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "pongate-core",
  "pongate-drivers",
  "pongate-script",
  "pongate-ssh",
+ "pongate-telnet",
  "pongate-template",
  "pongate-testkit",
  "regex",
@@ -2347,7 +2349,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-inventory"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -2364,7 +2366,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-script"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "insta",
  "serde",
@@ -2373,13 +2375,12 @@ dependencies = [
 
 [[package]]
 name = "pongate-ssh"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "pongate-core",
  "pongate-drivers",
  "pongate-testkit",
- "regex",
  "russh",
  "tokio",
  "tracing",
@@ -2387,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-store"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2401,8 +2402,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pongate-telnet"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "pongate-core",
+ "pongate-drivers",
+ "pongate-testkit",
+ "regex",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "pongate-template"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "minijinja",
  "serde_json",
@@ -2411,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-testkit"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "rand 0.10.5",
  "russh",

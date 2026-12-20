@@ -5,6 +5,31 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-20
+
+### Adicionado
+
+- Transporte Telnet (`pongate-telnet`) e blocos `<telnet>` nos scripts,
+  com os mesmos atributos do `<ssh>` (`mode="config"`, `expect`,
+  `timeout`, `as`, `on_error`). Negocia o terminal (VT100, janela 200x24),
+  recusa opções desconhecidas, faz o login respondendo `Username:` e
+  `Password:` (também equipamentos que pedem só a senha ou abrem direto no
+  prompt), entra no `enable` e desliga a paginação pelo driver.
+- Um script pode misturar `<ssh>` e `<telnet>` no mesmo equipamento: cada
+  protocolo abre a sua sessão e a saída de um vira variável no outro.
+  Exemplo em `examples/telnet_ssh.pg`.
+- `pongate run --telnet-port` (a porta também pode vir do inventário com
+  `--port telnet=2323`). `--timeout` e `--connect-timeout` valem para o
+  Telnet.
+- `FakeTelnetServer` no `pongate-testkit` para testar sem equipamento.
+
+### Alterado
+
+- `parse_duration` e o atributo `timeout` dos blocos foram para o
+  `pongate-core` (`BlockRequest::timeout`), e os atributos de CLI para o
+  `BlockOptions` do `pongate-drivers`, para todos os transportes usarem o
+  mesmo código.
+
 ## [0.4.0] - 2026-12-20
 
 ### Adicionado

@@ -23,6 +23,7 @@ fn engine() -> Engine {
                 command_timeout: Duration::from_secs(10),
                 host_key: HostKeyPolicy::AcceptAny,
             },
+            ..EngineConfig::default()
         },
     )
 }

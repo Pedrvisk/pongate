@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use pongate_core::{Error, Result, Secret};
+use pongate_core::{BlockRequest, Error, Result, Secret};
 use regex::Regex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -18,6 +18,41 @@ pub enum Mode {
     Exec,
     /// Entra no modo de configuração antes e sai no final.
     Config,
+}
+
+/// Atributos de um bloco de CLI (`<ssh>`, `<telnet>`) já validados.
+#[derive(Debug, Clone)]
+pub struct BlockOptions {
+    pub mode: Mode,
+    pub timeout: Duration,
+    pub expect: Option<Regex>,
+}
+
+impl BlockOptions {
+    /// Lê `mode` (`exec`/`config`), `timeout` e `expect` do bloco.
+    pub fn from_request(request: &BlockRequest, default_timeout: Duration) -> Result<Self> {
+        let mode = match request.attrs.get("mode").map(String::as_str) {
+            None | Some("exec") => Mode::Exec,
+            Some("config") => Mode::Config,
+            Some(other) => {
+                return Err(Error::Other(format!(
+                    "mode=\"{other}\" inválido (use exec ou config)"
+                )));
+            }
+        };
+        let timeout = request.timeout(default_timeout)?;
+        let expect = request
+            .attrs
+            .get("expect")
+            .map(|p| Regex::new(p))
+            .transpose()
+            .map_err(|e| Error::Other(format!("expect inválido: {e}")))?;
+        Ok(Self {
+            mode,
+            timeout,
+            expect,
+        })
+    }
 }
 
 /// Como a leitura terminou.
