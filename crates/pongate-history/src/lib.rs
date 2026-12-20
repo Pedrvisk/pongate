@@ -1,0 +1,608 @@
+//! Histórico de execuções do pongate.
+//!
+//! Cada execução de script vira um [`Run`] no banco (a mesma conexão do
+//! inventário, em qualquer um dos quatro bancos): quem disparou e de onde
+//! (manual, agendada ou pela API), script, equipamento, credenciais usadas
+//! (só os nomes), tempos, status e todos os passos, com o que foi enviado,
+//! a saída, as variáveis criadas e os erros. Segredos nunca entram: as
+//! credenciais aparecem só pelo nome e o engine não coloca senha em
+//! variável nenhuma.
+//!
+//! A execução é gravada logo no início (status `running`) e atualizada no
+//! fim, então uma execução interrompida continua aparecendo.
+
+pub mod time;
+
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use pongate_core::{OutputStatus, Vars};
+use pongate_engine::{EngineError, Event, RunInput, RunReport};
+use pongate_store::{RunFilter, RunRow, Store, StoreError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// Versão do formato gravado em `data`.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// Tamanho máximo guardado de cada saída (o resto é cortado com aviso).
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// Erro do histórico.
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+
+    #[error("execução `{0}` não encontrada")]
+    NotFound(String),
+
+    #[error("`{prefix}` combina com {count} execuções; use mais caracteres do id")]
+    Ambiguous { prefix: String, count: u64 },
+
+    #[error("execução `{id}` com formato inválido: {reason}")]
+    Corrupt { id: String, reason: String },
+}
+
+pub type Result<T, E = HistoryError> = std::result::Result<T, E>;
+
+/// Quem disparou a execução.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    /// `pongate run` na linha de comando.
+    Manual,
+    /// Agendamento (cron).
+    Schedule,
+    /// Chamada da API.
+    Api,
+}
+
+impl Trigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Trigger::Manual => "manual",
+            Trigger::Schedule => "schedule",
+            Trigger::Api => "api",
+        }
+    }
+}
+
+impl std::str::FromStr for Trigger {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "manual" => Ok(Trigger::Manual),
+            "schedule" => Ok(Trigger::Schedule),
+            "api" => Ok(Trigger::Api),
+            other => Err(format!(
+                "origem `{other}` inválida (use manual, schedule ou api)"
+            )),
+        }
+    }
+}
+
+/// Status de uma execução.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// Começou e ainda não terminou (ou foi interrompida).
+    Running,
+    /// Todos os blocos deram certo.
+    Ok,
+    /// O script parou com erro ou algum bloco falhou.
+    Failed,
+}
+
+impl RunStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RunStatus::Running => "running",
+            RunStatus::Ok => "ok",
+            RunStatus::Failed => "failed",
+        }
+    }
+}
+
+/// Script executado.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptInfo {
+    /// Nome curto (arquivo sem pasta), usado nos filtros.
+    pub name: String,
+    /// Caminho como foi informado, quando veio de um arquivo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Conteúdo completo do script na hora da execução.
+    pub source: String,
+}
+
+/// Equipamento da execução.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub name: String,
+    pub host: String,
+    pub platform: String,
+}
+
+/// Um acontecimento da execução, na ordem.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    /// Posição na execução, começando em 1.
+    pub seq: u32,
+    /// Linha do script.
+    pub line: usize,
+    /// `block`, `var`, `log` ou `wait`.
+    pub kind: String,
+    /// Tag do bloco (`ssh`, `snmp` ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    /// Variável que recebe a saída (`as`) ou que foi definida.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub var: Option<String>,
+    /// O que foi enviado (corpo do bloco já com as variáveis).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub attrs: BTreeMap<String, String>,
+    /// `running`, `ok` ou `failed` nos blocos; `ok` nos outros.
+    pub status: String,
+    /// Saída do bloco: texto, dados estruturados e se foi cortada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<Value>,
+    /// Valor da variável (passos `var`) ou mensagem (`log`, `wait`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Tentativas que falharam antes (retry, `<wait>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<String>,
+    pub at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+}
+
+/// Contagem de blocos.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockCount {
+    pub total: u32,
+    pub ok: u32,
+    pub failed: u32,
+}
+
+/// Uma execução completa, como fica gravada.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub id: String,
+    pub format: u32,
+    pub pongate_version: String,
+    pub trigger: Trigger,
+    /// Nome do agendamento ou do cliente da API, quando houver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_name: Option<String>,
+    /// Usuário que disparou (do sistema, no modo manual).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// Máquina onde rodou.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    pub script: ScriptInfo,
+    pub device: DeviceInfo,
+    /// Nome da credencial geral (nunca o segredo).
+    pub credential: String,
+    /// Nome da credencial de cada protocolo com credencial própria.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub protocol_credentials: BTreeMap<String, String>,
+    /// Variáveis passadas de fora (`--var`, API).
+    #[serde(default)]
+    pub input_vars: Vars,
+    pub status: RunStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub started_at: String,
+    pub started_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    pub blocks: BlockCount,
+    pub steps: Vec<Step>,
+    /// Variáveis do script no fim (sem as saídas de bloco, que já estão nos
+    /// passos).
+    #[serde(default)]
+    pub vars: Vars,
+}
+
+/// De onde a execução veio, para montar o [`Run`].
+#[derive(Debug, Clone)]
+pub struct Origin {
+    pub trigger: Trigger,
+    pub trigger_name: Option<String>,
+    pub user: Option<String>,
+    pub machine: Option<String>,
+}
+
+impl Origin {
+    /// Execução manual: usuário e máquina do sistema.
+    pub fn manual() -> Self {
+        let env = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()))
+        };
+        Self {
+            trigger: Trigger::Manual,
+            trigger_name: None,
+            user: env(&["USER", "USERNAME", "LOGNAME"]),
+            machine: env(&["HOSTNAME", "COMPUTERNAME"]),
+        }
+    }
+}
+
+/// Id ordenável pelo tempo: `<ms em hexa>-<aleatório>`.
+pub fn new_id(now_ms: i64) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    hasher.write_i64(now_ms);
+    hasher.write_u32(std::process::id());
+    let random = hasher.finish() as u32;
+    format!("{:012x}-{random:08x}", now_ms.max(0))
+}
+
+impl Run {
+    /// Execução nova, ainda sem passos.
+    pub fn start(script: ScriptInfo, input: &RunInput, origin: Origin) -> Self {
+        let now = time::now_ms();
+        Self {
+            id: new_id(now),
+            format: FORMAT_VERSION,
+            pongate_version: env!("CARGO_PKG_VERSION").to_owned(),
+            trigger: origin.trigger,
+            trigger_name: origin.trigger_name,
+            user: origin.user,
+            machine: origin.machine,
+            script,
+            device: DeviceInfo {
+                name: input.device.name.clone(),
+                host: input.device.host.clone(),
+                platform: input.device.platform.clone(),
+            },
+            credential: input.credential.name.clone(),
+            protocol_credentials: input
+                .credentials
+                .iter()
+                .map(|(p, c)| (p.clone(), c.name.clone()))
+                .collect(),
+            input_vars: input.vars.clone(),
+            status: RunStatus::Running,
+            error: None,
+            started_at: time::rfc3339(now),
+            started_at_ms: now,
+            finished_at: None,
+            finished_at_ms: None,
+            duration_ms: None,
+            blocks: BlockCount::default(),
+            steps: Vec::new(),
+            vars: Vars::new(),
+        }
+    }
+
+    /// Registra um acontecimento do engine.
+    pub fn record(&mut self, event: &Event) {
+        let now = time::now_ms();
+        let seq = u32::try_from(self.steps.len() + 1).unwrap_or(u32::MAX);
+        let step = |line: usize, kind: &str| Step {
+            seq,
+            line,
+            kind: kind.to_owned(),
+            tag: None,
+            var: None,
+            request: None,
+            attrs: BTreeMap::new(),
+            status: "ok".to_owned(),
+            output: None,
+            value: None,
+            error: None,
+            failures: Vec::new(),
+            at_ms: now,
+            duration_ms: None,
+        };
+        match event {
+            Event::BlockStarted {
+                line,
+                tag,
+                var,
+                body,
+                attrs,
+            } => {
+                let mut s = step(*line, "block");
+                s.tag = Some(tag.clone());
+                s.var = var.clone();
+                s.request = Some(truncate(body).0);
+                s.attrs = attrs.clone();
+                s.status = "running".to_owned();
+                self.steps.push(s);
+            }
+            Event::BlockFailed {
+                line, error, next, ..
+            } => {
+                if let Some(s) = self.open_block(*line) {
+                    s.failures.push(error.clone());
+                    // `fail` e `wait`: o bloco terminou sem saída. `retry` e
+                    // `continue` ainda geram BlockFinished.
+                    if matches!(*next, "fail" | "wait") {
+                        s.status = "failed".to_owned();
+                        s.error = Some(error.clone());
+                        s.duration_ms = Some(elapsed(s.at_ms, now));
+                        self.blocks.total += 1;
+                        self.blocks.failed += 1;
+                    }
+                }
+            }
+            Event::BlockFinished { line, output, .. } => {
+                let failed = output.status == OutputStatus::Failed;
+                if let Some(s) = self.open_block(*line) {
+                    let (raw, cut) = truncate(&output.raw);
+                    s.status = if failed { "failed" } else { "ok" }.to_owned();
+                    if failed {
+                        s.error = output
+                            .structured
+                            .as_ref()
+                            .and_then(|v| v.get("error"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .or_else(|| s.failures.last().cloned());
+                    } else {
+                        // Tentativas anteriores falharam, a última deu certo.
+                        s.error = None;
+                    }
+                    s.output = Some(json!({
+                        "raw": raw,
+                        "structured": output.structured,
+                        "truncated": cut,
+                    }));
+                    s.duration_ms =
+                        Some(u64::try_from(output.duration.as_millis()).unwrap_or(u64::MAX));
+                }
+                self.blocks.total += 1;
+                if failed {
+                    self.blocks.failed += 1;
+                } else {
+                    self.blocks.ok += 1;
+                }
+            }
+            Event::VarSet { line, name, value } => {
+                let mut s = step(*line, "var");
+                s.var = Some(name.clone());
+                s.value = Some(value.clone());
+                self.steps.push(s);
+            }
+            Event::Log { line, message } => {
+                let mut s = step(*line, "log");
+                s.value = Some(Value::String(message.clone()));
+                self.steps.push(s);
+            }
+            Event::Wait { line, message } => {
+                let mut s = step(*line, "wait");
+                s.value = Some(Value::String(message.clone()));
+                self.steps.push(s);
+            }
+        }
+    }
+
+    /// Último bloco ainda aberto da linha.
+    fn open_block(&mut self, line: usize) -> Option<&mut Step> {
+        self.steps
+            .iter_mut()
+            .rev()
+            .find(|s| s.kind == "block" && s.line == line && s.status == "running")
+    }
+
+    /// Fecha a execução com o resultado do engine.
+    pub fn finish(&mut self, result: &Result<RunReport, EngineError>) {
+        let now = time::now_ms();
+        self.finished_at = Some(time::rfc3339(now));
+        self.finished_at_ms = Some(now);
+        self.duration_ms = Some(elapsed(self.started_at_ms, now));
+        // Bloco que ficou aberto (erro de template, conexão ...).
+        for step in &mut self.steps {
+            if step.status == "running" {
+                step.status = "failed".to_owned();
+            }
+        }
+        match result {
+            Ok(report) => {
+                self.status = if report.all_ok() {
+                    RunStatus::Ok
+                } else {
+                    RunStatus::Failed
+                };
+                let outputs: Vec<&str> = report
+                    .blocks
+                    .iter()
+                    .filter_map(|b| b.var.as_deref())
+                    .collect();
+                self.vars = report
+                    .vars
+                    .iter()
+                    .filter(|(k, _)| {
+                        !outputs.contains(&k.as_str()) && !matches!(k.as_str(), "device" | "vars")
+                    })
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+            }
+            Err(err) => {
+                self.status = RunStatus::Failed;
+                self.error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn row(&self) -> Result<RunRow> {
+        let data = serde_json::to_value(self).map_err(|e| HistoryError::Corrupt {
+            id: self.id.clone(),
+            reason: e.to_string(),
+        })?;
+        Ok(RunRow {
+            id: self.id.clone(),
+            started_at: self.started_at_ms,
+            device: self.device.name.clone(),
+            script: self.script.name.clone(),
+            status: self.status.as_str().to_owned(),
+            trigger: self.trigger.as_str().to_owned(),
+            data,
+        })
+    }
+
+    fn from_row(row: RunRow) -> Result<Self> {
+        serde_json::from_value(row.data).map_err(|e| HistoryError::Corrupt {
+            id: row.id,
+            reason: e.to_string(),
+        })
+    }
+}
+
+fn elapsed(from: i64, to: i64) -> u64 {
+    u64::try_from(to.saturating_sub(from)).unwrap_or(0)
+}
+
+/// Corta texto grande (em fronteira de caractere) e diz se cortou.
+fn truncate(text: &str) -> (String, bool) {
+    if text.len() <= MAX_OUTPUT_BYTES {
+        return (text.to_owned(), false);
+    }
+    let mut end = MAX_OUTPUT_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (
+        format!(
+            "{}\n[... cortado: {} bytes no total]",
+            &text[..end],
+            text.len()
+        ),
+        true,
+    )
+}
+
+/// Acesso ao histórico em um banco.
+pub struct History {
+    store: Box<dyn Store>,
+}
+
+impl History {
+    pub fn new(store: Box<dyn Store>) -> Self {
+        Self { store }
+    }
+
+    /// Abre o banco pela URL (a mesma do inventário).
+    pub async fn connect(url: &str) -> Result<Self> {
+        Ok(Self::new(pongate_store::connect(url).await?))
+    }
+
+    /// Grava a execução no começo (status `running`).
+    pub async fn begin(&self, run: &Run) -> Result<()> {
+        self.store.insert_run(&run.row()?).await?;
+        Ok(())
+    }
+
+    /// Grava o estado atual da execução (no fim, ou durante, se quiser).
+    pub async fn save(&self, run: &Run) -> Result<()> {
+        let row = run.row()?;
+        if !self.store.update_run(&row).await? {
+            self.store.insert_run(&row).await?;
+        }
+        Ok(())
+    }
+
+    /// Execução pelo id, por um começo único do id, ou `last` (a mais
+    /// recente).
+    pub async fn get(&self, id: &str) -> Result<Run> {
+        if id == "last" {
+            let filter = RunFilter {
+                limit: 1,
+                ..RunFilter::default()
+            };
+            let row = self
+                .store
+                .list_runs(&filter)
+                .await?
+                .into_iter()
+                .next()
+                .ok_or_else(|| HistoryError::NotFound(id.to_owned()))?;
+            return Run::from_row(row);
+        }
+        if let Some(row) = self.store.get_run(id).await? {
+            return Run::from_row(row);
+        }
+        let filter = RunFilter {
+            id_prefix: Some(id.to_owned()),
+            limit: 2,
+            ..RunFilter::default()
+        };
+        let mut rows = self.store.list_runs(&filter).await?;
+        match rows.len() {
+            0 => Err(HistoryError::NotFound(id.to_owned())),
+            1 => Run::from_row(rows.remove(0)),
+            _ => Err(HistoryError::Ambiguous {
+                prefix: id.to_owned(),
+                count: self.store.count_runs(&filter).await?,
+            }),
+        }
+    }
+
+    /// Execuções do filtro, da mais recente para a mais antiga.
+    pub async fn list(&self, filter: &RunFilter) -> Result<Vec<Run>> {
+        self.store
+            .list_runs(filter)
+            .await?
+            .into_iter()
+            .map(Run::from_row)
+            .collect()
+    }
+
+    pub async fn count(&self, filter: &RunFilter) -> Result<u64> {
+        Ok(self.store.count_runs(filter).await?)
+    }
+
+    /// Apaga execuções que começaram antes de `before` (ms).
+    pub async fn prune(&self, before: i64) -> Result<u64> {
+        Ok(self.store.delete_runs_before(before).await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_sort_by_time() {
+        let a = new_id(1_000);
+        let b = new_id(1_000);
+        let c = new_id(2_000);
+        assert_ne!(a, b);
+        assert!(a < c && b < c);
+        assert_eq!(a.len(), 21);
+    }
+
+    #[test]
+    fn truncates_on_char_boundary() {
+        let big = "ç".repeat(MAX_OUTPUT_BYTES);
+        let (text, cut) = truncate(&big);
+        assert!(cut);
+        assert!(text.ends_with(&format!("{} bytes no total]", big.len())));
+        assert_eq!(truncate("ok"), ("ok".to_owned(), false));
+    }
+
+    #[test]
+    fn triggers() {
+        assert_eq!("schedule".parse::<Trigger>(), Ok(Trigger::Schedule));
+        assert!("cron".parse::<Trigger>().is_err());
+        assert_eq!(Trigger::Api.as_str(), "api");
+    }
+}

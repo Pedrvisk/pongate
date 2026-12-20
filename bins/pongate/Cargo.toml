@@ -21,6 +21,7 @@ dirs.workspace = true
 pongate-core.workspace = true
 pongate-drivers.workspace = true
 pongate-engine.workspace = true
+pongate-history.workspace = true
 pongate-inventory.workspace = true
 pongate-netconf.workspace = true
 pongate-script.workspace = true

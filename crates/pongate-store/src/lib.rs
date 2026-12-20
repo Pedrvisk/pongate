@@ -1,9 +1,10 @@
 //! Persistência do pongate.
 //!
-//! Tudo o que o pongate guarda (equipamentos, grupos, credenciais cifradas,
-//! e nas próximas fases histórico e agendamentos) passa pela trait
-//! [`Store`]: registros JSON identificados por nome dentro de uma
-//! [`Collection`]. A regra de negócio (referências, herança, validação) fica
+//! Tudo o que o pongate guarda passa pela trait [`Store`]: equipamentos,
+//! grupos e credenciais cifradas são registros JSON identificados por nome
+//! dentro de uma [`Collection`], e o histórico de execuções fica numa
+//! tabela própria ([`RunRow`]), com as colunas usadas nos filtros separadas
+//! do JSON. A regra de negócio (referências, herança, validação) fica
 //! nos crates de cima, então qualquer banco que saiba guardar um documento
 //! por chave serve.
 //!
@@ -22,6 +23,8 @@ mod mongo;
 mod mysql;
 #[cfg(feature = "postgres")]
 mod postgres;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
+mod runs_sql;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
@@ -73,6 +76,39 @@ impl Record {
     }
 }
 
+/// Uma execução no histórico. `data` tem tudo (passos, saídas, variáveis);
+/// os outros campos repetem o que serve para filtrar e ordenar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRow {
+    pub id: String,
+    /// Início em milissegundos desde 1970 (UTC).
+    pub started_at: i64,
+    pub device: String,
+    pub script: String,
+    /// `running`, `ok` ou `failed`.
+    pub status: String,
+    /// Origem: `manual`, `schedule` ou `api`.
+    pub trigger: String,
+    pub data: Value,
+}
+
+/// Filtro do histórico. Campos `None` não filtram; `limit` 0 = sem limite.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunFilter {
+    pub device: Option<String>,
+    pub script: Option<String>,
+    pub status: Option<String>,
+    pub trigger: Option<String>,
+    /// Começou a partir deste instante (ms).
+    pub since: Option<i64>,
+    /// Começou antes deste instante (ms).
+    pub until: Option<i64>,
+    /// Id começando com este texto.
+    pub id_prefix: Option<String>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
 /// Erros de persistência.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -120,6 +156,24 @@ pub trait Store: Send + Sync {
 
     /// Remove o registro. Devolve `false` se ele não existir.
     async fn delete(&self, collection: Collection, name: &str) -> Result<bool>;
+
+    /// Grava uma execução nova no histórico.
+    async fn insert_run(&self, run: &RunRow) -> Result<()>;
+
+    /// Atualiza uma execução (status, fim, passos). `false` se não existir.
+    async fn update_run(&self, run: &RunRow) -> Result<bool>;
+
+    async fn get_run(&self, id: &str) -> Result<Option<RunRow>>;
+
+    /// Execuções que passam no filtro, da mais recente para a mais antiga.
+    async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunRow>>;
+
+    /// Quantas execuções passam no filtro (ignora `limit` e `offset`).
+    async fn count_runs(&self, filter: &RunFilter) -> Result<u64>;
+
+    /// Apaga as execuções que começaram antes de `before` (ms). Devolve
+    /// quantas foram apagadas.
+    async fn delete_runs_before(&self, before: i64) -> Result<u64>;
 }
 
 /// Bancos compilados neste binário.

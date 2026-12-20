@@ -5,6 +5,32 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Adicionado
+
+- Histórico de execuções no banco (`pongate-history`), nos quatro bancos
+  (SQLite, PostgreSQL, MySQL/MariaDB e MongoDB), na tabela/coleção
+  `pongate_runs`. Cada execução guarda origem (`manual`, `schedule` ou
+  `api`) e nome do agendamento/cliente, usuário, máquina, script (nome,
+  caminho e conteúdo), equipamento, nomes das credenciais (nunca os
+  segredos), variáveis de entrada, início, fim, duração, status e erro.
+- Cada passo fica registrado: blocos com o que foi enviado (já com as
+  variáveis), atributos, saída bruta e estruturada, erro, tentativas que
+  falharam e duração; variáveis definidas, `<log>` e andamento do `<wait>`.
+- `pongate run` grava a execução por padrão (status `running` no começo,
+  atualizado no fim) e mostra o id. Opções `--no-history`, `--trigger`,
+  `--trigger-name` e `--user`. Com `--json`, o relatório traz
+  `history_id`.
+- `pongate history list` (filtros `--device`, `--script`, `--status`,
+  `--trigger`, `--since`, `--until`, paginação com `--limit`/`--offset`,
+  `--json`), `pongate history show ID|começo-do-id|last` (`--full`,
+  `--json`) e `pongate history prune --older-than 90d`.
+- Trait `Store` com `insert_run`, `update_run`, `get_run`, `list_runs`,
+  `count_runs` e `delete_runs_before`.
+- Evento `BlockStarted` do engine traz o corpo e os atributos já com as
+  variáveis aplicadas.
+
 ## [0.7.0] - 2026-12-20
 
 ### Adicionado

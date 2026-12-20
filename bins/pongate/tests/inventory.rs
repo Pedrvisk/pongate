@@ -154,6 +154,42 @@ async fn run_device_from_inventory() {
             "{yaml}"
         );
 
+        // Histórico: a execução com --device ficou gravada, com os passos.
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let id = report["history_id"].as_str().unwrap().to_owned();
+        let list = ok(d, &["history", "list", "--device", "sw01"], &[]);
+        assert!(
+            list.contains(&id[..17]) && list.contains("cisco_vlan.pg"),
+            "{list}"
+        );
+        assert!(ok(d, &["history", "list", "--status", "failed"], &[]).contains("nenhuma"));
+        let show = ok(d, &["history", "show", &id[..17], "--json"], &[]);
+        let run: serde_json::Value = serde_json::from_str(&show).unwrap();
+        assert_eq!(run["id"], id.as_str());
+        assert_eq!(run["status"], "ok");
+        assert_eq!(run["trigger"], "manual");
+        assert_eq!(run["device"]["name"], "sw01");
+        assert_eq!(run["credential"], "noc");
+        assert_eq!(run["input_vars"]["vlan"], 140);
+        let steps = run["steps"].as_array().unwrap();
+        let blocks: Vec<_> = steps.iter().filter(|s| s["kind"] == "block").collect();
+        assert_eq!(
+            blocks.len() as u64,
+            run["blocks"]["total"].as_u64().unwrap()
+        );
+        assert!(blocks.iter().all(|b| b["status"] == "ok"));
+        assert!(
+            blocks
+                .iter()
+                .any(|b| b["request"].as_str().unwrap().contains("vlan 140"))
+        );
+        let text = ok(d, &["history", "show"], &[]);
+        assert!(
+            text.contains("status     ok") && text.contains("passos"),
+            "{text}"
+        );
+        assert!(ok(d, &["history", "prune", "--older-than", "1d"], &[]).starts_with("0 "));
+
         (stdout, std::fs::read(d.join("inv.db")).unwrap())
     })
     .await

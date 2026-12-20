@@ -28,7 +28,8 @@ pongate/
 │   ├── pongate-engine/        # executor: roda o AST nos dispositivos
 │   ├── pongate-inventory/     # equipamentos, grupos, credenciais (cofre)
 │   ├── pongate-store/         # trait Store + SQLite (padrão), PostgreSQL, MySQL/MariaDB, MongoDB
-│   ├── pongate-scheduler/     # cron, fila de jobs, histórico
+│   ├── pongate-history/       # histórico de execuções no banco
+│   ├── pongate-scheduler/     # cron, fila de jobs
 │   ├── pongate-api/           # API REST (axum) + OpenAPI
 │   ├── transports/
 │   │   ├── pongate-ssh/       # SSH CLI interativo (russh)
@@ -174,7 +175,10 @@ acima dela, então qualquer banco que guarde um documento por chave serve.
 | MongoDB | driver oficial `mongodb`, documento nativo | `mongodb` |
 
 SQL usa uma tabela `pongate_records (collection, name, data)`; o MongoDB usa
-uma coleção `pongate_<coleção>` com o nome em `_id`. O banco é escolhido
+uma coleção `pongate_<coleção>` com o nome em `_id`. O histórico de
+execuções tem tabela própria, `pongate_runs (id, started_at, device,
+script, status, trigger, data)`, com índices nas colunas de filtro e o
+documento completo em `data` (no MongoDB, a coleção `pongate_runs`). O banco é escolhido
 pela URL (`--db`/`PONGATE_DB`). A mesma bateria de testes roda nos quatro
 (SQLite sempre; os outros no CI com serviços reais).
 
@@ -212,7 +216,31 @@ REST com axum, autenticação por token (depois RBAC):
 - Política de sobreposição: `skip`, `queue` ou `parallel`.
 - Limite de concorrência global e por dispositivo (evita duas sessões
   mexendo no mesmo equipamento ao mesmo tempo).
-- Histórico com saídas de cada bloco, retenção configurável.
+- Toda execução agendada grava no histórico (`pongate-history`) com
+  origem `schedule` e o nome do agendamento; retenção configurável usando
+  o mesmo `prune` da CLI.
+
+## 6.1 Histórico de execuções (v0.8)
+
+`pongate-history` grava cada execução no banco do inventário, nos quatro
+bancos. A execução entra com status `running` antes do primeiro bloco e é
+atualizada no fim, então uma execução interrompida continua visível.
+
+- Origem: `manual` (CLI), `schedule` (cron) ou `api`, com nome do
+  agendamento/cliente, usuário e máquina.
+- Script (nome, caminho e conteúdo na hora), equipamento, nomes das
+  credenciais (geral e por protocolo; nunca o segredo), variáveis de
+  entrada, início, fim, duração, status (`running`, `ok`, `failed`) e erro.
+- Passos na ordem: blocos (o que foi enviado já com as variáveis,
+  atributos, saída bruta e estruturada, erro, tentativas que falharam,
+  duração), variáveis definidas, `<log>` e andamento do `<wait>`. Saídas
+  acima de 1 MiB são cortadas com aviso.
+- Ids ordenáveis pelo tempo (`<ms em hexa>-<aleatório>`); consulta por id,
+  começo do id ou `last`; filtros por equipamento, script, status, origem e
+  período, com paginação. É a mesma consulta que a API vai expor em
+  `GET /api/v1/runs`.
+- CLI: `pongate history list|show|prune`; `pongate run` grava por padrão
+  (`--no-history`, `--trigger`, `--trigger-name`, `--user`).
 
 ## 8. Plugins
 
@@ -317,7 +345,7 @@ url = { type = "string", required = true }
    `lock`/`unlock` e RPC livre, com a resposta convertida para JSON.
 6. ✅ **SNMP** (v0.7): `pongate-snmp` v1/v2c com `get`, `get-next`, `walk`,
    `bulk-walk` e `set`; credencial por protocolo no inventário.
-7. **Histórico de execuções** (v0.8): cada execução e cada passo gravados
+7. ✅ **Histórico de execuções** (v0.8): cada execução e cada passo gravados
    no banco (origem manual/agendada/API, usuário, tempos, status, saídas e
    variáveis, sem segredos) e `pongate history`.
 8. **Engine paralelo**: muitos dispositivos, `if/for`, relatório; mais

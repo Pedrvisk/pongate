@@ -6,15 +6,16 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** v0.7. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.8. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
 > `walk`, `bulk-walk`, `set`). A saída de um protocolo pode ser usada no
 > outro, e cada protocolo pode ter a sua credencial. Equipamentos, grupos e
 > credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
-> MySQL/MariaDB ou MongoDB. Histórico de execuções, execução paralela e API
-> chegam nas próximas versões. Veja o
+> MySQL/MariaDB ou MongoDB, e toda execução fica gravada no
+> [histórico](#histórico-de-execuções) no mesmo banco, com cada passo, saída
+> e erro. Execução paralela e API chegam nas próximas versões. Veja o
 > [roadmap](#roadmap).
 
 ## Por que
@@ -210,7 +211,10 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
 | `--timeout`, `--connect-timeout` | Limites em segundos por comando ou RPC (30) e para conectar e fazer login (15), no SSH, Telnet e NETCONF |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
-| `--json` | Relatório completo em JSON no stdout |
+| `--json` | Relatório completo em JSON no stdout (com o `history_id` da execução) |
+| `--no-history` | Não grava esta execução no [histórico](#histórico-de-execuções) |
+| `--trigger`, `--trigger-name` | Origem gravada no histórico: `manual` (padrão), `schedule` ou `api`, e o nome do agendamento ou cliente |
+| `--user` | Usuário gravado no histórico (padrão: o do sistema) |
 
 ## Inventário e credenciais
 
@@ -282,6 +286,95 @@ A tabela (ou coleção) é criada sozinha na primeira conexão.
 
 Binários prontos para Linux, macOS e Windows saem em cada
 [GitHub Release](https://github.com/Pedrvisk/pongate/releases).
+
+## Histórico de execuções
+
+Toda execução do `pongate run` fica gravada no mesmo banco do inventário
+(qualquer um dos quatro), sem precisar configurar nada. O registro entra
+como `running` antes do primeiro bloco e é atualizado no fim, então até uma
+execução interrompida aparece. Fica guardado:
+
+- **quem e de onde:** origem `manual` (linha de comando), `schedule`
+  (agendamento/cron) ou `api`, nome do agendamento ou cliente, usuário e
+  máquina;
+- **o quê:** script (nome, caminho e o conteúdo exato na hora), equipamento,
+  nome das credenciais usadas e variáveis de entrada;
+- **quando e como terminou:** início, fim, duração, status (`ok`, `failed`
+  ou `running`) e o erro, se houve;
+- **cada passo:** em cada bloco, o que foi enviado (já com as variáveis
+  aplicadas), atributos, saída bruta e estruturada (JSON do NETCONF e do
+  SNMP), erro, tentativas que falharam e duração; também as variáveis
+  definidas, os `<log>` e o andamento dos `<wait>`.
+
+Senhas, chaves e comunidades nunca entram no histórico: as credenciais
+aparecem só pelo nome.
+
+**Linux / macOS (bash, zsh):**
+
+```bash
+# Roda normalmente; no fim aparece o id da execução
+pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
+# histórico: execução 01a2944f7c1e-3b9d07aa (ok)
+
+# Últimas execuções (20 por padrão)
+pongate history list
+
+# Só as que falharam no sw01 nos últimos 7 dias
+pongate history list --device sw01 --status failed --since 7d
+
+# Detalhes da última execução, com cada passo e a saída de cada bloco
+pongate history show
+pongate history show 01a2944f7c1e --full
+
+# Para outro sistema ler (relatórios, painéis, scripts)
+pongate history show last --json
+pongate history list --since 2026-12-01 --limit 0 --json > execucoes.json
+
+# Apaga execuções com mais de 90 dias
+pongate history prune --older-than 90d
+```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate run examples\cisco_vlan.pg --device sw01 --var vlan=120
+
+pongate history list --device sw01 --status failed --since 7d
+pongate history show last --full
+
+# O JSON vira objeto no PowerShell
+$run = pongate history show last --json | ConvertFrom-Json
+$run.status
+$run.steps | Where-Object kind -eq 'block' | Select-Object line, tag, status, duration_ms
+
+pongate history prune --older-than 90d
+```
+
+```text
+$ pongate history list
+ID                 INÍCIO                   STATUS  ORIGEM    EQUIPAMENTO  SCRIPT          DURAÇÃO  BLOCOS OK
+01a2944f7c1e-3b9d  2026-12-20 16:40:12 UTC  ok      manual    sw01         cisco_vlan.pg   1.8 s    3/3
+01a2943a10b2-77c0  2026-12-20 03:00:00 UTC  falhou  schedule  olt-02       backup.pg       30.2 s   1/2
+```
+
+Quem dispara o pongate por outro sistema (um cron do sistema, um pipeline)
+pode marcar a origem, e quem não quer gravar pode desligar:
+
+```bash
+pongate run backup.pg --device olt-02 --trigger schedule --trigger-name backup-noturno
+pongate run teste.pg --host 10.0.0.9 -u admin --no-history
+```
+
+| Comando | Para quê |
+| --- | --- |
+| `pongate history list` | Lista da mais recente para a mais antiga. Filtros `--device`, `--script` (nome do arquivo), `--status`, `--trigger`, `--since`, `--until`; `--limit` (20, `0` = todas), `--offset`, `--json` |
+| `pongate history show [ID]` | Uma execução com todos os passos. Aceita o id, o começo dele (basta ser único) ou `last` (padrão). `--full` mostra as saídas inteiras e o script; `--json` dá o registro completo |
+| `pongate history prune --older-than QUANDO` | Apaga execuções que começaram antes disso |
+
+Datas em `--since`, `--until` e `--older-than` aceitam duração para trás
+(`30m`, `24h`, `7d`, `2w`) ou data UTC (`2026-12-01`, `2026-12-01T10:00`).
+Saídas maiores que 1 MiB são cortadas no histórico, com aviso. Se o banco
+não abrir, o `run` avisa e roda mesmo assim, sem gravar.
 
 ## Linguagem dos scripts
 
@@ -625,10 +718,11 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-netconf`](crates/transports/pongate-netconf) | Transporte NETCONF sobre SSH (framing 1.0 e 1.1, operações do RFC 6241, XML para JSON) |
 | [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
-| [`pongate-store`](crates/pongate-store) | Trait `Store` e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
+| [`pongate-store`](crates/pongate-store) | Trait `Store` (inventário e histórico) e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
+| [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
-| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
+| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `history`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
 Planejados: `pongate-scheduler`,
 `pongate-api`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
@@ -642,7 +736,7 @@ Planejados: `pongate-scheduler`,
 4. **Telnet** com a mesma CLI do SSH e uso cruzado entre protocolos (v0.5) ✅
 5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6) ✅
 6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
-7. **Histórico de execuções** no banco e `pongate history` (v0.8)
+7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
 8. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
 9. **API REST, daemon e cron**
 10. **Plugins WASM**

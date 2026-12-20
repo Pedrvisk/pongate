@@ -64,6 +64,10 @@ pub enum Event {
         line: usize,
         tag: String,
         var: Option<String>,
+        /// Corpo já com as variáveis aplicadas (comandos, XML, OIDs).
+        body: String,
+        /// Atributos já com as variáveis aplicadas.
+        attrs: BTreeMap<String, String>,
     },
     BlockFinished {
         line: usize,
@@ -730,6 +734,8 @@ impl Run<'_> {
             line: block.line,
             tag: tag.clone(),
             var: var.clone(),
+            body: request.body.clone(),
+            attrs: request.attrs.clone(),
         });
 
         let attempts = match on_error {

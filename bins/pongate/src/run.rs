@@ -12,6 +12,7 @@ use clap::{Args, ValueEnum};
 use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
+use pongate_history::{History, Origin, Run, ScriptInfo, Trigger};
 use pongate_netconf::NetconfConfig;
 use pongate_snmp::SnmpConfig;
 use pongate_ssh::{HostKeyPolicy, SshConfig};
@@ -123,6 +124,22 @@ pub struct RunArgs {
     /// stderr)
     #[arg(long)]
     json: bool,
+
+    /// Não grava esta execução no histórico
+    #[arg(long)]
+    no_history: bool,
+
+    /// Origem gravada no histórico: manual, schedule (agendador/cron) ou api
+    #[arg(long, default_value = "manual", value_name = "ORIGEM")]
+    trigger: Trigger,
+
+    /// Nome do agendamento ou do cliente que disparou (vai para o histórico)
+    #[arg(long, value_name = "NOME")]
+    trigger_name: Option<String>,
+
+    /// Usuário gravado no histórico. Padrão: o usuário do sistema
+    #[arg(long, value_name = "USUÁRIO")]
+    user: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -362,14 +379,25 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     );
 
     let json = args.json;
+    let (history, mut run) = start_history(&args, store, &source, &input).await;
     let result = engine
-        .run(&script, &input, move |event| print_event(&event, json))
+        .run(&script, &input, |event| {
+            print_event(&event, json);
+            if let Some(run) = run.as_mut() {
+                run.record(&event);
+            }
+        })
         .await;
+    let run_id = finish_history(history.as_ref(), run.as_mut(), &result).await;
 
     match result {
         Ok(report) => {
             if json {
-                println!("{}", serde_json::to_string_pretty(&report)?);
+                let mut value = serde_json::to_value(&report)?;
+                if let (Some(id), Some(map)) = (run_id, value.as_object_mut()) {
+                    map.insert("history_id".to_owned(), id.into());
+                }
+                println!("{}", serde_json::to_string_pretty(&value)?);
             }
             Ok(if report.all_ok() {
                 ExitCode::SUCCESS
@@ -384,6 +412,71 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     }
 }
 
+/// Abre o histórico e grava a execução como `running`. Se o banco não
+/// abrir, avisa e segue sem histórico: a automação não para por isso.
+async fn start_history(
+    args: &RunArgs,
+    store: &StoreArgs,
+    source: &str,
+    input: &RunInput,
+) -> (Option<History>, Option<Run>) {
+    if args.no_history {
+        return (None, None);
+    }
+    let history = match store.db_url() {
+        Ok(url) => History::connect(&url).await.map_err(anyhow::Error::from),
+        Err(err) => Err(err),
+    };
+    let history = match history {
+        Ok(history) => history,
+        Err(err) => {
+            eprintln!("aviso: execução não será gravada no histórico: {err:#}");
+            return (None, None);
+        }
+    };
+    let mut origin = Origin::manual();
+    origin.trigger = args.trigger;
+    origin.trigger_name = args.trigger_name.clone();
+    if let Some(user) = &args.user {
+        origin.user = Some(user.clone());
+    }
+    let script = ScriptInfo {
+        name: args
+            .script
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| args.script.display().to_string()),
+        path: Some(args.script.display().to_string()),
+        source: source.to_owned(),
+    };
+    let run = Run::start(script, input, origin);
+    if let Err(err) = history.begin(&run).await {
+        eprintln!("aviso: execução não será gravada no histórico: {err}");
+        return (None, None);
+    }
+    (Some(history), Some(run))
+}
+
+/// Fecha a execução no histórico e devolve o id gravado.
+async fn finish_history(
+    history: Option<&History>,
+    run: Option<&mut Run>,
+    result: &Result<pongate_engine::RunReport, pongate_engine::EngineError>,
+) -> Option<String> {
+    let (history, run) = (history?, run?);
+    run.finish(result);
+    match history.save(run).await {
+        Ok(()) => {
+            eprintln!("histórico: execução {} ({})", run.id, run.status.as_str());
+            Some(run.id.clone())
+        }
+        Err(err) => {
+            eprintln!("aviso: não consegui gravar o fim da execução no histórico: {err}");
+            None
+        }
+    }
+}
+
 /// Andamento legível. Com `--json` vai para o stderr, para o stdout ficar
 /// só com o relatório.
 fn print_event(event: &Event, json: bool) {
@@ -393,7 +486,7 @@ fn print_event(event: &Event, json: bool) {
         Box::new(std::io::stdout().lock())
     };
     let _ = match event {
-        Event::BlockStarted { line, tag, var } => match var {
+        Event::BlockStarted { line, tag, var, .. } => match var {
             Some(var) => writeln!(out, "==> [{line}] <{tag} as=\"{var}\">"),
             None => writeln!(out, "==> [{line}] <{tag}>"),
         },

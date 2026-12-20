@@ -1,6 +1,7 @@
 //! CLI do pongate.
 
 mod context;
+mod history;
 mod inventory;
 mod run;
 
@@ -52,6 +53,9 @@ enum Command {
     /// Import/export do inventário em YAML
     #[command(subcommand)]
     Inventory(inventory::InventoryCommand),
+    /// Histórico de execuções gravado no banco
+    #[command(subcommand)]
+    History(history::HistoryCommand),
     /// Bancos de dados compilados neste binário
     Databases,
     /// Lista os drivers de fabricante disponíveis
@@ -83,6 +87,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Credential(c) => block_on(inventory::credential(c, &cli.store)),
         Command::Vault(c) => block_on(inventory::vault(c, &cli.store)),
         Command::Inventory(c) => block_on(inventory::inventory(c, &cli.store)),
+        Command::History(c) => block_on(history::history(c, &cli.store)),
         Command::Databases => {
             for name in pongate_store::backends() {
                 println!("{name}");

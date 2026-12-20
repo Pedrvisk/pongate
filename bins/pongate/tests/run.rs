@@ -26,6 +26,7 @@ async fn run_example_against_fake_cisco() {
             .args([
                 "run",
                 &script,
+                "--no-history",
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -81,8 +82,11 @@ async fn wrong_password_exits_with_failure() {
     let port = server.port.to_string();
     let script = example("cisco_vlan.pg");
 
-    let output = tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_pongate"))
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("hist.db");
+
+    let (output, history) = tokio::task::spawn_blocking(move || {
+        let output = Command::new(env!("CARGO_BIN_EXE_pongate"))
             .args([
                 "run",
                 &script,
@@ -96,10 +100,21 @@ async fn wrong_password_exits_with_failure() {
                 "admin",
                 "--host-key",
                 "accept-any",
+                "--trigger",
+                "schedule",
+                "--trigger-name",
+                "noturno",
             ])
             .env("PONGATE_PASSWORD", "errada")
+            .env("PONGATE_DB", &db)
             .output()
-            .unwrap()
+            .unwrap();
+        let history = Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args(["history", "show", "last", "--json"])
+            .env("PONGATE_DB", &db)
+            .output()
+            .unwrap();
+        (output, history)
     })
     .await
     .unwrap();
@@ -108,6 +123,22 @@ async fn wrong_password_exits_with_failure() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("falha de autenticação"), "{stderr}");
     assert!(!stderr.contains("errada"));
+
+    // A falha também fica no histórico, com a origem informada.
+    let stdout = String::from_utf8_lossy(&history.stdout);
+    assert!(history.status.success(), "{stdout}");
+    assert!(!stdout.contains("errada"));
+    let run: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["trigger"], "schedule");
+    assert_eq!(run["trigger_name"], "noturno");
+    assert_eq!(run["script"]["name"], "cisco_vlan.pg");
+    assert!(
+        run["error"]
+            .as_str()
+            .unwrap()
+            .contains("falha de autenticação")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -126,6 +157,7 @@ async fn ssh_and_telnet_in_the_same_script() {
             .args([
                 "run",
                 &script,
+                "--no-history",
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -181,6 +213,7 @@ async fn netconf_example_against_fake_server() {
             .args([
                 "run",
                 &script,
+                "--no-history",
                 "--host",
                 "127.0.0.1",
                 "--port",
