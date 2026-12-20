@@ -1,0 +1,567 @@
+//! Execução do pongate, compartilhada pela CLI e pelo `pongated`:
+//!
+//! - [`build_engine`]: o engine com os transportes configurados;
+//! - [`run_job`]: uma rodada (um script em vários equipamentos, no máximo
+//!   N por vez), gravando cada equipamento no histórico;
+//! - [`run_schedule`]: a rodada de um agendamento (lê o script, escolhe os
+//!   equipamentos no inventário e guarda o resumo);
+//! - [`scheduler`]: o laço que dispara os agendamentos no horário.
+//!
+//! O andamento sai por um [`Observer`]: a CLI imprime, a API guarda.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use pongate_core::Vars;
+use pongate_drivers::Drivers;
+use pongate_engine::{Engine, EngineConfig, Event, RunInput};
+use pongate_history::{History, Origin, Run, ScriptInfo, Trigger, time};
+use pongate_inventory::{Inventory, Vault};
+use pongate_netconf::NetconfConfig;
+use pongate_schedule::{LastRun, Schedule, Schedules, due, run_bounded};
+use pongate_script::Script;
+use pongate_snmp::SnmpConfig;
+use pongate_ssh::{HostKeyPolicy, SshConfig};
+use pongate_telnet::TelnetConfig;
+use serde::Serialize;
+
+/// Erros que impedem a rodada de começar. Erro de um equipamento não é
+/// erro da rodada: vira um [`DeviceResult`] com `failed`.
+#[derive(Debug, thiserror::Error)]
+pub enum RunnerError {
+    #[error("{0}")]
+    Script(String),
+
+    #[error("não consegui ler {path}: {source}")]
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
+
+    #[error(transparent)]
+    Drivers(#[from] pongate_drivers::DriverError),
+
+    #[error(transparent)]
+    Inventory(#[from] pongate_inventory::InventoryError),
+
+    #[error(transparent)]
+    Schedule(#[from] pongate_schedule::ScheduleError),
+}
+
+pub type Result<T, E = RunnerError> = std::result::Result<T, E>;
+
+/// Drivers embutidos mais os de uma pasta.
+pub fn load_drivers(dir: Option<&Path>) -> Result<Drivers> {
+    let mut drivers = Drivers::builtin()?;
+    if let Some(dir) = dir {
+        drivers.load_dir(dir)?;
+    }
+    Ok(drivers)
+}
+
+/// Engine com os transportes configurados pelos tempos (em segundos) e a
+/// política de chave do host.
+pub fn build_engine(
+    drivers: Drivers,
+    timeout: u64,
+    connect_timeout: u64,
+    host_key: HostKeyPolicy,
+) -> Engine {
+    let ssh = SshConfig {
+        connect_timeout: Duration::from_secs(connect_timeout),
+        command_timeout: Duration::from_secs(timeout),
+        host_key,
+    };
+    Engine::new(
+        Arc::new(drivers),
+        EngineConfig {
+            netconf: NetconfConfig {
+                ssh: ssh.clone(),
+                rpc_timeout: Duration::from_secs(timeout),
+            },
+            ssh,
+            snmp: SnmpConfig::default(),
+            telnet: TelnetConfig {
+                connect_timeout: Duration::from_secs(connect_timeout),
+                command_timeout: Duration::from_secs(timeout),
+                ..TelnetConfig::default()
+            },
+        },
+    )
+}
+
+/// `accept-new` (padrão), `strict` ou `accept-any`.
+pub fn host_key_policy(mode: Option<&str>) -> HostKeyPolicy {
+    match mode {
+        Some("strict") => HostKeyPolicy::Strict { known_hosts: None },
+        Some("accept-any") => HostKeyPolicy::AcceptAny,
+        _ => HostKeyPolicy::AcceptNew { known_hosts: None },
+    }
+}
+
+/// Lê e valida um script.
+pub fn load_script(path: &str) -> Result<(Script, ScriptInfo)> {
+    let source = std::fs::read_to_string(path).map_err(|source| RunnerError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    let script = parse_script(path, &source)?;
+    let info = ScriptInfo {
+        name: Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_owned()),
+        path: Some(path.to_owned()),
+        source,
+    };
+    Ok((script, info))
+}
+
+/// Analisa o script; o erro traz `nome:linha:coluna`.
+pub fn parse_script(name: &str, source: &str) -> Result<Script> {
+    pongate_script::parse(source)
+        .map_err(|e| RunnerError::Script(format!("{name}:{}:{}: {}", e.line, e.column, e.message)))
+}
+
+/// O que a rodada usa do banco.
+pub struct Services {
+    pub inventory: Inventory,
+    pub vault: Vault,
+    /// Sem histórico, as execuções não são gravadas (o resto funciona).
+    pub history: Option<History>,
+    pub schedules: Schedules,
+    /// Pasta com drivers próprios.
+    pub drivers_dir: Option<PathBuf>,
+}
+
+/// Andamento de uma rodada. Tudo tem implementação vazia.
+pub trait Observer: Send + Sync {
+    fn batch_started(&self, _batch: &str, _name: &str, _devices: usize, _max_parallel: u32) {}
+    fn device_started(&self, _device: &str) {}
+    fn event(&self, _device: &str, _event: &Event) {}
+    fn device_finished(&self, _result: &DeviceResult) {}
+    fn batch_finished(&self, _report: &BatchReport) {}
+    /// Problema que não para nada (ex.: histórico indisponível).
+    fn warn(&self, _message: &str) {}
+}
+
+/// Não mostra nada.
+pub struct Quiet;
+
+impl Observer for Quiet {}
+
+/// Resultado de um equipamento na rodada.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceResult {
+    pub device: String,
+    /// `ok` ou `failed`.
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_id: Option<String>,
+    pub duration_ms: u64,
+}
+
+/// Relatório da rodada.
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchReport {
+    /// Nome do agendamento (ou do disparo pela API).
+    pub name: String,
+    pub batch: String,
+    pub started_at: String,
+    pub duration_ms: u64,
+    pub max_parallel: u32,
+    pub total: u32,
+    pub ok: u32,
+    pub failed: u32,
+    pub devices: Vec<DeviceResult>,
+}
+
+/// Uma trava por equipamento, compartilhada entre rodadas: duas rodadas
+/// nunca mexem no mesmo equipamento ao mesmo tempo.
+#[derive(Clone, Default)]
+pub struct DeviceLocks(Arc<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+
+impl DeviceLocks {
+    fn lock_for(&self, device: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.entry(device.to_owned()).or_default().clone()
+    }
+}
+
+/// Uma rodada: um script em vários equipamentos.
+pub struct Job {
+    /// Nome mostrado e gravado no relatório (agendamento, cliente da API).
+    pub name: String,
+    pub script: Script,
+    pub script_info: ScriptInfo,
+    /// Equipamentos, pelo nome.
+    pub devices: Vec<String>,
+    pub vars: Vars,
+    pub max_parallel: u32,
+    /// Origem gravada no histórico; o `batch` é preenchido aqui.
+    pub origin: Origin,
+    /// Tempo máximo por comando, em segundos.
+    pub timeout: u64,
+    /// Tempo máximo para conectar, em segundos.
+    pub connect_timeout: u64,
+    pub host_key: HostKeyPolicy,
+    /// Id da rodada; vazio gera um.
+    pub batch: String,
+}
+
+impl Job {
+    /// Rodada com os padrões (30 s por comando, 15 s para conectar,
+    /// chave do host `accept-new`).
+    pub fn new(name: impl Into<String>, script: Script, script_info: ScriptInfo) -> Self {
+        Self {
+            name: name.into(),
+            script,
+            script_info,
+            devices: Vec::new(),
+            vars: Vars::new(),
+            max_parallel: pongate_schedule::DEFAULT_PARALLEL,
+            origin: Origin::manual(),
+            timeout: 30,
+            connect_timeout: 15,
+            host_key: host_key_policy(None),
+            batch: String::new(),
+        }
+    }
+}
+
+/// Id novo de rodada.
+pub fn new_batch_id() -> String {
+    pongate_history::new_id(time::now_ms())
+}
+
+/// Roda o job em todos os equipamentos, no máximo `max_parallel` por vez.
+/// Cada equipamento vira uma execução no histórico (com o `batch`).
+pub async fn run_job(
+    services: &Services,
+    mut job: Job,
+    locks: Option<&DeviceLocks>,
+    observer: &dyn Observer,
+) -> Result<BatchReport> {
+    let started_ms = time::now_ms();
+    if job.batch.is_empty() {
+        job.batch = pongate_history::new_id(started_ms);
+    }
+    let drivers = load_drivers(services.drivers_dir.as_deref())?;
+    let platforms: BTreeSet<String> = drivers.names().map(str::to_owned).collect();
+    let engine = build_engine(
+        drivers,
+        job.timeout,
+        job.connect_timeout,
+        job.host_key.clone(),
+    );
+    job.origin.batch = Some(job.batch.clone());
+    observer.batch_started(&job.batch, &job.name, job.devices.len(), job.max_parallel);
+    let devices = std::mem::take(&mut job.devices);
+    let ctx = DeviceCtx {
+        services,
+        job: &job,
+        engine: &engine,
+        platforms: &platforms,
+        locks,
+        observer,
+    };
+    let mut results = run_bounded(devices, job.max_parallel as usize, |name| ctx.run(name)).await;
+    results.sort_by(|a, b| a.device.cmp(&b.device));
+    let duration_ms = u64::try_from(time::now_ms() - started_ms).unwrap_or(0);
+    let total = results.len() as u32;
+    let ok = results.iter().filter(|r| r.status == "ok").count() as u32;
+    let report = BatchReport {
+        name: job.name.clone(),
+        batch: job.batch.clone(),
+        started_at: time::rfc3339(started_ms),
+        duration_ms,
+        max_parallel: job.max_parallel,
+        total,
+        ok,
+        failed: total - ok,
+        devices: results,
+    };
+    observer.batch_finished(&report);
+    Ok(report)
+}
+
+struct DeviceCtx<'a> {
+    services: &'a Services,
+    job: &'a Job,
+    engine: &'a Engine,
+    platforms: &'a BTreeSet<String>,
+    locks: Option<&'a DeviceLocks>,
+    observer: &'a dyn Observer,
+}
+
+impl DeviceCtx<'_> {
+    /// Um equipamento. Qualquer erro vira resultado `failed`.
+    async fn run(&self, name: String) -> DeviceResult {
+        let started = Instant::now();
+        let lock = self.locks.map(|l| l.lock_for(&name));
+        let _guard = match &lock {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        let finish = |status: &'static str, error: Option<String>, history_id: Option<String>| {
+            let result = DeviceResult {
+                device: name.clone(),
+                status,
+                error,
+                history_id,
+                duration_ms: started.elapsed().as_millis() as u64,
+            };
+            self.observer.device_finished(&result);
+            result
+        };
+        let services = self.services;
+        let resolved = match services.inventory.resolve(&services.vault, &name).await {
+            Ok(r) => r,
+            Err(err) => return finish("failed", Some(err.to_string()), None),
+        };
+        if !self.platforms.contains(&resolved.device.platform) {
+            return finish(
+                "failed",
+                Some(format!(
+                    "plataforma desconhecida `{}`",
+                    resolved.device.platform
+                )),
+                None,
+            );
+        }
+        let input = RunInput {
+            device: resolved.device,
+            credential: resolved.credential,
+            credentials: resolved.protocol_credentials,
+            vars: self.job.vars.clone(),
+        };
+        let mut run = Run::start(
+            self.job.script_info.clone(),
+            &input,
+            self.job.origin.clone(),
+        );
+        if let Some(history) = &services.history
+            && let Err(err) = history.begin(&run).await
+        {
+            self.observer
+                .warn(&format!("[{name}] não consegui gravar no histórico: {err}"));
+        }
+        self.observer.device_started(&name);
+        let result = self
+            .engine
+            .run(&self.job.script, &input, |event| {
+                self.observer.event(&name, &event);
+                run.record(&event);
+            })
+            .await;
+        run.finish(&result);
+        let history_id = match &services.history {
+            Some(history) => match history.save(&run).await {
+                Ok(()) => Some(run.id.clone()),
+                Err(err) => {
+                    self.observer
+                        .warn(&format!("[{name}] não consegui gravar no histórico: {err}"));
+                    None
+                }
+            },
+            None => None,
+        };
+        match result {
+            Ok(report) if report.all_ok() => finish("ok", None, history_id),
+            Ok(_) => finish(
+                "failed",
+                Some("um ou mais blocos falharam".to_owned()),
+                history_id,
+            ),
+            Err(err) => finish("failed", Some(err.to_string()), history_id),
+        }
+    }
+}
+
+/// Monta o job de um agendamento: lê o script e escolhe os equipamentos.
+pub async fn schedule_job(services: &Services, schedule: &Schedule, origin: Origin) -> Result<Job> {
+    let (script, script_info) = load_script(&schedule.script)
+        .map_err(|e| RunnerError::Script(format!("{}: {e}", schedule.name)))?;
+    let mut job = Job::new(&schedule.name, script, script_info);
+    job.devices = services.inventory.select(&schedule.targets).await?;
+    job.vars = schedule.vars.clone().into_iter().collect();
+    job.max_parallel = schedule.max_parallel;
+    job.origin = origin;
+    job.timeout = schedule.timeout.unwrap_or(30);
+    job.connect_timeout = schedule.connect_timeout.unwrap_or(15);
+    job.host_key = host_key_policy(schedule.host_key.as_deref());
+    Ok(job)
+}
+
+/// Origem das rodadas de agendamento: `schedule` com o nome dele.
+pub fn schedule_origin(schedule: &Schedule) -> Origin {
+    Origin {
+        trigger: Trigger::Schedule,
+        trigger_name: Some(schedule.name.clone()),
+        ..Origin::manual()
+    }
+}
+
+/// Roda o agendamento agora e guarda o resumo nele.
+pub async fn run_schedule(
+    services: &Services,
+    schedule: &Schedule,
+    origin: Origin,
+    locks: Option<&DeviceLocks>,
+    observer: &dyn Observer,
+) -> Result<BatchReport> {
+    let job = schedule_job(services, schedule, origin).await?;
+    let report = run_job(services, job, locks, observer).await?;
+    record_last_run(services, &report, observer).await;
+    Ok(report)
+}
+
+/// Guarda o resumo da rodada no agendamento de mesmo nome.
+pub async fn record_last_run(services: &Services, report: &BatchReport, observer: &dyn Observer) {
+    let started_at_ms = chrono::DateTime::parse_from_rfc3339(&report.started_at)
+        .map(|t| t.timestamp_millis())
+        .unwrap_or(0);
+    let last = LastRun {
+        batch: report.batch.clone(),
+        started_at: report.started_at.clone(),
+        started_at_ms,
+        duration_ms: report.duration_ms,
+        total: report.total,
+        ok: report.ok,
+        failed: report.failed,
+    };
+    if let Err(err) = services.schedules.record_last_run(&report.name, last).await {
+        observer.warn(&format!(
+            "não consegui gravar o resumo no agendamento {}: {err}",
+            report.name
+        ));
+    }
+}
+
+/// Dispara os agendamentos no horário até `shutdown` terminar (ou até
+/// `max_rounds` rodadas, para testes). Relê a lista a cada volta (no
+/// máximo a cada 30 s), então mudanças valem sem reiniciar. Um agendamento
+/// que ainda está rodando tem o disparo pulado; dois agendamentos nunca
+/// mexem no mesmo equipamento ao mesmo tempo. Ao parar, espera as rodadas
+/// em andamento.
+pub async fn scheduler(
+    services: Arc<Services>,
+    observer: Arc<dyn Observer>,
+    locks: DeviceLocks,
+    max_rounds: Option<u32>,
+    shutdown: impl Future<Output = ()>,
+) -> Result<()> {
+    let running: Arc<Mutex<BTreeSet<String>>> = Arc::default();
+    let mut tasks = tokio::task::JoinSet::new();
+    let mut rounds = 0u32;
+    let mut last_check = Utc::now();
+    tokio::pin!(shutdown);
+    loop {
+        let list = match services.schedules.list().await {
+            Ok(list) => list,
+            Err(err) => {
+                // Banco fora do ar: tenta de novo na próxima volta.
+                observer.warn(&format!("não consegui ler os agendamentos: {err}"));
+                Vec::new()
+            }
+        };
+        let now = Utc::now();
+        for (name, at) in due(&list, last_check, now) {
+            let Some(schedule) = list.iter().find(|s| s.name == name).cloned() else {
+                continue;
+            };
+            {
+                let mut set = running.lock().unwrap_or_else(|e| e.into_inner());
+                if !set.insert(name.clone()) {
+                    observer.warn(&format!(
+                        "{name}: a rodada anterior ainda não terminou; pulando o disparo de {}",
+                        at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S")
+                    ));
+                    continue;
+                }
+            }
+            let services = services.clone();
+            let observer = observer.clone();
+            let locks = locks.clone();
+            let running = running.clone();
+            tasks.spawn(async move {
+                let origin = schedule_origin(&schedule);
+                if let Err(err) =
+                    run_schedule(&services, &schedule, origin, Some(&locks), &*observer).await
+                {
+                    observer.warn(&err.to_string());
+                }
+                running
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&name);
+            });
+            rounds += 1;
+        }
+        last_check = now;
+        if max_rounds.is_some_and(|max| rounds >= max) {
+            while tasks.join_next().await.is_some() {}
+            return Ok(());
+        }
+        let next = list
+            .iter()
+            .filter(|s| s.enabled)
+            .filter_map(|s| s.next_after(now).ok())
+            .min();
+        let wait = next
+            .and_then(|t| (t - Utc::now()).to_std().ok())
+            .unwrap_or(Duration::from_secs(30))
+            .min(Duration::from_secs(30))
+            + Duration::from_millis(5);
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+            () = &mut shutdown => {
+                while tasks.join_next().await.is_some() {}
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Onde ficam o banco, a chave mestra e os scripts quando nada é
+/// informado; igual para a CLI e o `pongated`.
+pub mod config {
+    use std::path::PathBuf;
+
+    use pongate_inventory::MasterKey;
+
+    /// `pongate.db` na pasta de dados do usuário.
+    pub fn default_db_url() -> Option<String> {
+        dirs::data_local_dir().map(|d| {
+            d.join("pongate")
+                .join("pongate.db")
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+
+    /// `master.key` na pasta de configuração do usuário.
+    pub fn default_key_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("pongate").join("master.key"))
+    }
+
+    /// Pasta de scripts do `pongated`: `scripts` na pasta de dados.
+    pub fn default_scripts_dir() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|d| d.join("pongate").join("scripts"))
+    }
+
+    /// Chave da variável `PONGATE_MASTER_KEY` (base64), se existir.
+    pub fn env_key() -> Result<Option<MasterKey>, pongate_inventory::InventoryError> {
+        match std::env::var("PONGATE_MASTER_KEY") {
+            Ok(text) if !text.trim().is_empty() => MasterKey::from_base64(&text).map(Some),
+            _ => Ok(None),
+        }
+    }
+}

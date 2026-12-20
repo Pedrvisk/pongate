@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.11. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.12. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -18,8 +18,9 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > e erro. Cada equipamento tem um [tipo](#tipos-de-dispositivo) (roteador,
 > switch, OLT...), e os [agendamentos](#agendamentos) rodam um script por
 > cron em todos os equipamentos de um tipo, plataforma, grupo ou tag, no
-> máximo N por vez. A API chega nas próximas versões. Veja o
-> [roadmap](#roadmap).
+> máximo N por vez. A [API REST](#api-rest-e-pongated) do `pongated` faz
+> tudo isso por HTTP, com chaves por escopo (`read`, `run`, `admin`), e
+> roda o agendador no mesmo processo. Veja o [roadmap](#roadmap).
 
 ## Por que
 
@@ -90,6 +91,7 @@ compile:
 git clone https://github.com/Pedrvisk/pongate
 cd pongate
 cargo install --path bins/pongate
+cargo install --path bins/pongated   # opcional: API REST + agendador
 pongate validate examples/vlan.pg           # confere a sintaxe de um script
 pongate validate examples/vlan.pg --tree    # mostra a árvore do script
 ```
@@ -447,8 +449,9 @@ terminou, o disparo seguinte é pulado (com aviso), e dois agendamentos
 nunca mexem no mesmo equipamento ao mesmo tempo: o segundo espera. Se a
 máquina ficou parada e perdeu disparos, roda uma vez só ao voltar. O
 script é lido de novo a cada rodada, então editar o `.pg` vale para o
-próximo disparo. Para deixar no ar, rode o `pongate schedule daemon` como
-serviço (systemd, NSSM, Agendador de Tarefas) com as mesmas variáveis
+próximo disparo. Para deixar no ar, rode o [`pongated`](#api-rest-e-pongated)
+como serviço (ele traz o agendador junto com a API) ou o
+`pongate schedule daemon` (só o agendador), com as mesmas variáveis
 `PONGATE_DB` e `PONGATE_MASTER_KEY_FILE`.
 
 Para ver tudo o que uma rodada fez:
@@ -457,6 +460,196 @@ Para ver tudo o que uma rodada fez:
 pongate history list --trigger schedule
 pongate history show last   # mostra "origem schedule (backup-olts), rodada ..."
 ```
+
+## API REST e `pongated`
+
+O `pongated` é o pongate como serviço: serve a **API REST** e roda o
+**agendador** no mesmo processo, usando o mesmo banco, cofre e pasta de
+scripts da CLI. API e agendador dividem a trava por equipamento, então uma
+execução pela API e um cron nunca mexem no mesmo equipamento ao mesmo tempo.
+
+### 1. Criar uma chave
+
+Toda rota (menos `/health` e `/openapi.json`) pede uma chave. A chave
+aparece **uma vez só**, na criação; o banco guarda apenas o hash.
+
+| Escopo | Pode |
+| --- | --- |
+| `read` | Consultar inventário, tipos, credenciais (sem segredos), scripts, agendamentos, rodadas e histórico |
+| `run` | Tudo do `read` + executar scripts e rodar agendamentos agora |
+| `admin` | Tudo: cadastrar e alterar equipamentos, grupos, tipos, credenciais, scripts e agendamentos |
+
+```bash
+# Painel só de leitura, vencendo em 90 dias
+pongate apikey create grafana --scope read --expires 90d --description "painel do NOC"
+# pgk_Xa8bQ2rt_9hF...   <- guarde agora, não aparece de novo
+
+pongate apikey create ci --scope run
+pongate apikey create ops --scope admin
+pongate apikey list            # escopo, situação, vencimento e último uso
+pongate apikey revoke grafana  # para de funcionar, registro fica
+pongate apikey delete grafana
+```
+
+```powershell
+pongate apikey create grafana --scope read --expires 90d --description "painel do NOC"
+$env:PONGATE_API_KEY = pongate apikey create ops --scope admin
+pongate apikey list
+pongate apikey revoke grafana
+```
+
+O nome da chave vai para o [histórico](#histórico-de-execuções): toda
+execução disparada pela API fica com origem `api` e usuário = nome da chave.
+
+### 2. Subir o `pongated`
+
+```bash
+# Mesmas variáveis da CLI; escuta em 127.0.0.1:8080 por padrão
+export PONGATE_DB=/var/lib/pongate/pongate.db
+export PONGATE_MASTER_KEY_FILE=/etc/pongate/master.key
+pongated --scripts-dir /var/lib/pongate/scripts
+# pongated escutando em http://127.0.0.1:8080/api/v1
+```
+
+```powershell
+$env:PONGATE_DB = "C:\pongate\pongate.db"
+$env:PONGATE_MASTER_KEY_FILE = "C:\pongate\master.key"
+pongated --scripts-dir C:\pongate\scripts --listen 127.0.0.1:8080
+```
+
+| Opção | Variável | Padrão |
+| --- | --- | --- |
+| `--listen` | `PONGATE_LISTEN` | `127.0.0.1:8080` (use `0.0.0.0:8080` atrás de um proxy com TLS) |
+| `--db` | `PONGATE_DB` | o mesmo banco da CLI |
+| `--master-key-file` | `PONGATE_MASTER_KEY_FILE` | o mesmo arquivo da CLI (`PONGATE_MASTER_KEY` tem prioridade) |
+| `--scripts-dir` | `PONGATE_SCRIPTS_DIR` | `scripts` na pasta de dados do pongate |
+| `--no-scheduler` | | agendador ligado |
+| `--drivers-dir` | | drivers embutidos |
+
+O `pongated` confere a chave mestra ao subir (chave errada não sobe) e,
+no Ctrl+C, para de aceitar pedidos e espera as rodadas em andamento. Para
+deixar no ar, rode como serviço. Exemplo de unidade systemd:
+
+```ini
+# /etc/systemd/system/pongated.service
+[Unit]
+Description=pongate (API REST + agendador)
+After=network-online.target
+
+[Service]
+Environment=PONGATE_DB=/var/lib/pongate/pongate.db
+Environment=PONGATE_MASTER_KEY_FILE=/etc/pongate/master.key
+ExecStart=/usr/local/bin/pongated --scripts-dir /var/lib/pongate/scripts
+Restart=on-failure
+User=pongate
+
+[Install]
+WantedBy=multi-user.target
+```
+
+No Windows, use o NSSM (`nssm install pongated C:\pongate\pongated.exe`)
+com as mesmas variáveis. Com o `pongated` no ar, não rode também o
+`pongate schedule daemon`, senão os agendamentos disparam duas vezes (ou
+suba o `pongated --no-scheduler`).
+
+### 3. Usar
+
+A chave vai em `Authorization: Bearer pgk_...` (ou `X-API-Key: pgk_...`).
+Tudo é JSON; erros vêm como `{"error": "..."}` com o status HTTP certo
+(400 pedido inválido, 401 sem chave, 403 escopo insuficiente, 404 não
+existe, 409 já existe ou em uso).
+
+```bash
+API=http://127.0.0.1:8080/api/v1
+KEY=pgk_...   # chave admin
+H="Authorization: Bearer $KEY"
+
+# Credencial (a senha entra e nunca sai), grupo e equipamento
+curl -s -X POST $API/credentials -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"noc","type":"password","username":"admin","password":"s3nha","enable":"en4ble"}'
+curl -s -X POST $API/groups -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"olts","kind":"olt","credential":"noc"}'
+curl -s -X POST $API/devices -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"olt-centro","host":"10.20.0.1","platform":"huawei_smartax","groups":["olts"]}'
+
+# Equipamentos filtrados (tipo efetivo, grupo, tag, plataforma; aceitam *)
+curl -s "$API/devices?kind=olt&platform=huawei*" -H "$H"
+
+# Grava um script na pasta do pongated (é validado antes)
+curl -s -X PUT $API/scripts/backup -H "$H" -H 'Content-Type: application/json' \
+  -d '{"source":"<ssh as=\"cfg\">display current-configuration</ssh>\n"}'
+
+# Executa em todas as OLTs, 3 por vez, esperando o fim
+curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"script":"backup","targets":{"kinds":["olt"]},"max_parallel":3,"wait":true}'
+
+# Sem "wait": responde 202 na hora; acompanhe pela rodada
+curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"script":"backup","devices":["olt-centro"]}'
+curl -s $API/runs/01a29c3e8f10-7d2c11aa -H "$H"
+
+# Agendamento: todo dia às 3h nas OLTs Huawei
+curl -s -X POST $API/schedules -H "$H" -H 'Content-Type: application/json' \
+  -d '{"name":"backup-olts","script":"backup.pg","cron":"0 3 * * *","timezone":"America/Sao_Paulo","targets":{"kinds":["olt"],"platforms":["huawei*"]},"max_parallel":3}'
+curl -s -X POST "$API/schedules/backup-olts/run?wait=true" -H "$H"
+
+# Histórico: falhas das últimas 24 h disparadas pela API
+curl -s "$API/history?trigger=api&status=failed&since=24h" -H "$H"
+curl -s $API/history/01a2944f -H "$H"   # id ou começo do id
+```
+
+```powershell
+$api = "http://127.0.0.1:8080/api/v1"
+$h = @{ Authorization = "Bearer $env:PONGATE_API_KEY" }
+
+Invoke-RestMethod "$api/credentials" -Method Post -Headers $h -ContentType 'application/json' `
+  -Body (@{ name = "noc"; type = "password"; username = "admin"; password = "s3nha"; enable = "en4ble" } | ConvertTo-Json)
+Invoke-RestMethod "$api/devices" -Method Post -Headers $h -ContentType 'application/json' `
+  -Body (@{ name = "olt-centro"; host = "10.20.0.1"; platform = "huawei_smartax"; kind = "olt"; credential = "noc" } | ConvertTo-Json)
+
+Invoke-RestMethod "$api/devices?kind=olt" -Headers $h | Format-Table name, host, platform, effective_kind
+
+Invoke-RestMethod "$api/scripts/backup" -Method Put -Headers $h -ContentType 'application/json' `
+  -Body (@{ source = (Get-Content .\scripts\backup.pg -Raw) } | ConvertTo-Json)
+
+$run = @{ script = "backup"; targets = @{ kinds = @("olt") }; max_parallel = 3; wait = $true } | ConvertTo-Json
+$r = Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
+$r.devices | Where-Object status -eq 'failed' | Select-Object device, error
+
+(Invoke-RestMethod "$api/history?trigger=api&since=24h" -Headers $h).items |
+  Format-Table started_at, device, script, status, user
+```
+
+| Rota | Métodos | Escopo |
+| --- | --- | --- |
+| `/health`, `/openapi.json` | GET | sem chave |
+| `/me` | GET | read |
+| `/devices`, `/groups`, `/kinds`, `/credentials` | GET, POST | read / admin |
+| `/devices/{nome}`, `/groups/{nome}`, `/kinds/{nome}`, `/credentials/{nome}` | GET, PUT, DELETE | read / admin |
+| `/scripts`, `/scripts/{nome}` | GET, PUT, DELETE | read / admin |
+| `/scripts/validate` | POST | read |
+| `/runs` | GET, POST | read / run |
+| `/runs/{rodada}` | GET | read |
+| `/schedules`, `/schedules/{nome}` | GET, POST, PUT, DELETE | read / admin |
+| `/schedules/{nome}/run` | POST (`?wait=true`) | run |
+| `/history`, `/history/{id}` | GET (`device`, `script`, `status`, `trigger`, `since`, `until`, `limit`, `offset`) | read |
+
+**Detalhes:**
+
+- `PUT /devices/{nome}` (e grupos, tipos, credenciais, agendamentos) cria
+  ou substitui; o nome vem da URL. `POST` recusa nome repetido.
+- `GET /devices/{nome}` traz o cadastro, o equipamento efetivo (com o que
+  herdou dos grupos) e quais credenciais vale, por protocolo.
+- `POST /runs` aceita `script` (nome na pasta de scripts) ou `source` (o
+  texto do script), e `devices` e/ou `targets` (o mesmo seletor dos
+  agendamentos: `kinds`, `platforms`, `groups`, `tags`, `devices`). Também
+  `vars`, `max_parallel` (padrão 3), `timeout`, `connect_timeout`,
+  `host_key` e `wait`. As últimas 200 rodadas da API ficam em `/runs`; o
+  histórico guarda tudo.
+- Agendamentos pela API usam só scripts da pasta de scripts.
+- A especificação completa (OpenAPI 3.1) está em
+  `GET /api/v1/openapi.json`; dá para abrir no Swagger UI, Postman ou
+  Insomnia.
 
 ## Histórico de execuções
 
@@ -912,14 +1105,16 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
 | [`pongate-store`](crates/pongate-store) | Trait `Store` (inventário e histórico) e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
 | [`pongate-schedule`](crates/pongate-schedule) | Agendamentos: script + seletor de equipamentos + cron, com paralelismo limitado |
+| [`pongate-runner`](crates/pongate-runner) | Executa rodadas (script em N equipamentos, no máximo X por vez, gravando no histórico) para a CLI, o agendador e a API |
+| [`pongate-auth`](crates/pongate-auth) | Chaves da API: escopos `read`/`run`/`admin`, expiração, último uso e só o hash no banco |
+| [`pongate-api`](crates/pongate-api) | API REST (axum) com OpenAPI 3.1 |
 | [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
-| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `history`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
+| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `drivers` e `databases` |
+| [`pongated`](bins/pongated) | Daemon: API REST + agendador no mesmo processo |
 
-Planejados: `pongate-scheduler`,
-`pongate-api`, `pongate-adapter-api`, `pongate-adapter-host` e o daemon
-`pongated`. O desenho completo está no [PLAN.md](PLAN.md).
+Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
 
@@ -935,7 +1130,7 @@ Planejados: `pongate-scheduler`,
 10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11) ✅
 11. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
-13. **API REST e daemon**
+13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática
 15. **Adapters WASM**
 16. **Parsing** com TextFSM, regex e JSON; `<rhai>`

@@ -1,5 +1,6 @@
 //! CLI do pongate.
 
+mod apikey;
 mod context;
 mod history;
 mod inventory;
@@ -61,6 +62,9 @@ enum Command {
     /// tag) + cron, com no máximo N equipamentos por vez
     #[command(subcommand)]
     Schedule(schedule::ScheduleCommand),
+    /// Chaves de acesso à API do pongated (escopo read, run ou admin)
+    #[command(subcommand)]
+    Apikey(apikey::ApiKeyCommand),
     /// Histórico de execuções gravado no banco
     #[command(subcommand)]
     History(history::HistoryCommand),
@@ -97,6 +101,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Vault(c) => block_on(inventory::vault(c, &cli.store)),
         Command::Inventory(c) => block_on(inventory::inventory(c, &cli.store)),
         Command::Schedule(c) => block_on(schedule::schedule(c, &cli.store)),
+        Command::Apikey(c) => block_on(apikey::apikey(c, &cli.store)),
         Command::History(c) => block_on(history::history(c, &cli.store)),
         Command::Databases => {
             for name in pongate_store::backends() {

@@ -1,0 +1,25 @@
+[package]
+name = "pongate-auth"
+description = "Chaves da API do pongate: criação, escopos, expiração e verificação (só o hash fica no banco)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+pongate-history.workspace = true
+pongate-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pongate-store = { workspace = true, features = ["sqlite"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

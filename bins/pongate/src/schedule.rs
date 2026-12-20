@@ -1,27 +1,24 @@
 //! `pongate schedule`: agendamentos (script + equipamentos + cron) e o
 //! laço que dispara cada um no horário.
 
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use chrono::Utc;
 use clap::{Args, Subcommand};
-use pongate_engine::{Engine, RunInput};
-use pongate_history::{History, Origin, Run, ScriptInfo, Trigger, time};
-use pongate_inventory::{Inventory, Selector, Vault};
-use pongate_schedule::{DEFAULT_PARALLEL, LastRun, Schedule, Schedules, due, run_bounded};
-use pongate_script::Script;
-use pongate_ssh::HostKeyPolicy;
-use serde::Serialize;
+use pongate_history::History;
+use pongate_inventory::{Inventory, Selector};
+use pongate_runner::{
+    BatchReport, DeviceLocks, DeviceResult, Observer, Services, run_schedule, schedule_origin,
+};
+use pongate_schedule::{DEFAULT_PARALLEL, Schedule, Schedules};
 use serde_json::Value;
 
 use crate::context::StoreArgs;
-use crate::run::{build_engine, load_drivers, parse_vars, write_event};
+use crate::run::{parse_vars, write_event};
 
 #[derive(Subcommand)]
 pub enum ScheduleCommand {
@@ -493,7 +490,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let report = run_batch(schedule, store, &schedules, progress, None).await?;
+            let report = run_batch(schedule, store, progress).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
@@ -515,345 +512,112 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
 
 // ---- rodada ----------------------------------------------------------------
 
-/// Resultado de um equipamento na rodada.
-#[derive(Debug, Serialize)]
-pub struct DeviceResult {
-    pub device: String,
-    /// `ok` ou `failed`.
-    pub status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub history_id: Option<String>,
-    pub duration_ms: u64,
+/// Andamento no stderr, com o nome do equipamento em cada linha.
+pub struct CliObserver {
+    pub progress: bool,
 }
 
-/// Relatório da rodada.
-#[derive(Debug, Serialize)]
-pub struct BatchReport {
-    pub schedule: String,
-    pub batch: String,
-    pub started_at: String,
-    pub duration_ms: u64,
-    pub max_parallel: u32,
-    pub total: u32,
-    pub ok: u32,
-    pub failed: u32,
-    pub devices: Vec<DeviceResult>,
-}
+impl Observer for CliObserver {
+    fn batch_started(&self, batch: &str, name: &str, devices: usize, max_parallel: u32) {
+        eprintln!("rodada {batch} de {name}: {devices} equipamento(s), até {max_parallel} por vez");
+    }
 
-/// Uma trava por equipamento, compartilhada entre as rodadas do daemon:
-/// dois agendamentos nunca mexem no mesmo equipamento ao mesmo tempo.
-#[derive(Clone, Default)]
-pub struct DeviceLocks(Arc<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+    fn device_started(&self, device: &str) {
+        eprintln!("[{device}] começou");
+    }
 
-impl DeviceLocks {
-    fn lock_for(&self, device: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(device.to_owned()).or_default().clone()
+    fn event(&self, device: &str, event: &pongate_engine::Event) {
+        if self.progress {
+            let mut err = std::io::stderr().lock();
+            write_event(&mut err, event, &format!("[{device}] "));
+            let _ = err.flush();
+        }
+    }
+
+    fn device_finished(&self, result: &DeviceResult) {
+        match &result.error {
+            None => eprintln!(
+                "[{}] ok em {:.1}s",
+                result.device,
+                result.duration_ms as f64 / 1000.0
+            ),
+            Some(error) => eprintln!("[{}] falhou: {error}", result.device),
+        }
+    }
+
+    fn batch_finished(&self, report: &BatchReport) {
+        eprintln!(
+            "rodada {} de {}: {} ok, {} falha(s) de {} em {:.1}s",
+            report.batch,
+            report.name,
+            report.ok,
+            report.failed,
+            report.total,
+            report.duration_ms as f64 / 1000.0
+        );
+    }
+
+    fn warn(&self, message: &str) {
+        eprintln!("aviso: {message}");
     }
 }
 
-/// Tudo o que os equipamentos de uma rodada compartilham.
-struct Batch<'a> {
-    schedule: &'a Schedule,
-    script: Script,
-    script_info: ScriptInfo,
-    inventory: Inventory,
-    vault: Vault,
-    history: Option<History>,
-    engine: Engine,
-    platforms: BTreeSet<String>,
-    batch_id: String,
-    progress: bool,
-    locks: Option<DeviceLocks>,
-}
-
-/// Roda o agendamento agora em todos os equipamentos que casam, no máximo
-/// `max_parallel` por vez, grava cada execução no histórico (origem
-/// `schedule`) e o resumo no agendamento.
-pub async fn run_batch(
-    schedule: Schedule,
-    store: &StoreArgs,
-    schedules: &Schedules,
-    progress: bool,
-    locks: Option<DeviceLocks>,
-) -> anyhow::Result<BatchReport> {
-    let started_ms = time::now_ms();
-    let batch_id = pongate_history::new_id(started_ms);
-    let source = std::fs::read_to_string(&schedule.script)
-        .with_context(|| format!("{}: não consegui ler {}", schedule.name, schedule.script))?;
-    let script = pongate_script::parse(&source).map_err(|e| {
-        anyhow::anyhow!(
-            "{}: {}:{}:{}: {}",
-            schedule.name,
-            schedule.script,
-            e.line,
-            e.column,
-            e.message
-        )
-    })?;
+/// Banco, cofre, histórico e agendamentos abertos uma vez.
+pub async fn services(store: &StoreArgs) -> anyhow::Result<Services> {
     let inventory = store.open().await?;
-    let devices = inventory.select(&schedule.targets).await?;
     let vault = store.vault()?;
-    let history = match store.db_url() {
-        Ok(url) => match History::connect(&url).await {
-            Ok(h) => Some(h),
-            Err(err) => {
-                eprintln!("aviso: a rodada não será gravada no histórico: {err}");
-                None
-            }
-        },
-        Err(_) => None,
+    let url = store.db_url()?;
+    let history = match History::connect(&url).await {
+        Ok(h) => Some(h),
+        Err(err) => {
+            eprintln!("aviso: as execuções não serão gravadas no histórico: {err}");
+            None
+        }
     };
-    let drivers = load_drivers(None)?;
-    let platforms = drivers.names().map(str::to_owned).collect();
-    let engine = build_engine(
-        drivers,
-        schedule.timeout.unwrap_or(30),
-        schedule.connect_timeout.unwrap_or(15),
-        match schedule.host_key.as_deref() {
-            Some("strict") => HostKeyPolicy::Strict { known_hosts: None },
-            Some("accept-any") => HostKeyPolicy::AcceptAny,
-            _ => HostKeyPolicy::AcceptNew { known_hosts: None },
-        },
-    );
-    let script_info = ScriptInfo {
-        name: Path::new(&schedule.script)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| schedule.script.clone()),
-        path: Some(schedule.script.clone()),
-        source,
-    };
-    eprintln!(
-        "rodada {} de {}: {} equipamento(s), até {} por vez",
-        batch_id,
-        schedule.name,
-        devices.len(),
-        schedule.max_parallel
-    );
-    let batch = Batch {
-        schedule: &schedule,
-        script,
-        script_info,
+    Ok(Services {
         inventory,
         vault,
         history,
-        engine,
-        platforms,
-        batch_id: batch_id.clone(),
-        progress,
-        locks,
-    };
-    let mut results = run_bounded(devices, schedule.max_parallel as usize, |name| {
-        run_device(&batch, name)
+        schedules: open_schedules(store).await?,
+        drivers_dir: None,
     })
-    .await;
-    results.sort_by(|a, b| a.device.cmp(&b.device));
-
-    let duration_ms = u64::try_from(time::now_ms() - started_ms).unwrap_or(0);
-    let ok = results.iter().filter(|r| r.status == "ok").count() as u32;
-    let total = results.len() as u32;
-    let report = BatchReport {
-        schedule: schedule.name.clone(),
-        batch: batch_id.clone(),
-        started_at: time::rfc3339(started_ms),
-        duration_ms,
-        max_parallel: schedule.max_parallel,
-        total,
-        ok,
-        failed: total - ok,
-        devices: results,
-    };
-    eprintln!(
-        "rodada {} de {}: {} ok, {} falha(s) de {} em {:.1}s",
-        batch_id,
-        schedule.name,
-        report.ok,
-        report.failed,
-        report.total,
-        duration_ms as f64 / 1000.0
-    );
-    let last = LastRun {
-        batch: batch_id,
-        started_at: report.started_at.clone(),
-        started_at_ms: started_ms,
-        duration_ms,
-        total,
-        ok,
-        failed: report.failed,
-    };
-    if let Err(err) = schedules.record_last_run(&schedule.name, last).await {
-        eprintln!("aviso: não consegui gravar o resumo no agendamento: {err}");
-    }
-    Ok(report)
 }
 
-/// Um equipamento da rodada. Erro de um equipamento vira resultado
-/// `failed`, nunca para os outros.
-async fn run_device(batch: &Batch<'_>, name: String) -> DeviceResult {
-    let started = std::time::Instant::now();
-    let lock = batch.locks.as_ref().map(|l| l.lock_for(&name));
-    let _guard = match &lock {
-        Some(lock) => Some(lock.lock().await),
-        None => None,
-    };
-    let fail = |error: String, history_id: Option<String>| {
-        eprintln!("[{name}] falhou: {error}");
-        DeviceResult {
-            device: name.clone(),
-            status: "failed",
-            error: Some(error),
-            history_id,
-            duration_ms: started.elapsed().as_millis() as u64,
-        }
-    };
-    let resolved = match batch.inventory.resolve(&batch.vault, &name).await {
-        Ok(r) => r,
-        Err(err) => return fail(err.to_string(), None),
-    };
-    if !batch.platforms.contains(&resolved.device.platform) {
-        return fail(
-            format!("plataforma desconhecida `{}`", resolved.device.platform),
-            None,
-        );
-    }
-    let input = RunInput {
-        device: resolved.device,
-        credential: resolved.credential,
-        credentials: resolved.protocol_credentials,
-        vars: batch.schedule.vars.clone().into_iter().collect(),
-    };
-    let origin = Origin {
-        trigger: Trigger::Schedule,
-        trigger_name: Some(batch.schedule.name.clone()),
-        batch: Some(batch.batch_id.clone()),
-        ..Origin::manual()
-    };
-    let mut run = Run::start(batch.script_info.clone(), &input, origin);
-    if let Some(history) = &batch.history
-        && let Err(err) = history.begin(&run).await
-    {
-        eprintln!("[{name}] aviso: não consegui gravar no histórico: {err}");
-    }
-    eprintln!("[{name}] começou");
-    let prefix = format!("[{name}] ");
-    let result = batch
-        .engine
-        .run(&batch.script, &input, |event| {
-            if batch.progress {
-                let mut err = std::io::stderr().lock();
-                write_event(&mut err, &event, &prefix);
-                let _ = err.flush();
-            }
-            run.record(&event);
-        })
-        .await;
-    run.finish(&result);
-    let history_id = match &batch.history {
-        Some(history) => match history.save(&run).await {
-            Ok(()) => Some(run.id.clone()),
-            Err(err) => {
-                eprintln!("[{name}] aviso: não consegui gravar no histórico: {err}");
-                None
-            }
-        },
-        None => None,
-    };
-    match result {
-        Ok(report) if report.all_ok() => {
-            eprintln!("[{name}] ok em {:.1}s", started.elapsed().as_secs_f64());
-            DeviceResult {
-                device: name,
-                status: "ok",
-                error: None,
-                history_id,
-                duration_ms: started.elapsed().as_millis() as u64,
-            }
-        }
-        Ok(_) => fail("um ou mais blocos falharam".to_owned(), history_id),
-        Err(err) => fail(err.to_string(), history_id),
-    }
+/// Roda o agendamento agora (origem `schedule`).
+async fn run_batch(
+    schedule: Schedule,
+    store: &StoreArgs,
+    progress: bool,
+) -> anyhow::Result<BatchReport> {
+    let services = services(store).await?;
+    let origin = schedule_origin(&schedule);
+    Ok(run_schedule(
+        &services,
+        &schedule,
+        origin,
+        None,
+        &CliObserver { progress },
+    )
+    .await?)
 }
 
-// ---- daemon ----------------------------------------------------------------
-
-/// Dispara os agendamentos no horário. Relê a lista a cada volta (no
-/// máximo a cada 30 s), então `schedule add/edit` vale sem reiniciar. Um
-/// agendamento que ainda está rodando não começa de novo (a vez é pulada).
+/// `pongate schedule daemon`: o agendador até o Ctrl+C.
 async fn daemon(store: &StoreArgs, progress: bool, max_rounds: Option<u32>) -> anyhow::Result<()> {
-    let store = store.clone();
-    let locks = DeviceLocks::default();
-    let running: Arc<Mutex<BTreeSet<String>>> = Arc::default();
-    let mut tasks = tokio::task::JoinSet::new();
-    let mut rounds = 0u32;
-    let mut last_check = Utc::now();
+    let services = Arc::new(services(store).await?);
     eprintln!("agendador iniciado (Ctrl+C para parar)");
-    loop {
-        let schedules = open_schedules(&store).await?;
-        let list = schedules.list().await?;
-        let now = Utc::now();
-        for (name, at) in due(&list, last_check, now) {
-            let Some(schedule) = list.iter().find(|s| s.name == name).cloned() else {
-                continue;
-            };
-            {
-                let mut set = running.lock().unwrap_or_else(|e| e.into_inner());
-                if !set.insert(name.clone()) {
-                    eprintln!(
-                        "{name}: a rodada anterior ainda não terminou; pulando o disparo de {}",
-                        local(at)
-                    );
-                    continue;
-                }
-            }
-            let store = store.clone();
-            let locks = locks.clone();
-            let running = running.clone();
-            tasks.spawn(async move {
-                let result = match open_schedules(&store).await {
-                    Ok(schedules) => {
-                        run_batch(schedule, &store, &schedules, progress, Some(locks)).await
-                    }
-                    Err(err) => Err(err),
-                };
-                if let Err(err) = &result {
-                    eprintln!("erro: {err:#}");
-                }
-                running
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&name);
-            });
-            rounds += 1;
-        }
-        last_check = now;
-        if max_rounds.is_some_and(|max| rounds >= max) {
-            while tasks.join_next().await.is_some() {}
-            return Ok(());
-        }
-        // Dorme até o próximo disparo (no máximo 30 s, para pegar edições).
-        let next = list
-            .iter()
-            .filter(|s| s.enabled)
-            .filter_map(|s| s.next_after(now).ok())
-            .min();
-        let wait = next
-            .and_then(|t| (t - Utc::now()).to_std().ok())
-            .unwrap_or(Duration::from_secs(30))
-            .min(Duration::from_secs(30))
-            + Duration::from_millis(5);
-        tokio::select! {
-            _ = tokio::time::sleep(wait) => {}
-            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
-            _ = tokio::signal::ctrl_c() => {
-                eprintln!("parando: esperando {} rodada(s) em andamento", tasks.len());
-                while tasks.join_next().await.is_some() {}
-                return Ok(());
-            }
-        }
-    }
+    let shutdown = async {
+        let _ = tokio::signal::ctrl_c().await;
+        eprintln!("parando: esperando as rodadas em andamento");
+    };
+    pongate_runner::scheduler(
+        services,
+        Arc::new(CliObserver { progress }),
+        DeviceLocks::default(),
+        max_rounds,
+        shutdown,
+    )
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

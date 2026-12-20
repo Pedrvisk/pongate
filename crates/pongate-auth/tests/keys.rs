@@ -1,0 +1,110 @@
+//! Chaves da API: criação, verificação, escopos, expiração e revogação.
+
+#![allow(clippy::unwrap_used)]
+
+use pongate_auth::{ApiKeys, AuthError, KEY_PREFIX, Scope, parse_expiry};
+use pongate_store::Collection;
+
+async fn keys() -> ApiKeys {
+    ApiKeys::new(pongate_store::connect("sqlite::memory:").await.unwrap())
+}
+
+#[tokio::test]
+async fn create_verify_revoke() {
+    let dir = std::env::temp_dir().join(format!("pgk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("k.db");
+    let _ = std::fs::remove_file(&db);
+    let url = db.display().to_string();
+    let keys = ApiKeys::connect(&url).await.unwrap();
+
+    let (key, secret) = keys
+        .create("grafana", Scope::Read, None, Some("painel".into()))
+        .await
+        .unwrap();
+    assert!(secret.starts_with(KEY_PREFIX) && secret.starts_with(&key.prefix));
+    assert!(secret.len() > 40);
+    assert!(matches!(
+        keys.create("grafana", Scope::Read, None, None).await,
+        Err(AuthError::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        keys.create("com espaço", Scope::Read, None, None).await,
+        Err(AuthError::InvalidName(_))
+    ));
+
+    let caller = keys.verify(&secret).await.unwrap().unwrap();
+    assert_eq!(caller.name, "grafana");
+    assert_eq!(caller.scope, Scope::Read);
+    assert!(keys.get("grafana").await.unwrap().last_used_at_ms.is_some());
+
+    // Chave errada, adulterada ou sem formato.
+    assert!(keys.verify("x").await.unwrap().is_none());
+    assert!(keys.verify(&format!("{secret}x")).await.unwrap().is_none());
+    let mut tampered = secret.clone();
+    tampered.pop();
+    tampered.push(if secret.ends_with('A') { 'B' } else { 'A' });
+    assert!(keys.verify(&tampered).await.unwrap().is_none());
+
+    // O segredo e o hash não aparecem na serialização nem no banco em claro.
+    let json = serde_json::to_string(&keys.list().await.unwrap()).unwrap();
+    assert!(!json.contains(&secret) && !json.contains("hash"), "{json}");
+    let store = pongate_store::connect(&url).await.unwrap();
+    let raw = store
+        .get(Collection::ApiKeys, "grafana")
+        .await
+        .unwrap()
+        .unwrap();
+    let raw = raw.data.to_string();
+    assert!(!raw.contains(&secret) && raw.contains("hash"));
+
+    keys.revoke("grafana").await.unwrap();
+    assert!(keys.verify(&secret).await.unwrap().is_none());
+    assert_eq!(
+        keys.get("grafana").await.unwrap().status(i64::MAX - 1),
+        "revoked"
+    );
+    keys.delete("grafana").await.unwrap();
+    assert!(matches!(
+        keys.get("grafana").await,
+        Err(AuthError::NotFound(_))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn expired_keys_stop_working() {
+    let keys = keys().await;
+    let now = pongate_history::time::now_ms();
+    let (_, secret) = keys
+        .create("velha", Scope::Admin, Some(now - 1), None)
+        .await
+        .unwrap();
+    assert!(keys.verify(&secret).await.unwrap().is_none());
+    assert_eq!(keys.get("velha").await.unwrap().status(now), "expired");
+    let (_, secret) = keys
+        .create("nova", Scope::Run, Some(now + 60_000), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        keys.verify(&secret).await.unwrap().unwrap().scope,
+        Scope::Run
+    );
+}
+
+#[test]
+fn scopes_and_expiry() {
+    assert!(Scope::Admin.allows(Scope::Run));
+    assert!(Scope::Run.allows(Scope::Read));
+    assert!(!Scope::Read.allows(Scope::Run));
+    assert!(!Scope::Run.allows(Scope::Admin));
+    assert_eq!("ADMIN".parse::<Scope>().unwrap(), Scope::Admin);
+    assert!("root".parse::<Scope>().is_err());
+
+    let now = 1_800_000_000_000;
+    assert_eq!(parse_expiry("30d", now).unwrap(), now + 30 * 86_400_000);
+    assert_eq!(parse_expiry("12h", now).unwrap(), now + 12 * 3_600_000);
+    assert!(parse_expiry("2099-01-31", now).unwrap() > now);
+    assert!(parse_expiry("2001-01-01", now).is_err());
+    assert!(parse_expiry("amanhã", now).is_err());
+}

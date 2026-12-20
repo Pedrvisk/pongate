@@ -47,22 +47,16 @@ impl StoreArgs {
         if let Some(db) = &self.db {
             return Ok(db.clone());
         }
-        let dir = dirs::data_local_dir()
-            .context("não achei a pasta de dados do usuário; informe --db ou PONGATE_DB")?;
-        Ok(dir
-            .join("pongate")
-            .join("pongate.db")
-            .to_string_lossy()
-            .into_owned())
+        pongate_runner::config::default_db_url()
+            .context("não achei a pasta de dados do usuário; informe --db ou PONGATE_DB")
     }
 
     pub fn key_path(&self) -> anyhow::Result<PathBuf> {
         if let Some(path) = &self.master_key_file {
             return Ok(path.clone());
         }
-        let dir = dirs::config_dir()
-            .context("não achei a pasta de configuração do usuário; informe --master-key-file")?;
-        Ok(dir.join("pongate").join("master.key"))
+        pongate_runner::config::default_key_path()
+            .context("não achei a pasta de configuração do usuário; informe --master-key-file")
     }
 
     pub async fn open(&self) -> anyhow::Result<Inventory> {
@@ -77,12 +71,7 @@ impl StoreArgs {
 
     /// Chave da variável de ambiente, se existir.
     pub fn env_key() -> anyhow::Result<Option<MasterKey>> {
-        match std::env::var("PONGATE_MASTER_KEY") {
-            Ok(text) if !text.trim().is_empty() => Ok(Some(
-                MasterKey::from_base64(&text).context("PONGATE_MASTER_KEY")?,
-            )),
-            _ => Ok(None),
-        }
+        pongate_runner::config::env_key().context("PONGATE_MASTER_KEY")
     }
 
     pub fn master_key(&self) -> anyhow::Result<(MasterKey, KeySource)> {

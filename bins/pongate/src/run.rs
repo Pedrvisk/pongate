@@ -4,19 +4,14 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
-use pongate_engine::{Engine, EngineConfig, Event, RunInput};
+use pongate_engine::{Event, RunInput};
 use pongate_history::{History, Origin, Run, ScriptInfo, Trigger};
-use pongate_netconf::NetconfConfig;
-use pongate_snmp::SnmpConfig;
-use pongate_ssh::{HostKeyPolicy, SshConfig};
-use pongate_telnet::TelnetConfig;
+use pongate_ssh::HostKeyPolicy;
 
 use crate::context::StoreArgs;
 
@@ -153,43 +148,10 @@ enum HostKeyMode {
 }
 
 pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
-    let mut drivers = Drivers::builtin()?;
-    if let Some(dir) = dir {
-        drivers.load_dir(dir)?;
-    }
-    Ok(drivers)
+    Ok(pongate_runner::load_drivers(dir)?)
 }
 
-/// Engine com os transportes configurados pelos tempos (em segundos) e a
-/// política de chave do host.
-pub fn build_engine(
-    drivers: Drivers,
-    timeout: u64,
-    connect_timeout: u64,
-    host_key: HostKeyPolicy,
-) -> Engine {
-    let ssh = SshConfig {
-        connect_timeout: Duration::from_secs(connect_timeout),
-        command_timeout: Duration::from_secs(timeout),
-        host_key,
-    };
-    Engine::new(
-        Arc::new(drivers),
-        EngineConfig {
-            netconf: NetconfConfig {
-                ssh: ssh.clone(),
-                rpc_timeout: Duration::from_secs(timeout),
-            },
-            ssh,
-            snmp: SnmpConfig::default(),
-            telnet: TelnetConfig {
-                connect_timeout: Duration::from_secs(connect_timeout),
-                command_timeout: Duration::from_secs(timeout),
-                ..TelnetConfig::default()
-            },
-        },
-    )
-}
+pub use pongate_runner::build_engine;
 
 pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
     let mut vars = Vars::new();

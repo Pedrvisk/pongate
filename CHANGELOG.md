@@ -5,6 +5,31 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Adicionado
+
+- API REST em `/api/v1` (crate `pongate-api`, axum): equipamentos, grupos,
+  tipos de dispositivo e credenciais (CRUD), scripts (listar, ler, gravar
+  validando, apagar, validar sem gravar), execuções (script da pasta ou
+  texto, alvos por nome ou seletor, esperando o fim ou em segundo plano
+  com andamento em `/runs/{batch}`), agendamentos (CRUD, próximos
+  disparos, alvos atuais, rodar agora) e histórico (filtros e paginação).
+- Segredos de credenciais entram pela API e nunca saem; erros internos
+  respondem uma mensagem genérica e o detalhe vai para o log.
+- Chaves da API: `pongate apikey create|list|show|revoke|delete`, com
+  escopo `read`, `run` ou `admin`, expiração opcional (`--expires 30d`) e
+  último uso. A chave aparece uma vez; o banco guarda só o SHA-256.
+- Execuções disparadas pela API ficam no histórico com origem `api` e o
+  nome da chave como usuário.
+- Daemon `pongated`: API e agendador no mesmo processo, com a mesma trava
+  por equipamento; `--listen`, `--db`, `--master-key-file`,
+  `--scripts-dir`, `--no-scheduler`; confere a chave mestra ao subir e
+  para com Ctrl+C esperando as rodadas em andamento.
+- Especificação OpenAPI 3.1 em `/api/v1/openapi.json`.
+- Crates `pongate-runner` (execução de rodadas, usada pela CLI, pelo
+  agendador e pela API) e `pongate-auth` (chaves).
+
 ## [0.11.0] - 2026-12-20
 
 ### Adicionado

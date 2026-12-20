@@ -44,16 +44,19 @@ pub enum Collection {
     DeviceKinds,
     /// Agendamentos (script + alvos + cron).
     Schedules,
+    /// Chaves da API (só o hash da chave).
+    ApiKeys,
 }
 
 impl Collection {
-    pub const ALL: [Collection; 6] = [
+    pub const ALL: [Collection; 7] = [
         Collection::Devices,
         Collection::Groups,
         Collection::Credentials,
         Collection::Meta,
         Collection::DeviceKinds,
         Collection::Schedules,
+        Collection::ApiKeys,
     ];
 
     /// Nome usado no banco.
@@ -65,6 +68,7 @@ impl Collection {
             Collection::Meta => "meta",
             Collection::DeviceKinds => "device_kinds",
             Collection::Schedules => "schedules",
+            Collection::ApiKeys => "api_keys",
         }
     }
 }

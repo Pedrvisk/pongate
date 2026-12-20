@@ -1,6 +1,6 @@
 name: Release
 
-# Compila o binário `pongate` para cada plataforma e anexa os arquivos a uma
+# Compila os binários `pongate` e `pongated` para cada plataforma e anexa os arquivos a uma
 # GitHub Release. Roda quando uma tag `v*` é enviada (ex.: `git tag v0.1.0 &&
 # git push origin v0.1.0`), manualmente para uma tag existente, ou a partir do
 # workflow "New release" (workflow_call).
@@ -61,12 +61,14 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked -p pongate --target ${{ matrix.target }}
+        run: cargo build --release --locked -p pongate -p pongated --target ${{ matrix.target }}
 
       - name: Smoke test
         if: ${{ matrix.smoke }}
         shell: bash
-        run: ./target/${{ matrix.target }}/release/pongate --version
+        run: |
+          ./target/${{ matrix.target }}/release/pongate --version
+          ./target/${{ matrix.target }}/release/pongated --version
 
       - name: Empacotar
         id: package
@@ -74,9 +76,10 @@ jobs:
         run: |
           name="pongate-${TAG}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          bin=pongate
-          [ "${{ runner.os }}" = "Windows" ] && bin=pongate.exe
-          cp "target/${{ matrix.target }}/release/$bin" README.md LICENSE "dist/$name/"
+          ext=""
+          [ "${{ runner.os }}" = "Windows" ] && ext=.exe
+          cp "target/${{ matrix.target }}/release/pongate$ext" \
+            "target/${{ matrix.target }}/release/pongated$ext" README.md LICENSE "dist/$name/"
           cp -r examples "dist/$name/"
           cd dist
           if [ "${{ matrix.archive }}" = "zip" ]; then

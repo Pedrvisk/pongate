@@ -1,0 +1,36 @@
+[package]
+name = "pongated"
+description = "Daemon do pongate: API REST e agendador no mesmo processo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["sqlite", "postgres", "mysql", "mongodb"]
+sqlite = ["pongate-inventory/sqlite", "pongate-store/sqlite"]
+postgres = ["pongate-inventory/postgres", "pongate-store/postgres"]
+mysql = ["pongate-inventory/mysql", "pongate-store/mysql"]
+mongodb = ["pongate-inventory/mongodb", "pongate-store/mongodb"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+pongate-api.workspace = true
+pongate-auth.workspace = true
+pongate-history.workspace = true
+pongate-inventory.workspace = true
+pongate-runner.workspace = true
+pongate-schedule.workspace = true
+pongate-store.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

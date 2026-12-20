@@ -5,18 +5,21 @@ members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
 rust-version = "1.94"
 
 [workspace.dependencies]
+pongate-api = { path = "crates/pongate-api" }
+pongate-auth = { path = "crates/pongate-auth" }
 pongate-core = { path = "crates/pongate-core" }
 pongate-drivers = { path = "crates/pongate-drivers" }
 pongate-engine = { path = "crates/pongate-engine" }
 pongate-history = { path = "crates/pongate-history" }
 pongate-inventory = { path = "crates/pongate-inventory", default-features = false }
+pongate-runner = { path = "crates/pongate-runner" }
 pongate-schedule = { path = "crates/pongate-schedule" }
 pongate-script = { path = "crates/pongate-script" }
 pongate-store = { path = "crates/pongate-store", default-features = false }
@@ -29,6 +32,7 @@ pongate-testkit = { path = "crates/pongate-testkit" }
 
 aes-gcm = "0.10"
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "tower-log"] }
 async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -36,6 +40,7 @@ chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 croner = "5"
 dirs = "6"
+getrandom = "0.4"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"
 proptest = { version = "1", default-features = false, features = ["std"] }
@@ -59,11 +64,13 @@ russh = { version = "0.66", default-features = false, features = [
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde-saphyr = "3"
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 toml = "1"
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "std"] }
 zeroize = "1"

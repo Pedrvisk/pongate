@@ -1,0 +1,34 @@
+[package]
+name = "pongate-api"
+description = "API REST do pongate (axum): inventário, scripts, execuções, agendamentos e histórico"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+pongate-auth.workspace = true
+pongate-core.workspace = true
+pongate-engine.workspace = true
+pongate-history.workspace = true
+pongate-inventory.workspace = true
+pongate-runner.workspace = true
+pongate-schedule.workspace = true
+pongate-script.workspace = true
+pongate-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pongate-store = { workspace = true, features = ["sqlite"] }
+pongate-testkit.workspace = true
+tempfile.workspace = true
+tower.workspace = true
+
+[lints]
+workspace = true

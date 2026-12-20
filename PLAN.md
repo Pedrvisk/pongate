@@ -30,6 +30,8 @@ pongate/
 │   ├── pongate-store/         # trait Store + SQLite (padrão), PostgreSQL, MySQL/MariaDB, MongoDB
 │   ├── pongate-history/       # histórico de execuções no banco
 │   ├── pongate-schedule/      # agendamentos: seletor + cron + paralelismo limitado
+│   ├── pongate-runner/        # execução de rodadas (CLI, agendador e API)
+│   ├── pongate-auth/          # chaves da API (escopos, hash, expiração)
 │   ├── pongate-api/           # API REST (axum) + OpenAPI
 │   ├── transports/
 │   │   ├── pongate-ssh/       # SSH CLI interativo (russh)
@@ -39,8 +41,8 @@ pongate/
 │   ├── pongate-drivers/       # perfis por fabricante + CliSession (prompt, paginação, enable)
 │   └── pongate-testkit/       # equipamentos e servidores falsos para os testes (não publicado)
 └── bins/
-    ├── pongate/               # CLI: run, validate, inventory, server
-    └── pongated/              # daemon: API + scheduler + workers
+    ├── pongate/               # CLI: run, validate, inventory, schedule, apikey ...
+    └── pongated/              # daemon: API + agendador
 ```
 
 Regras de dependência (de baixo para cima, sem ciclos):
@@ -209,16 +211,36 @@ possibilidade de o usuário cadastrar os próprios sem recompilar
 `pongate-drivers` e funciona sobre qualquer fluxo de bytes, então SSH e
 Telnet usam o mesmo código.
 
-## 6. API (pongated)
+## 6. API (pongated) (v0.12)
 
-REST com axum, autenticação por token (depois RBAC):
+`pongated` serve a API REST (axum) e roda o agendador no mesmo processo,
+com a mesma trava por equipamento (`DeviceLocks`): API e cron nunca mexem
+no mesmo equipamento ao mesmo tempo. A execução fica no crate
+`pongate-runner`, usado pela CLI, pelo agendador e pela API.
 
-- `GET/POST/PUT/DELETE /api/v1/devices`, `/groups`, `/credentials`
-- `GET/POST /api/v1/scripts`, `POST /api/v1/scripts/validate`
-- `POST /api/v1/runs` (script + alvos + vars) → `run_id`
-- `GET /api/v1/runs/{id}`, `GET /api/v1/runs/{id}/events` (SSE/WebSocket ao vivo)
-- `GET/POST/DELETE /api/v1/schedules` (cron + script + alvos)
-- `/openapi.json` gerado (utoipa)
+- Tudo em `/api/v1`, JSON nos dois sentidos, erros como `{"error": "..."}`.
+- Autenticação por chave (`pongate-auth`): `pgk_<prefixo>_<segredo>` em
+  `Authorization: Bearer` ou `X-API-Key`. O banco guarda nome, escopo,
+  prefixo, SHA-256, expiração, último uso e revogação (coleção `api_keys`);
+  a chave só aparece na criação (`pongate apikey create`).
+- Escopos: `read` (consulta), `run` (consulta + `POST /runs` e
+  `POST /schedules/{name}/run`), `admin` (tudo, inclusive cadastro,
+  credenciais e scripts).
+- Rotas: `/health` e `/openapi.json` (sem chave), `/me`,
+  `/devices`, `/groups`, `/kinds`, `/credentials` (CRUD; segredos entram e
+  nunca saem), `/scripts` (pasta de scripts do daemon; `PUT` valida antes de
+  gravar) e `/scripts/validate`, `/runs` (script da pasta ou texto + alvos
+  por nome ou seletor; `wait` ou 202 e andamento em `/runs/{batch}`),
+  `/schedules` (CRUD com próximo disparo e alvos atuais) e
+  `/schedules/{name}/run`, `/history` (filtros e paginação) e
+  `/history/{id}`.
+- Execuções da API vão para o histórico com origem `api` e o nome da chave
+  como usuário; o disparo manual de um agendamento fica com origem
+  `schedule` e o nome da chave como usuário.
+- OpenAPI 3.1 escrita à mão (`crates/pongate-api/src/openapi.json`); um
+  teste confere que toda rota da especificação existe no router.
+- Depois: eventos ao vivo (SSE) em `/runs/{batch}/events`, RBAC por grupo
+  de equipamentos, rotas de adapters.
 
 ## 7. Agendamento (v0.11)
 
@@ -404,7 +426,8 @@ url = { type = "string", required = true }
     rollback`.
 12. **Engine**: `if/for`, `<inventory>`; mais drivers (Huawei, Juniper,
     MikroTik).
-13. **API + daemon**.
+13. ✅ **API + daemon** (v0.12, seção 6): API REST com chaves por escopo,
+    OpenAPI e o `pongated` com o agendador junto.
 14. **Agents distribuídos** (seção 13): execução a partir de servidores
     diferentes, com atualização automática.
 15. **Adapters**: `adapter-api` (WIT + SDK), `adapter-host`, tags e filtros
