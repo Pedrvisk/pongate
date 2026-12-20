@@ -35,8 +35,8 @@ impl MysqlStore {
             "CREATE TABLE IF NOT EXISTS pongate_runs (
                 id VARCHAR(64) CHARACTER SET ascii NOT NULL PRIMARY KEY,
                 started_at BIGINT NOT NULL,
-                device VARCHAR(191) NOT NULL,
-                script VARCHAR(191) NOT NULL,
+                device VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                script VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
                 status VARCHAR(16) NOT NULL,
                 trigger_kind VARCHAR(16) NOT NULL,
                 data LONGTEXT NOT NULL,
@@ -47,9 +47,42 @@ impl MysqlStore {
         .execute(&pool)
         .await
         .map_err(|e| StoreError::Backend(e.to_string()))?;
+        migrate_run_collation(&pool).await?;
         Ok(Self { pool })
     }
 }
+
+/// Até a v0.12.0, `device` e `script` usavam a collation padrão do MySQL,
+/// que não diferencia maiúsculas (`--device R1` achava `r1`, ao contrário
+/// dos outros bancos). Converte tabelas antigas para `utf8mb4_bin`.
+async fn migrate_run_collation(pool: &sqlx::MySqlPool) -> Result<()> {
+    let backend = |e: sqlx::Error| StoreError::Backend(e.to_string());
+    let old: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM information_schema.COLUMNS \
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'pongate_runs' \
+         AND COLUMN_NAME IN ('device', 'script') \
+         AND COLLATION_NAME <> 'utf8mb4_bin'",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(backend)?;
+    if old > 0 {
+        sqlx::query(
+            "ALTER TABLE pongate_runs \
+             MODIFY device VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, \
+             MODIFY script VARCHAR(191) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL",
+        )
+        .execute(pool)
+        .await
+        .map_err(backend)?;
+    }
+    Ok(())
+}
+
+/// Colunas lidas do histórico. Com `utf8mb4_bin` o sqlx vê `device` e
+/// `script` como binário; o CAST devolve texto.
+const RUN_COLUMNS: &str = "id, started_at, CAST(device AS CHAR CHARACTER SET utf8mb4) AS device, \
+     CAST(script AS CHAR CHARACTER SET utf8mb4) AS script, status, trigger_kind, data";
 
 #[async_trait]
 impl Store for MysqlStore {
@@ -177,7 +210,7 @@ impl Store for MysqlStore {
     }
 
     async fn get_run(&self, id: &str) -> Result<Option<RunRow>> {
-        let sql = format!("SELECT {COLUMNS} FROM pongate_runs WHERE id = {}", "?");
+        let sql = format!("SELECT {RUN_COLUMNS} FROM pongate_runs WHERE id = {}", "?");
         let row = sqlx::query(AssertSqlSafe(sql))
             .bind(id)
             .fetch_optional(&self.pool)
@@ -189,7 +222,7 @@ impl Store for MysqlStore {
     async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunRow>> {
         let (clause, binds) = where_clause(filter, 1, question);
         let sql = format!(
-            "SELECT {COLUMNS} FROM pongate_runs{clause}{}",
+            "SELECT {RUN_COLUMNS} FROM pongate_runs{clause}{}",
             order_limit(filter)
         );
         let mut query = sqlx::query(AssertSqlSafe(sql));

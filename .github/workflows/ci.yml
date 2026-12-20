@@ -95,8 +95,8 @@ jobs:
           key: ${{ runner.os }}-cargo-db-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-db-
 
-      - name: Testes do store e do inventário nos quatro bancos
-        run: cargo test -p pongate-store -p pongate-inventory --all-features
+      - name: Testes do store, do inventário e do histórico nos quatro bancos
+        run: cargo test -p pongate-store -p pongate-inventory -p pongate-history --all-features
 
   coverage:
     name: Cobertura

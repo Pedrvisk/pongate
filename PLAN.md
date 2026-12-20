@@ -131,6 +131,12 @@ Variáveis disponíveis: `device.*` (dados do inventário), `vars.*`, saídas
 anteriores por nome (`ver.raw`, `ver.lines[0]`, `ifaces.structured...`),
 `env.*` e `run.*` (id, horário, quem disparou).
 
+Escape por destino (v0.12.1): no corpo de `<ssh>`, `<telnet>` e `<snmp>`
+(uma linha por comando) um valor com quebra de linha ou caractere de
+controle é erro, para uma variável não virar comando extra; no corpo de
+`<netconf>` o valor é escapado como XML. `| safe` libera de propósito.
+Atributos, `<log>` e `<set>` não mudam.
+
 Espera: `<wait seconds="N"/>` pausa; `<wait> blocos </wait>` repete os
 blocos até responderem sem erro e, se houver `until="texto"` ou
 `regex="..."`, até a saída (do último bloco ou da variável em `from`)
@@ -149,10 +155,9 @@ variáveis. Assim não inventamos uma linguagem de programação dentro das tags
 - **Tipos de dispositivo** (v0.10): `DeviceKind { name, label, description,
   source }`, onde `source` é `builtin` (router, switch, firewall, olt, onu,
   access_point, wireless_controller, load_balancer, bras, radio, cpe,
-  server, ups, other), `adapter` (registrado em memória pelo adapter com
-  `Inventory::register_kind`, some quando o adapter sai) ou `custom`
-  (coleção `device_kinds` no banco, criado pela CLI/API/import). Embutidos
-  e de adapter são só leitura. O equipamento herda o `kind` do primeiro
+  server, ups, other) ou `custom` (coleção `device_kinds` no banco, criado
+  pela CLI/API/import). Embutidos são só leitura. O tipo é do cadastro e
+  não vem de adapter: a lógica por tipo de equipamento fica no script. O equipamento herda o `kind` do primeiro
   grupo que tiver um quando não tem o próprio; `kind` desconhecido é
   recusado; tipo em uso não pode ser removido. Fica em `device.kind` no
   script e no histórico, e é o principal seletor de alvos dos
@@ -234,6 +239,14 @@ no mesmo equipamento ao mesmo tempo. A execução fica no crate
   `/schedules` (CRUD com próximo disparo e alvos atuais) e
   `/schedules/{name}/run`, `/history` (filtros e paginação) e
   `/history/{id}`.
+- Toda rodada da API roda numa tarefa própria (também com `wait`), então
+  o cliente desistir não corta a execução; o `pongated` para no Ctrl+C ou
+  SIGTERM esperando as rodadas da API e do agendador, e ao subir fecha
+  como interrompidas as execuções da API desta máquina que ficaram
+  `running` (v0.12.1).
+- O último uso de uma chave fica em `meta` (`api_key_used:<nome>`), fora do
+  registro da chave: a conferência nunca regrava a chave e não desfaz uma
+  revogação feita ao mesmo tempo (v0.12.1).
 - Execuções da API vão para o histórico com origem `api` e o nome da chave
   como usuário; o disparo manual de um agendamento fica com origem
   `schedule` e o nome da chave como usuário.
@@ -290,7 +303,11 @@ atualizada no fim, então uma execução interrompida continua visível.
 - Passos na ordem: blocos (o que foi enviado já com as variáveis,
   atributos, saída bruta e estruturada, erro, tentativas que falharam,
   duração), variáveis definidas, `<log>` e andamento do `<wait>`. Saídas
-  acima de 1 MiB são cortadas com aviso.
+  acima de 1 MiB são cortadas com aviso, e a execução inteira fica com no
+  máximo 8 MiB (as maiores saídas são reduzidas), para caber no limite de
+  16 MB do MongoDB (v0.12.1).
+- Filtros diferenciam maiúsculas e acentos em todos os bancos (no MySQL as
+  colunas `device`/`script` são `utf8mb4_bin`, com migração automática).
 - Ids ordenáveis pelo tempo (`<ms em hexa>-<aleatório>`); consulta por id,
   começo do id ou `last`; filtros por equipamento, script, status, origem e
   período, com paginação. É a mesma consulta que a API vai expor em
@@ -314,7 +331,6 @@ ponto onde o `adapter-host` vai se ligar.
 | **Tag de bloco** | `<zabbix op="ack" as="r">...</zabbix>`, `<http url="...">` |
 | **Transporte** | um protocolo novo (gNMI, RESTCONF, API proprietária) |
 | **Driver de fabricante** | `platform: datacom_dmos` |
-| **Tipo de dispositivo** | `kind: olt_gpon` com campos e ícone próprios no cadastro |
 | **Filtro/função de template** | `{{ ver.raw \| parse_huawei_version }}` |
 | **Parser** | `parse="myadapter:interfaces"` |
 | **Hook de execução** | `before_run`, `after_block`, `on_error` (ex.: notificar Telegram) |
@@ -415,8 +431,7 @@ url = { type = "string", required = true }
    cobertura medida no CI.
 9. ✅ **Tipos de dispositivo** (v0.10): OLT, switch, roteador, firewall...
    no cadastro (próprio ou herdado do grupo), filtráveis
-   (`pongate device list --kind olt`); tipos personalizados no banco e
-   tipos registrados por adapters.
+   (`pongate device list --kind olt`); tipos personalizados no banco.
 10. ✅ **Agendamentos** (v0.11, seção 7): script + seletor de
     equipamentos (tipo, plataforma, grupo, tag) + cron, com no máximo N
     equipamentos ao mesmo tempo, `pongate schedule daemon` e histórico com

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "pongate API",
-    "version": "0.12.0",
+    "version": "0.12.1",
     "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos e histórico. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
   },
   "servers": [
@@ -2979,6 +2979,7 @@
           },
           "devices": {
             "type": "array",
+            "description": "Nomes de equipamentos; nome com `*` é curinga (`[\"*\"]` = todos).",
             "items": {
               "type": "string"
             }
@@ -3014,7 +3015,8 @@
           },
           "wait": {
             "type": "boolean",
-            "default": false
+            "default": false,
+            "description": "Espera o fim e devolve o relatório. A rodada vai até o fim mesmo se o cliente desistir."
           }
         }
       },

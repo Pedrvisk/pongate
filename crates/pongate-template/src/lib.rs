@@ -12,10 +12,11 @@
 //! ```
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use minijinja::value::{Enumerator, Object, ObjectRepr, ValueKind};
-use minijinja::{Environment, UndefinedBehavior, Value};
+use minijinja::{AutoEscape, Environment, ErrorKind, UndefinedBehavior, Value};
 
 /// Erro ao interpretar ou renderizar um template.
 #[derive(Debug, thiserror::Error)]
@@ -100,6 +101,62 @@ impl Object for Scope {
     }
 }
 
+/// Como os valores de `{{ }}` entram no texto gerado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Escape {
+    /// Como estão (mensagens, atributos, `<var>`).
+    #[default]
+    None,
+    /// Corpo de bloco de comandos (uma linha por comando): um valor com
+    /// quebra de linha ou caractere de controle é recusado, para uma
+    /// variável não virar um comando a mais no equipamento. `| safe`
+    /// libera quando é de propósito.
+    Cli,
+    /// Corpo XML (NETCONF): `& < > " '` viram entidades. `| safe` insere
+    /// XML pronto.
+    Xml,
+}
+
+impl Escape {
+    /// Nome do template; o modo de escape sai dele.
+    fn template_name(self) -> &'static str {
+        match self {
+            Escape::None => "<string>",
+            Escape::Cli => "<cli>",
+            Escape::Xml => "<xml>",
+        }
+    }
+}
+
+const CLI_MODE: &str = "cli";
+const XML_MODE: &str = "xml";
+
+/// Recusa valor que mudaria as linhas do bloco de comandos.
+fn check_cli_value(text: &str) -> Result<(), minijinja::Error> {
+    if text.chars().any(|c| c.is_control() && c != '\t') {
+        return Err(minijinja::Error::new(
+            ErrorKind::InvalidOperation,
+            "um valor tem quebra de linha ou caractere de controle e viraria \
+             outro comando no equipamento; se for de propósito, use `| safe`",
+        ));
+    }
+    Ok(())
+}
+
+fn write_xml(out: &mut minijinja::Output<'_>, text: &str) -> std::fmt::Result {
+    for c in text.chars() {
+        match c {
+            '&' => out.write_str("&amp;")?,
+            '<' => out.write_str("&lt;")?,
+            '>' => out.write_str("&gt;")?,
+            '"' => out.write_str("&quot;")?,
+            '\'' => out.write_str("&apos;")?,
+            c => out.write_char(c)?,
+        }
+    }
+    Ok(())
+}
+
 /// Ambiente de templates (filtros, regras de variável indefinida).
 pub struct Templates {
     env: Environment<'static>,
@@ -115,8 +172,13 @@ impl Templates {
     pub fn new() -> Self {
         let mut env = Environment::new();
         env.set_undefined_behavior(UndefinedBehavior::Strict);
-        // Comandos de CLI não são HTML: nada de escapar `<` e `&`.
-        env.set_auto_escape_callback(|_| minijinja::AutoEscape::None);
+        // Comandos de CLI não são HTML: nada de escapar `<` e `&`. O modo
+        // vem do nome do template (veja [`Escape`]).
+        env.set_auto_escape_callback(|name| match name {
+            "<cli>" => AutoEscape::Custom(CLI_MODE.into()),
+            "<xml>" => AutoEscape::Custom(XML_MODE.into()),
+            _ => AutoEscape::None,
+        });
         env.set_fuel(Some(FUEL));
         // Valores como o resto do mundo de redes escreve: `true`/`false`
         // (não `True`/`False`, que quebra XML do NETCONF) e nulo vazio.
@@ -126,7 +188,21 @@ impl Templates {
                 Ok(())
             }
             ValueKind::None => Ok(()),
-            _ => minijinja::escape_formatter(out, state, value),
+            _ => match state.auto_escape() {
+                AutoEscape::Custom(mode) => {
+                    let text = value.to_string();
+                    if value.is_safe() {
+                        out.write_str(&text)?;
+                    } else if mode == CLI_MODE {
+                        check_cli_value(&text)?;
+                        out.write_str(&text)?;
+                    } else {
+                        write_xml(out, &text)?;
+                    }
+                    Ok(())
+                }
+                _ => minijinja::escape_formatter(out, state, value),
+            },
         });
         // Mesmo resultado com ou sem `{{ }}` no texto: a quebra de linha do
         // fim fica.
@@ -154,11 +230,24 @@ impl Templates {
 
     /// Como [`render`](Self::render), com variáveis já convertidas.
     pub fn render_context(&self, source: &str, ctx: &Context) -> Result<String, TemplateError> {
+        self.render_escaped(source, ctx, Escape::None)
+    }
+
+    /// Como [`render_context`](Self::render_context), com o modo de escape
+    /// do lugar onde o texto vai (veja [`Escape`]).
+    pub fn render_escaped(
+        &self,
+        source: &str,
+        ctx: &Context,
+        escape: Escape,
+    ) -> Result<String, TemplateError> {
         if !has_template(source) {
             return Ok(source.to_owned());
         }
         let scope = Value::from_object(Scope(Arc::clone(&ctx.values)));
-        let out = self.env.render_str(source, scope)?;
+        let out = self
+            .env
+            .render_named_str(escape.template_name(), source, scope)?;
         if out.len() > MAX_OUTPUT {
             return Err(TemplateError(format!(
                 "o template gerou {} bytes; o limite é {MAX_OUTPUT}",
@@ -221,5 +310,64 @@ mod tests {
         let t = Templates::new();
         let err = t.render("vlan {{ vlna }}", &vars(json!({}))).unwrap_err();
         assert!(err.to_string().contains("undefined"), "{err}");
+    }
+
+    fn ctx(value: serde_json::Value) -> Context {
+        Context::from_vars(&vars(value))
+    }
+
+    #[test]
+    fn cli_refuses_values_that_add_commands() {
+        let t = Templates::new();
+        for bad in ["10\nreload", "10\r\nreload", "10\u{3}", "x\n"] {
+            let err = t
+                .render_escaped("vlan {{ v }}", &ctx(json!({ "v": bad })), Escape::Cli)
+                .unwrap_err();
+            assert!(err.to_string().contains("| safe"), "{err}");
+        }
+        // Quebras do próprio template continuam valendo.
+        let out = t
+            .render_escaped(
+                "{% for v in vlans %}vlan {{ v }}\n{% endfor %}",
+                &ctx(json!({ "vlans": [10, 20] })),
+                Escape::Cli,
+            )
+            .unwrap();
+        assert_eq!(out, "vlan 10\nvlan 20\n");
+        // Tab, números e listas passam; `| safe` libera de propósito.
+        let c = ctx(json!({ "t": "a\tb", "n": 5, "cfg": "a\nb" }));
+        assert_eq!(
+            t.render_escaped("{{ t }} {{ n }}", &c, Escape::Cli)
+                .unwrap(),
+            "a\tb 5"
+        );
+        assert_eq!(
+            t.render_escaped("{{ cfg | safe }}", &c, Escape::Cli)
+                .unwrap(),
+            "a\nb"
+        );
+        // Fora do bloco de comandos nada muda.
+        assert_eq!(t.render_context("{{ cfg }}", &c).unwrap(), "a\nb");
+    }
+
+    #[test]
+    fn xml_escapes_values() {
+        let t = Templates::new();
+        let c = ctx(json!({ "d": "</config><kill-session/>", "x": "<a/>", "ok": true }));
+        assert_eq!(
+            t.render_escaped("<d>{{ d }}</d>", &c, Escape::Xml).unwrap(),
+            "<d>&lt;/config&gt;&lt;kill-session/&gt;</d>"
+        );
+        assert_eq!(
+            t.render_escaped("{{ x | safe }} {{ ok }} '{{ \"a&b\" }}'", &c, Escape::Xml)
+                .unwrap(),
+            "<a/> true 'a&amp;b'"
+        );
+        // `| escape` (dos scripts antigos) não escapa duas vezes.
+        assert_eq!(
+            t.render_escaped("{{ \"a&b\" | escape }}", &c, Escape::Xml)
+                .unwrap(),
+            "a&amp;b"
+        );
     }
 }

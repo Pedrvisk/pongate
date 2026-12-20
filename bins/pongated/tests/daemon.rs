@@ -35,6 +35,48 @@ fn http(address: &str, request: &str) -> (u16, String) {
     (status, body)
 }
 
+fn post(address: &str, path: &str, key: &str, body: &str) -> (u16, String) {
+    http(
+        address,
+        &format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+}
+
+/// Sobe o `pongated` numa porta livre e devolve o endereço.
+fn start(
+    dir: &std::path::Path,
+    db: &std::path::Path,
+    key_file: &std::path::Path,
+) -> (Daemon, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_pongated"))
+        .args(["--listen", "127.0.0.1:0"])
+        .env("PONGATE_DB", db)
+        .env("PONGATE_MASTER_KEY_FILE", key_file)
+        .env("PONGATE_SCRIPTS_DIR", dir.join("scripts"))
+        .env_remove("PONGATE_MASTER_KEY")
+        .env_remove("PONGATE_LISTEN")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let daemon = Daemon(child);
+    let mut line = String::new();
+    BufReader::new(stdout).read_line(&mut line).unwrap();
+    let address = line
+        .trim()
+        .strip_prefix("pongated escutando em http://")
+        .and_then(|rest| rest.strip_suffix("/api/v1"))
+        .unwrap_or_else(|| panic!("linha inesperada: {line}"))
+        .to_owned();
+    (daemon, address)
+}
+
 fn get(address: &str, path: &str, key: Option<&str>) -> (u16, String) {
     let auth = key
         .map(|k| format!("Authorization: Bearer {k}\r\n"))
@@ -60,27 +102,7 @@ fn serves_api_with_keys() {
             .1
     });
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pongated"))
-        .args(["--listen", "127.0.0.1:0"])
-        .env("PONGATE_DB", &db)
-        .env("PONGATE_MASTER_KEY_FILE", &key_file)
-        .env("PONGATE_SCRIPTS_DIR", dir.path().join("scripts"))
-        .env_remove("PONGATE_MASTER_KEY")
-        .env_remove("PONGATE_LISTEN")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let daemon = Daemon(child);
-    let mut line = String::new();
-    BufReader::new(stdout).read_line(&mut line).unwrap();
-    let address = line
-        .trim()
-        .strip_prefix("pongated escutando em http://")
-        .and_then(|rest| rest.strip_suffix("/api/v1"))
-        .unwrap_or_else(|| panic!("linha inesperada: {line}"))
-        .to_owned();
+    let (daemon, address) = start(dir.path(), &db, &key_file);
 
     let (status, body) = get(&address, "/api/v1/health", None);
     assert_eq!(status, 200, "{body}");
@@ -108,4 +130,82 @@ fn refuses_wrong_master_key() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("chave mestra"));
+}
+
+/// Regressão: o SIGTERM (systemd, Docker, `kill`) para o `pongated` com
+/// calma: as rodadas disparadas pela API vão até o fim e ficam gravadas.
+#[cfg(unix)]
+#[test]
+fn sigterm_waits_for_api_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("d.db");
+    let key_file = dir.path().join("master.key");
+    MasterKey::generate().write_new(&key_file).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let admin = runtime.block_on(async {
+        let keys = ApiKeys::connect(&db.display().to_string()).await.unwrap();
+        keys.create("ops", Scope::Admin, None, None)
+            .await
+            .unwrap()
+            .1
+    });
+    let (mut daemon, address) = start(dir.path(), &db, &key_file);
+    let (status, body) = post(
+        &address,
+        "/api/v1/credentials",
+        &admin,
+        r#"{"name":"noc","type":"password","username":"u","password":"p"}"#,
+    );
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = post(
+        &address,
+        "/api/v1/devices",
+        &admin,
+        r#"{"name":"a","host":"127.0.0.1","platform":"cisco_ios","credential":"noc"}"#,
+    );
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = post(
+        &address,
+        "/api/v1/runs",
+        &admin,
+        r#"{"source":"<wait seconds=\"2\"/>\n<log>fim</log>\n","devices":["a"]}"#,
+    );
+    assert_eq!(status, 202, "{body}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+
+    let pid = daemon.0.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut exit = None;
+    for _ in 0..150 {
+        if let Some(status) = daemon.0.try_wait().unwrap() {
+            exit = Some(status);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let exit = exit.expect("o pongated não parou depois do SIGTERM");
+    assert!(exit.success(), "{exit:?}");
+
+    let runs = runtime.block_on(async {
+        let history = pongate_history::History::connect(&db.display().to_string())
+            .await
+            .unwrap();
+        history
+            .list(&pongate_store::RunFilter::default())
+            .await
+            .unwrap()
+    });
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        runs[0].status,
+        pongate_history::RunStatus::Ok,
+        "{:?}",
+        runs[0].error
+    );
 }

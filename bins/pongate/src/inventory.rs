@@ -621,7 +621,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
 
 #[derive(Subcommand)]
 pub enum KindCommand {
-    /// Lista os tipos (embutidos, de adapters e personalizados) com quantos
+    /// Lista os tipos (embutidos e personalizados) com quantos
     /// equipamentos usam cada um
     List {
         #[arg(long)]

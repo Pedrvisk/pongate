@@ -7,6 +7,13 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# Bancos usados nos testes (`cargo test --all-features` com as variáveis
+# PONGATE_TEST_*); quem usa a biblioteca escolhe pelo pongate-store.
+postgres = ["pongate-store/postgres"]
+mysql = ["pongate-store/mysql"]
+mongodb = ["pongate-store/mongodb"]
+
 [dependencies]
 pongate-core.workspace = true
 pongate-engine.workspace = true
@@ -17,6 +24,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 pongate-store = { workspace = true, features = ["sqlite"] }
+tempfile.workspace = true
 tokio.workspace = true
 
 [lints]

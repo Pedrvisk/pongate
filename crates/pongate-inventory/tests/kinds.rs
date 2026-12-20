@@ -140,41 +140,6 @@ async fn kind_is_inherited_from_group() {
 }
 
 #[tokio::test]
-async fn adapters_register_kinds() {
-    let mut inv = open().await;
-    let mut kind = DeviceKind::custom("dwdm", "DWDM");
-    kind.description = Some("transporte óptico".to_owned());
-    inv.register_kind("optical", kind.clone()).unwrap();
-    // Nome de embutido e repetido são recusados.
-    assert!(
-        inv.register_kind("optical", DeviceKind::custom("olt", "x"))
-            .is_err()
-    );
-    assert!(inv.register_kind("other", kind.clone()).is_err());
-    assert!(
-        inv.register_kind("x", DeviceKind::custom("Bad", "x"))
-            .is_err()
-    );
-
-    let read = inv.kind("dwdm").await.unwrap();
-    assert_eq!(read.source, KindSource::Adapter("optical".to_owned()));
-    assert_eq!(read.source.to_string(), "adapter optical");
-    // Personalizado não pode tomar o nome.
-    assert!(
-        inv.add_kind(&DeviceKind::custom("dwdm", "x"))
-            .await
-            .is_err()
-    );
-    assert!(matches!(
-        inv.remove_kind("dwdm").await,
-        Err(InventoryError::ReadOnlyKind { .. })
-    ));
-    inv.add_device(&device("mux1", Some("dwdm"), &[]))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn import_export_roundtrip_keeps_custom_kinds() {
     let yaml = r#"
 kinds:

@@ -18,6 +18,15 @@ pub const KEY_PREFIX: &str = "pgk_";
 /// Intervalo mínimo entre duas gravações de "último uso" da mesma chave.
 const LAST_USED_EVERY_MS: i64 = 60_000;
 
+/// Registro em `meta` com o último uso de uma chave. Fica fora do registro
+/// da chave para a conferência nunca regravar a chave (e desfazer uma
+/// revogação feita ao mesmo tempo).
+const LAST_USED_PREFIX: &str = "api_key_used:";
+
+fn last_used_name(key: &str) -> String {
+    format!("{LAST_USED_PREFIX}{key}")
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
     #[error("chave `{0}` não existe")]
@@ -194,11 +203,45 @@ pub struct Caller {
 /// Chaves no banco.
 pub struct ApiKeys {
     store: Box<dyn Store>,
+    /// Última gravação de uso por chave, para gravar no máximo uma vez
+    /// por minuto.
+    recorded: std::sync::Mutex<std::collections::HashMap<String, i64>>,
 }
 
 impl ApiKeys {
     pub fn new(store: Box<dyn Store>) -> Self {
-        Self { store }
+        Self {
+            store,
+            recorded: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Último uso gravado em `meta` (`None` se nunca usada).
+    async fn last_used(&self, name: &str) -> Result<Option<i64>> {
+        Ok(self
+            .store
+            .get(Collection::Meta, &last_used_name(name))
+            .await?
+            .and_then(|r| r.data.get("at_ms").and_then(serde_json::Value::as_i64)))
+    }
+
+    /// Grava o último uso sem tocar no registro da chave.
+    async fn record_use(&self, name: &str, now: i64) -> Result<()> {
+        let record = Record::new(last_used_name(name), serde_json::json!({ "at_ms": now }));
+        if !self.store.update(Collection::Meta, &record).await? {
+            match self.store.insert(Collection::Meta, &record).await {
+                // Outra chamada gravou ao mesmo tempo: tanto faz qual ficou.
+                Ok(()) | Err(StoreError::Duplicate { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Junta o último uso (de `meta`, ou do registro antigo).
+    fn with_last_used(mut key: ApiKey, used: Option<i64>) -> ApiKey {
+        key.last_used_at_ms = key.last_used_at_ms.max(used);
+        key
     }
 
     pub async fn connect(url: &str) -> Result<Self> {
@@ -273,6 +316,16 @@ impl ApiKeys {
 
     /// Todas, por nome (sem hash).
     pub async fn list(&self) -> Result<Vec<ApiKey>> {
+        let used: std::collections::HashMap<String, i64> = self
+            .store
+            .list(Collection::Meta)
+            .await?
+            .into_iter()
+            .filter_map(|r| {
+                let name = r.name.strip_prefix(LAST_USED_PREFIX)?.to_owned();
+                Some((name, r.data.get("at_ms")?.as_i64()?))
+            })
+            .collect();
         self.store
             .list(Collection::ApiKeys)
             .await?
@@ -280,14 +333,19 @@ impl ApiKeys {
             .map(|r| {
                 let name = r.name.clone();
                 serde_json::from_value::<Stored>(r.data)
-                    .map(|s| s.key)
+                    .map(|s| {
+                        let used = used.get(&s.key.name).copied();
+                        Self::with_last_used(s.key, used)
+                    })
                     .map_err(|_| AuthError::Corrupt(name))
             })
             .collect()
     }
 
     pub async fn get(&self, name: &str) -> Result<ApiKey> {
-        Ok(self.read(name).await?.key)
+        let key = self.read(name).await?.key;
+        let used = self.last_used(name).await?;
+        Ok(Self::with_last_used(key, used))
     }
 
     /// Revoga: a chave para de funcionar, e o registro fica para consulta.
@@ -303,6 +361,9 @@ impl ApiKeys {
     /// Apaga o registro.
     pub async fn delete(&self, name: &str) -> Result<()> {
         if self.store.delete(Collection::ApiKeys, name).await? {
+            self.store
+                .delete(Collection::Meta, &last_used_name(name))
+                .await?;
             Ok(())
         } else {
             Err(AuthError::NotFound(name.to_owned()))
@@ -324,7 +385,7 @@ impl ApiKeys {
         let digest = hash(presented);
         let now = time::now_ms();
         for record in self.store.list(Collection::ApiKeys).await? {
-            let Ok(mut stored) = serde_json::from_value::<Stored>(record.data) else {
+            let Ok(stored) = serde_json::from_value::<Stored>(record.data) else {
                 continue;
             };
             if stored.key.prefix != prefix || !same(&stored.hash, &digest) {
@@ -337,14 +398,19 @@ impl ApiKeys {
                 name: stored.key.name.clone(),
                 scope: stored.key.scope,
             };
-            if stored
-                .key
-                .last_used_at_ms
-                .is_none_or(|t| now - t >= LAST_USED_EVERY_MS)
-            {
-                stored.key.last_used_at_ms = Some(now);
-                // Falha aqui não barra a chamada.
-                let _ = self.write(&stored).await;
+            let due = {
+                let mut recorded = self.recorded.lock().unwrap_or_else(|e| e.into_inner());
+                let due = recorded
+                    .get(&caller.name)
+                    .is_none_or(|t| now - t >= LAST_USED_EVERY_MS);
+                if due {
+                    recorded.insert(caller.name.clone(), now);
+                }
+                due
+            };
+            // Só o registro de uso é gravado; falha aqui não barra a chamada.
+            if due && let Err(err) = self.record_use(&caller.name, now).await {
+                tracing::warn!(key = %caller.name, "não consegui gravar o último uso: {err}");
             }
             return Ok(Some(caller));
         }

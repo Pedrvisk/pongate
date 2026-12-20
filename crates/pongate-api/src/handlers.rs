@@ -634,20 +634,17 @@ async fn launch(
         runs: runs.clone(),
         batch: batch.clone(),
     };
-    if wait {
-        let report = run_job(state.services(), job, Some(&state.locks()), &observer).await?;
-        if schedule {
-            pongate_runner::record_last_run(state.services(), &report, &observer).await;
-        }
-        return Ok((StatusCode::OK, Json(to_json(&report)?)).into_response());
-    }
+    let current = runs.lock().unwrap_or_else(|e| e.into_inner()).get(&batch);
     let services = state.services_arc();
     let locks = state.locks();
-    let current = runs.lock().unwrap_or_else(|e| e.into_inner()).get(&batch);
-    tokio::spawn(async move {
-        match run_job(&services, job, Some(&locks), &observer).await {
+    // A rodada sempre roda numa tarefa própria: se o cliente desiste de
+    // esperar (fecha a conexão), ela vai até o fim e fica no histórico, em
+    // vez de ser cortada no meio de um bloco.
+    let handle = state.tasks().spawn(async move {
+        let result = run_job(&services, job, Some(&locks), &observer).await;
+        match &result {
             Ok(report) if schedule => {
-                pongate_runner::record_last_run(&services, &report, &observer).await;
+                pongate_runner::record_last_run(&services, report, &observer).await;
             }
             Ok(_) => {}
             Err(err) => {
@@ -659,7 +656,12 @@ async fn launch(
                 });
             }
         }
+        result
     });
+    if wait {
+        let report = handle.await.map_err(ApiError::internal)??;
+        return Ok((StatusCode::OK, Json(to_json(&report)?)).into_response());
+    }
     Ok((StatusCode::ACCEPTED, Json(to_json(&current)?)).into_response())
 }
 
@@ -691,9 +693,19 @@ pub async fn create_run(
     let script = parse_script(&name, &source)?;
     let inventory = &state.services().inventory;
     let mut devices: BTreeSet<String> = BTreeSet::new();
-    for device in &req.devices {
-        inventory.device(device).await?;
-        devices.insert(device.clone());
+    // Nome com `*` é curinga (`["*"]` = todos); nome exato tem que existir.
+    let (patterns, names): (Vec<String>, Vec<String>) =
+        req.devices.iter().cloned().partition(|d| d.contains('*'));
+    for device in names {
+        inventory.device(&device).await?;
+        devices.insert(device);
+    }
+    if !patterns.is_empty() {
+        let selector = Selector {
+            devices: patterns,
+            ..Selector::default()
+        };
+        devices.extend(inventory.select(&selector).await?);
     }
     if let Some(targets) = &req.targets {
         if targets.is_empty() {

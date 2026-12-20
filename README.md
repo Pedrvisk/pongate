@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.12. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.12.1. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -255,7 +255,7 @@ variáveis (já com as dos grupos):
 | `pongate vault init` / `status` | Cria a chave mestra; mostra banco, contagens e se a chave confere |
 | `pongate credential add\|list\|show\|remove` | Credenciais `password` (com enable), `key` (chave SSH) e `snmp-community`. `--replace` troca a senha |
 | `pongate group add\|edit\|list\|show\|remove` | Grupos com `--kind`, `--credential`, `--credential-for snmp=NOME`, `--var` e descrição |
-| `pongate kind list\|show\|add\|edit\|remove` | [Tipos de dispositivo](#tipos-de-dispositivo): embutidos, de adapters e personalizados |
+| `pongate kind list\|show\|add\|edit\|remove` | [Tipos de dispositivo](#tipos-de-dispositivo): embutidos e personalizados |
 | `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--kind`, `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
 | `pongate inventory export\|import` | Inventário em YAML, sem segredos, para versionar em git ([exemplo](examples/inventory.yaml)) |
 | `pongate run --device` | Usa host, porta, plataforma, variáveis e credencial do inventário |
@@ -277,7 +277,6 @@ agendamentos vão escolher os alvos ("todas as OLTs Huawei").
 | Origem | Quais | Pode mudar? |
 | --- | --- | --- |
 | Embutido | `router`, `switch`, `firewall`, `olt`, `onu`, `access_point`, `wireless_controller`, `load_balancer`, `bras`, `radio`, `cpe`, `server`, `ups`, `other` | Não |
-| Adapter | Os que um adapter instalado registra (ex.: `dwdm` de um adapter de transporte óptico) | Não; somem se o adapter sair |
 | Personalizado | Os que você cria com `pongate kind add` ou no YAML do inventário | Sim |
 
 O tipo pode ficar no equipamento ou no grupo. Quem não tem tipo próprio
@@ -401,6 +400,10 @@ pongate schedule run-now backup-olts
 # Resultado da rodada como objeto no PowerShell
 $r = pongate schedule run-now backup-olts --json | ConvertFrom-Json
 $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
+
+# Curinga em devices: todos os que começam com "olt-"
+$run = @{ script = "backup"; devices = @("olt-*"); wait = $true } | ConvertTo-Json
+Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
 
 pongate schedule daemon
 ```
@@ -526,9 +529,14 @@ pongated --scripts-dir C:\pongate\scripts --listen 127.0.0.1:8080
 | `--no-scheduler` | | agendador ligado |
 | `--drivers-dir` | | drivers embutidos |
 
-O `pongated` confere a chave mestra ao subir (chave errada não sobe) e,
-no Ctrl+C, para de aceitar pedidos e espera as rodadas em andamento. Para
-deixar no ar, rode como serviço. Exemplo de unidade systemd:
+O `pongated` confere a chave mestra ao subir (chave errada não sobe). No
+Ctrl+C ou no SIGTERM (o que `systemctl stop`, `docker stop` e `kill`
+mandam), ele para de aceitar pedidos e espera terminar as rodadas em
+andamento, as do agendador e as disparadas pela API. Se o processo
+morrer sem essa chance (queda de energia, `kill -9`), as execuções da
+API que ficaram abertas são fechadas como interrompidas quando ele sobe
+de novo. Para deixar no ar, rode como serviço. Exemplo de unidade
+systemd:
 
 ```ini
 # /etc/systemd/system/pongated.service
@@ -541,6 +549,8 @@ Environment=PONGATE_DB=/var/lib/pongate/pongate.db
 Environment=PONGATE_MASTER_KEY_FILE=/etc/pongate/master.key
 ExecStart=/usr/local/bin/pongated --scripts-dir /var/lib/pongate/scripts
 Restart=on-failure
+# Tempo para as rodadas em andamento terminarem antes do systemd forçar
+TimeoutStopSec=15min
 User=pongate
 
 [Install]
@@ -582,6 +592,10 @@ curl -s -X PUT $API/scripts/backup -H "$H" -H 'Content-Type: application/json' \
 # Executa em todas as OLTs, 3 por vez, esperando o fim
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"backup","targets":{"kinds":["olt"]},"max_parallel":3,"wait":true}'
+
+# Todos os equipamentos cujo nome começa com "olt-" (curinga em devices)
+curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"script":"backup","devices":["olt-*"],"wait":true}'
 
 # Sem "wait": responde 202 na hora; acompanhe pela rodada
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
@@ -644,8 +658,12 @@ $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
   texto do script), e `devices` e/ou `targets` (o mesmo seletor dos
   agendamentos: `kinds`, `platforms`, `groups`, `tags`, `devices`). Também
   `vars`, `max_parallel` (padrão 3), `timeout`, `connect_timeout`,
-  `host_key` e `wait`. As últimas 200 rodadas da API ficam em `/runs`; o
-  histórico guarda tudo.
+  `host_key` e `wait`. Em `devices`, nome com `*` é curinga
+  (`["*"]` = todos, `["olt-*"]`); nome exato tem que existir. As últimas
+  200 rodadas da API ficam em `/runs`; o histórico guarda tudo.
+- A rodada sempre vai até o fim, mesmo com `wait: true` e o cliente
+  desistindo no meio (timeout do curl, proxy, Ctrl+C): o resultado fica
+  em `/runs` e no histórico.
 - Agendamentos pela API usam só scripts da pasta de scripts.
 - A especificação completa (OpenAPI 3.1) está em
   `GET /api/v1/openapi.json`; dá para abrir no Swagger UI, Postman ou
@@ -737,8 +755,16 @@ pongate run teste.pg --host 10.0.0.9 -u admin --no-history
 
 Datas em `--since`, `--until` e `--older-than` aceitam duração para trás
 (`30m`, `24h`, `7d`, `2w`) ou data UTC (`2026-12-01`, `2026-12-01T10:00`).
-Saídas maiores que 1 MiB são cortadas no histórico, com aviso. Se o banco
-não abrir, o `run` avisa e roda mesmo assim, sem gravar.
+Saídas maiores que 1 MiB são cortadas no histórico, com aviso, e uma
+execução inteira fica com no máximo 8 MiB: passando disso, as maiores
+saídas são reduzidas (marcadas com `"truncated": true`). Assim a mesma
+execução grava igual nos quatro bancos (o MongoDB não aceita documentos
+acima de 16 MB). Se o banco não abrir, o `run` avisa e roda mesmo assim,
+sem gravar.
+
+O filtro `--device`/`--script` diferencia maiúsculas e acentos em todos
+os bancos (`R1` e `r1` são equipamentos diferentes). Bancos MySQL criados
+até a v0.12.0 são convertidos sozinhos na primeira conexão.
 
 ## Linguagem dos scripts
 
@@ -780,6 +806,16 @@ Regras que valem em qualquer script:
   espera) e um valor nulo sai vazio (`{% if x is none %}` testa).
 - **Saída do equipamento não vira template:** um `{{ }}` que veio dentro
   de `x.raw` é inserido como texto no bloco seguinte.
+- **Variável não vira comando:** em `<ssh>`, `<telnet>` e `<snmp>` cada
+  linha é um comando, então um valor com quebra de linha (ou outro
+  caractere de controle) é recusado antes de qualquer envio. Sem isso, a
+  variável `vlan` valendo `"10\nreload"` (por `--var` ou pela API) em
+  `vlan {{ vlan }}` mandaria um `reload` ao equipamento. Quando o valor tem várias linhas de propósito (uma
+  config montada antes, por exemplo), use `| safe`. As quebras de linha
+  do próprio script e de `{% for %}` continuam valendo.
+- **XML escapado no NETCONF:** em `<netconf>`, `&`, `<`, `>` e aspas de um
+  valor viram entidades (`&lt;` ...), para uma descrição com `</config>`
+  não mudar o RPC. Para inserir um pedaço de XML pronto, use `| safe`.
 - **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`) uma
   dentro da outra; um template que entra em laço gigante ou gera mais de
   16 MiB para com erro, em vez de travar a execução.
@@ -1126,7 +1162,7 @@ Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo e
 6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
 7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
 8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
-9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, extensíveis por adapters (v0.10) ✅
+9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, com tipos personalizados (v0.10) ✅
 10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11) ✅
 11. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)

@@ -95,8 +95,7 @@ pub struct Resolved {
 /// segredos nunca saem do cofre.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct InventoryFile {
-    /// Tipos de dispositivo personalizados (os embutidos e os de adapters
-    /// não entram).
+    /// Tipos de dispositivo personalizados (os embutidos não entram).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<DeviceKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

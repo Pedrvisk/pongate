@@ -32,8 +32,6 @@ const KIND: &str = "tipo de dispositivo";
 /// conferidas aqui, não no banco, para funcionar igual em todos eles.
 pub struct Inventory {
     store: Box<dyn Store>,
-    /// Tipos registrados por adapters (só em memória).
-    adapter_kinds: Vec<DeviceKind>,
 }
 
 fn credential_aad(name: &str) -> Vec<u8> {
@@ -77,10 +75,7 @@ impl Inventory {
     }
 
     pub fn from_store(store: Box<dyn Store>) -> Self {
-        Self {
-            store,
-            adapter_kinds: Vec::new(),
-        }
+        Self { store }
     }
 
     /// Nome do banco em uso.
@@ -315,37 +310,14 @@ impl Inventory {
 
     // ---- tipos de dispositivo --------------------------------------------
 
-    /// Registra um tipo trazido por um adapter (fica só em memória). Nome
-    /// que já existe como embutido ou de outro adapter é recusado.
-    pub fn register_kind(&mut self, adapter: &str, mut kind: DeviceKind) -> Result<()> {
-        if !valid_kind_name(&kind.name) {
-            return Err(InventoryError::InvalidKindName(kind.name));
-        }
-        if builtin_kinds().iter().any(|k| k.name == kind.name)
-            || self.adapter_kinds.iter().any(|k| k.name == kind.name)
-        {
-            return Err(InventoryError::AlreadyExists {
-                kind: KIND,
-                name: kind.name,
-            });
-        }
-        kind.source = KindSource::Adapter(adapter.to_owned());
-        self.adapter_kinds.push(kind);
-        Ok(())
-    }
-
-    /// Embutido ou de adapter (os que não ficam no banco).
+    /// Embutido (os que não ficam no banco).
     fn fixed_kind(&self, name: &str) -> Option<DeviceKind> {
-        builtin_kinds()
-            .into_iter()
-            .chain(self.adapter_kinds.iter().cloned())
-            .find(|k| k.name == name)
+        builtin_kinds().into_iter().find(|k| k.name == name)
     }
 
-    /// Todos os tipos: embutidos, de adapters e personalizados, por nome.
+    /// Todos os tipos: embutidos e personalizados, por nome.
     pub async fn kinds(&self) -> Result<Vec<DeviceKind>> {
         let mut all: Vec<DeviceKind> = builtin_kinds();
-        all.extend(self.adapter_kinds.iter().cloned());
         for mut kind in self.list::<DeviceKind>(Collection::DeviceKinds).await? {
             // Um personalizado com o nome de um embutido criado antes de
             // existir o embutido: vale o embutido.

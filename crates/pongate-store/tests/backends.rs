@@ -195,6 +195,44 @@ async fn exercise_runs(store: &dyn Store) {
         ["0003-cccc"]
     );
     assert_eq!(store.delete_runs_before(i64::MAX).await.unwrap(), 1);
+
+    // Regressão: filtro diferencia maiúsculas e acentos em todos os bancos
+    // (o MySQL achava `R1` procurando `r1`), e o texto volta igual.
+    let mut upper = run("0004-dddd", 4_000, "R1", "ok", "manual");
+    upper.script = "Backup.pg".to_owned();
+    let lower = run("0005-eeee", 5_000, "r1", "ok", "manual");
+    let accent = run("0006-ffff", 6_000, "são-paulo", "ok", "manual");
+    for r in [&upper, &lower, &accent] {
+        store.insert_run(r).await.unwrap();
+    }
+    for (device, expected) in [
+        ("r1", vec!["0005-eeee"]),
+        ("R1", vec!["0004-dddd"]),
+        ("sao-paulo", vec![]),
+        ("são-paulo", vec!["0006-ffff"]),
+    ] {
+        let filter = RunFilter {
+            device: Some(device.to_owned()),
+            ..RunFilter::default()
+        };
+        assert_eq!(
+            ids(store.list_runs(&filter).await.unwrap()),
+            expected,
+            "{device}"
+        );
+        assert_eq!(
+            store.count_runs(&filter).await.unwrap(),
+            expected.len() as u64
+        );
+    }
+    let filter = RunFilter {
+        script: Some("backup.pg".to_owned()),
+        ..RunFilter::default()
+    };
+    assert!(store.list_runs(&filter).await.unwrap().is_empty());
+    assert_eq!(store.get_run("0004-dddd").await.unwrap(), Some(upper));
+    assert_eq!(store.get_run("0006-ffff").await.unwrap(), Some(accent));
+    store.delete_runs_before(i64::MAX).await.unwrap();
 }
 
 async fn external(var: &str) -> Option<Box<dyn Store>> {

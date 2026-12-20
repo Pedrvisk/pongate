@@ -5,6 +5,48 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-20
+
+### Corrigido
+
+- API: com `wait: true`, o cliente desistir (timeout, proxy, Ctrl+C)
+  cortava a execução no meio do bloco e deixava o histórico em `running`
+  para sempre. Toda rodada da API agora roda numa tarefa própria e vai
+  até o fim.
+- `pongated`: o SIGTERM (`systemctl stop`, `docker stop`, `kill`) matava o
+  processo na hora. Agora o SIGTERM, como o Ctrl+C, para de aceitar
+  pedidos e espera as rodadas do agendador e as disparadas pela API. Ao
+  subir, execuções da API desta máquina que ficaram abertas são fechadas
+  como interrompidas.
+- Scripts: um valor com quebra de linha virava um comando a mais no
+  equipamento (ex.: `vlan` = `"10\nreload"` em `vlan {{ vlan }}`). Em
+  `<ssh>`, `<telnet>` e `<snmp>` esse valor agora é recusado antes de
+  qualquer envio (`| safe` libera de propósito), e em `<netconf>` o valor
+  é escapado como XML.
+- API: `{"devices": ["*"]}`, sugerido pela própria API, dava 404. Nome com
+  `*` em `devices` agora é curinga.
+- MySQL: o filtro do histórico por equipamento e script não diferenciava
+  maiúsculas (`--device R1` achava `r1`). As colunas passam a
+  `utf8mb4_bin`, com conversão automática de bancos antigos.
+- Histórico: uma execução com muitas saídas grandes passava de 16 MB e não
+  gravava no MongoDB. A execução agora fica com no máximo 8 MiB, reduzindo
+  as maiores saídas (marcadas com `truncated`).
+- Chaves da API: a conferência regravava o registro da chave para
+  atualizar o último uso e podia desfazer uma revogação feita ao mesmo
+  tempo. O último uso agora fica em `meta`, separado da chave.
+- API: rodadas que falhavam antes de começar ficavam `running` para sempre
+  em `/runs`, e o limite de 200 rodadas na memória deixava de valer.
+
+### Removido
+
+- Tipos de dispositivo registrados por adapters (`Inventory::register_kind`
+  e a origem `adapter`): o tipo é só do cadastro (embutido ou
+  personalizado). README e PLAN atualizados.
+
+### Testes
+
+- Histórico agora também roda nos quatro bancos no CI (job `databases`).
+
 ## [0.12.0] - 2026-12-20
 
 ### Adicionado

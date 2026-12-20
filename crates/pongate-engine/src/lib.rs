@@ -24,7 +24,7 @@ use pongate_core::{
 };
 use pongate_drivers::Drivers;
 use pongate_script::{Block, BlockKind, Node, Script, SetNode, WaitNode};
-use pongate_template::{Context, Templates};
+use pongate_template::{Context, Escape, Templates};
 use serde_json::Value;
 
 pub use error::EngineError;
@@ -768,7 +768,20 @@ impl Run<'_> {
         let var = block.output_var().map(str::to_owned);
         let on_error = OnError::parse(block)?;
 
-        let body = self.render(block.line, &block.body)?;
+        // Valor com quebra de linha não vira comando a mais na CLI, e no
+        // NETCONF o valor é escapado para não mudar o XML.
+        let escape = match block.kind {
+            BlockKind::Netconf => Escape::Xml,
+            _ => Escape::Cli,
+        };
+        let body = self
+            .engine
+            .templates
+            .render_escaped(&block.body, &self.ctx, escape)
+            .map_err(|source| EngineError::Template {
+                line: block.line,
+                source,
+            })?;
         let mut attrs = BTreeMap::new();
         for (k, v) in &block.attrs {
             attrs.insert(k.clone(), self.render(block.line, v)?);

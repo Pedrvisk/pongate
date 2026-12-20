@@ -914,3 +914,41 @@ async fn slow_device_does_not_block_other_runs() {
     log.assert_clean();
     assert_eq!(log.connects("ssh"), 31);
 }
+
+/// Regressão: um valor com quebra de linha não pode virar um comando a mais
+/// no equipamento, e no NETCONF o valor é escapado.
+#[tokio::test]
+async fn variables_cannot_inject_commands_or_xml() {
+    let log = new_log();
+    let protocols = [echo(&log, "ssh"), echo(&log, "netconf")];
+    let mut vars = Vars::new();
+    vars.insert("vlan".to_owned(), json!("10\nreload"));
+    vars.insert("desc".to_owned(), json!("</config><kill-session/>"));
+    let engine = engine(&protocols);
+
+    let (result, _) = run_with(
+        &engine,
+        "<ssh mode=\"config\">vlan {{ vlan }}</ssh>\n",
+        &input(vars.clone()),
+    )
+    .await;
+    let err = result.unwrap_err().to_string();
+    assert!(err.contains("| safe"), "{err}");
+    assert!(
+        log.lock().unwrap().calls().is_empty(),
+        "nada pode ser enviado"
+    );
+
+    let (result, _) = run_with(
+        &engine,
+        "<netconf>{{ desc }}</netconf>\n<ssh>{{ vlan | safe }}</ssh>\n",
+        &input(vars),
+    )
+    .await;
+    assert!(result.unwrap().all_ok());
+    let log = log.lock().unwrap();
+    let calls = log.calls();
+    assert_eq!(calls[0].body, "&lt;/config&gt;&lt;kill-session/&gt;");
+    // `| safe` libera de propósito.
+    assert_eq!(calls[1].body, "10\nreload");
+}

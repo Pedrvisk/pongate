@@ -29,6 +29,15 @@ pub const FORMAT_VERSION: u32 = 1;
 /// Tamanho máximo guardado de cada saída (o resto é cortado com aviso).
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 
+/// Tamanho máximo de uma execução gravada. O MongoDB recusa documentos
+/// acima de 16 MB; com folga para o BSON, a execução inteira fica abaixo
+/// disso em todos os bancos. Passando do limite, as maiores saídas são
+/// cortadas (veja [`Run::row`]).
+pub const MAX_RUN_BYTES: usize = 8 * 1024 * 1024;
+
+/// Quanto sobra de cada saída cortada para caber em [`MAX_RUN_BYTES`].
+const SHRUNK_BYTES: usize = 64 * 1024;
+
 /// Erro do histórico.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -414,6 +423,21 @@ impl Run {
             .find(|s| s.kind == "block" && s.line == line && s.status == "running")
     }
 
+    /// Fecha como `failed` uma execução que não chegou ao fim.
+    pub fn interrupt(&mut self, reason: &str) {
+        let now = time::now_ms().max(self.started_at_ms);
+        self.finished_at = Some(time::rfc3339(now));
+        self.finished_at_ms = Some(now);
+        self.duration_ms = Some(elapsed(self.started_at_ms, now));
+        for step in &mut self.steps {
+            if step.status == "running" {
+                step.status = "failed".to_owned();
+            }
+        }
+        self.status = RunStatus::Failed;
+        self.error = Some(reason.to_owned());
+    }
+
     /// Fecha a execução com o resultado do engine.
     pub fn finish(&mut self, result: &Result<RunReport, EngineError>) {
         let now = time::now_ms();
@@ -455,10 +479,18 @@ impl Run {
     }
 
     fn row(&self) -> Result<RunRow> {
-        let data = serde_json::to_value(self).map_err(|e| HistoryError::Corrupt {
+        let corrupt = |e: serde_json::Error| HistoryError::Corrupt {
             id: self.id.clone(),
             reason: e.to_string(),
-        })?;
+        };
+        let size = serde_json::to_vec(self).map_err(corrupt)?.len();
+        let data = if size <= MAX_RUN_BYTES {
+            serde_json::to_value(self).map_err(corrupt)?
+        } else {
+            let mut small = self.clone();
+            small.shrink(size);
+            serde_json::to_value(&small).map_err(corrupt)?
+        };
         Ok(RunRow {
             id: self.id.clone(),
             started_at: self.started_at_ms,
@@ -470,6 +502,39 @@ impl Run {
         })
     }
 
+    /// Corta as maiores saídas até a execução caber em [`MAX_RUN_BYTES`]
+    /// (`size` é o tamanho atual em JSON). Cada corte fica marcado.
+    fn shrink(&mut self, mut size: usize) {
+        let mut order: Vec<(usize, usize)> = self
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (json_len(s), i))
+            .collect();
+        order.sort_unstable_by(|a, b| b.cmp(a));
+        for (before, i) in order {
+            if size <= MAX_RUN_BYTES {
+                return;
+            }
+            let step = &mut self.steps[i];
+            step.shrink();
+            size = size.saturating_sub(before.saturating_sub(json_len(step)));
+        }
+        // Ainda grande: variáveis finais, entradas e o texto do script.
+        for value in self.vars.values_mut().chain(self.input_vars.values_mut()) {
+            if size <= MAX_RUN_BYTES {
+                return;
+            }
+            let before = json_len(value);
+            shrink_value(value);
+            size = size.saturating_sub(before.saturating_sub(json_len(value)));
+        }
+        if size > MAX_RUN_BYTES {
+            let (source, _) = truncate_to(&self.script.source, SHRUNK_BYTES);
+            self.script.source = source;
+        }
+    }
+
     fn from_row(row: RunRow) -> Result<Self> {
         serde_json::from_value(row.data).map_err(|e| HistoryError::Corrupt {
             id: row.id,
@@ -478,16 +543,57 @@ impl Run {
     }
 }
 
+impl Step {
+    /// Deixa a saída e o valor do passo pequenos, marcando o corte.
+    fn shrink(&mut self) {
+        if let Some(output) = &mut self.output {
+            if let Some(raw) = output.get("raw").and_then(Value::as_str) {
+                let (raw, _) = truncate_to(raw, SHRUNK_BYTES);
+                output["raw"] = Value::String(raw);
+            }
+            if output.get("structured").is_some_and(|v| !v.is_null()) {
+                output["structured"] = Value::Null;
+            }
+            output["truncated"] = Value::Bool(true);
+        }
+        if let Some(value) = &mut self.value {
+            shrink_value(value);
+        }
+        if let Some(request) = &self.request {
+            self.request = Some(truncate_to(request, SHRUNK_BYTES).0);
+        }
+    }
+}
+
+/// Troca um valor grande por um aviso com o tamanho dele.
+fn shrink_value(value: &mut Value) {
+    let size = json_len(value);
+    if size > SHRUNK_BYTES {
+        *value = Value::String(format!(
+            "[valor cortado para caber no histórico: {size} bytes]"
+        ));
+    }
+}
+
+/// Tamanho em JSON, para decidir o que cortar.
+fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_vec(value).map(|v| v.len()).unwrap_or(0)
+}
+
 fn elapsed(from: i64, to: i64) -> u64 {
     u64::try_from(to.saturating_sub(from)).unwrap_or(0)
 }
 
 /// Corta texto grande (em fronteira de caractere) e diz se cortou.
 fn truncate(text: &str) -> (String, bool) {
-    if text.len() <= MAX_OUTPUT_BYTES {
+    truncate_to(text, MAX_OUTPUT_BYTES)
+}
+
+fn truncate_to(text: &str, max: usize) -> (String, bool) {
+    if text.len() <= max {
         return (text.to_owned(), false);
     }
-    let mut end = MAX_OUTPUT_BYTES;
+    let mut end = max;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
@@ -579,6 +685,35 @@ impl History {
 
     pub async fn count(&self, filter: &RunFilter) -> Result<u64> {
         Ok(self.store.count_runs(filter).await?)
+    }
+
+    /// Fecha como `failed` as execuções que ficaram `running` sem dono:
+    /// as de `trigger` gravadas por esta máquina (`machine`) e começadas
+    /// antes de `before` (ms). O `pongated` chama ao subir, para as
+    /// execuções da API cortadas por uma queda não ficarem abertas para
+    /// sempre. Devolve quantas fechou.
+    pub async fn close_orphans(
+        &self,
+        trigger: Trigger,
+        machine: Option<&str>,
+        before: i64,
+    ) -> Result<u64> {
+        let filter = RunFilter {
+            status: Some(RunStatus::Running.as_str().to_owned()),
+            trigger: Some(trigger.as_str().to_owned()),
+            until: Some(before),
+            ..RunFilter::default()
+        };
+        let mut closed = 0;
+        for mut run in self.list(&filter).await? {
+            if run.machine.as_deref() != machine {
+                continue;
+            }
+            run.interrupt("interrompida: o processo parou antes do fim");
+            self.save(&run).await?;
+            closed += 1;
+        }
+        Ok(closed)
     }
 
     /// Apaga execuções que começaram antes de `before` (ms).

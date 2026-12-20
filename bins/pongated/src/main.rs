@@ -119,6 +119,21 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         .await
         .context("a chave mestra não confere com o cofre deste banco")?;
     let history = History::connect(&url).await.with_context(open_error)?;
+    // Execuções da API desta máquina que ficaram abertas (o processo caiu
+    // ou foi morto) são fechadas como interrompidas.
+    let machine = pongate_history::Origin::manual().machine;
+    match history
+        .close_orphans(
+            pongate_history::Trigger::Api,
+            machine.as_deref(),
+            pongate_history::time::now_ms(),
+        )
+        .await
+    {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!("{n} execução(ões) da API interrompida(s) na última parada"),
+        Err(err) => tracing::warn!("não consegui conferir execuções abertas: {err}"),
+    }
     let schedules = Schedules::connect(&url).await.with_context(open_error)?;
     let keys = ApiKeys::connect(&url).await.with_context(open_error)?;
     let scripts_dir = match args.scripts_dir {
@@ -137,7 +152,7 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     });
     let locks = DeviceLocks::default();
     let state = AppState::new(services.clone(), keys, scripts_dir.clone(), locks.clone());
-    let app = pongate_api::router(state);
+    let app = pongate_api::router(state.clone());
 
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
@@ -166,16 +181,44 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     };
     let server = axum::serve(listener, app).with_graceful_shutdown(wait_stop(stop_rx));
     let signal = async move {
-        let _ = tokio::signal::ctrl_c().await;
+        stop_signal().await;
         eprintln!("parando: esperando as rodadas em andamento");
         let _ = stop_tx.send(true);
     };
     tokio::spawn(signal);
     server.await.context("servidor HTTP")?;
+    // Rodadas disparadas pela API (com ou sem `wait`) vão até o fim.
+    state.wait_runs().await;
     if let Some(task) = scheduler {
         task.await.context("agendador")??;
     }
+    eprintln!("parado");
     Ok(())
+}
+
+/// Ctrl+C em qualquer sistema; no Unix também SIGTERM, que é o que o
+/// systemd, o Docker e o `kill` mandam.
+async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(err) => {
+                tracing::warn!("não consegui ouvir o SIGTERM: {err}");
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 fn main() -> ExitCode {

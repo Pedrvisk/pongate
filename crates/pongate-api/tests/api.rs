@@ -29,7 +29,18 @@ struct Api {
 }
 
 async fn api() -> Api {
+    api_with(None).await
+}
+
+/// `drivers` é o conteúdo de um driver em TOML numa pasta de drivers.
+async fn api_with(drivers: Option<&str>) -> Api {
     let dir = tempfile::tempdir().unwrap();
+    let drivers_dir = drivers.map(|text| {
+        let path = dir.path().join("drivers");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("quebrado.toml"), text).unwrap();
+        path
+    });
     let url = dir.path().join("api.db").display().to_string();
     let keys = ApiKeys::connect(&url).await.unwrap();
     let (_, admin) = keys.create("ops", Scope::Admin, None, None).await.unwrap();
@@ -43,7 +54,7 @@ async fn api() -> Api {
         vault: Vault::new(&MasterKey::generate()),
         history: Some(History::connect(&url).await.unwrap()),
         schedules: Schedules::connect(&url).await.unwrap(),
-        drivers_dir: None,
+        drivers_dir,
     };
     let scripts = dir.path().join("scripts");
     let state = AppState::new(Arc::new(services), keys, scripts, DeviceLocks::default());
@@ -730,4 +741,150 @@ async fn openapi_matches_router() {
         }
     }
     assert!(checked >= 35, "{checked}");
+}
+
+/// Equipamento que não precisa de conexão (script sem blocos) e um script
+/// que demora um pouco.
+async fn slow_lab(api: &Api) {
+    let (status, body) = api
+        .admin(
+            Method::POST,
+            "/api/v1/credentials",
+            json!({ "name": "noc", "type": "password", "username": "u", "password": "p" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    for name in ["a-1", "a-2"] {
+        let (status, body) = api
+            .admin(
+                Method::POST,
+                "/api/v1/devices",
+                json!({ "name": name, "host": "127.0.0.1", "platform": "cisco_ios",
+                        "credential": "noc" }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+}
+
+const SLOW: &str = "<log>início</log>\n<wait seconds=\"1\"/>\n<log>fim</log>\n";
+
+/// Regressão: com `wait: true`, o cliente desistir (fechar a conexão) não
+/// pode cortar a execução no meio.
+#[tokio::test]
+async fn client_giving_up_does_not_cut_the_run() {
+    let api = api().await;
+    slow_lab(&api).await;
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        api.call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.run),
+            Some(json!({ "source": SLOW, "devices": ["a-1"], "wait": true })),
+        ),
+    )
+    .await;
+    assert!(
+        gave_up.is_err(),
+        "o pedido devia demorar mais que 200 ms: {gave_up:?}"
+    );
+    let mut history = Value::Null;
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        history = api.get("/api/v1/history?trigger=api").await;
+        if history["items"][0]["status"] == "ok" {
+            break;
+        }
+    }
+    assert_eq!(history["total"], 1, "{history}");
+    assert_eq!(history["items"][0]["status"], "ok", "{history}");
+    let runs = api.get("/api/v1/runs").await;
+    assert_eq!(runs[0]["status"], "finished", "{runs}");
+}
+
+/// Regressão: `["*"]` em `devices` é curinga (a própria API sugere isso).
+#[tokio::test]
+async fn devices_accept_wildcards() {
+    let api = api().await;
+    slow_lab(&api).await;
+    let (status, body) = api
+        .call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.run),
+            Some(json!({ "source": "<log>oi</log>", "targets": {} })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["error"].as_str().unwrap().contains("[\"*\"]"),
+        "{body}"
+    );
+    for devices in [json!(["*"]), json!(["a-*"]), json!(["a-1", "a-*"])] {
+        let (status, report) = api
+            .call(
+                Method::POST,
+                "/api/v1/runs",
+                Some(&api.run),
+                Some(json!({ "source": "<log>oi</log>", "devices": devices, "wait": true })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{devices} -> {report}");
+        assert_eq!(report["total"], 2, "{devices} -> {report}");
+    }
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.run),
+            Some(json!({ "source": "<log>oi</log>", "devices": ["b-*"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// Regressão: rodada que falha antes de começar não fica `running` para
+/// sempre em `/runs`.
+#[tokio::test]
+async fn failed_runs_are_marked_finished() {
+    let api = api_with(Some("isto não é toml [")).await;
+    slow_lab(&api).await;
+    let (status, _) = api
+        .call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.run),
+            Some(json!({ "source": "<log>oi</log>", "devices": ["a-1"], "wait": true })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (status, started) = api
+        .call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.run),
+            Some(json!({ "source": "<log>oi</log>", "devices": ["a-1"] })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let batch = started["batch"].as_str().unwrap().to_owned();
+    let mut run = Value::Null;
+    for _ in 0..50 {
+        run = api.get(&format!("/api/v1/runs/{batch}")).await;
+        if run["status"] == "finished" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(run["status"], "finished", "{run}");
+    assert!(run["error"].is_string(), "{run}");
+    let runs = api.get("/api/v1/runs").await;
+    assert!(
+        runs.as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["status"] == "finished"),
+        "{runs}"
+    );
 }

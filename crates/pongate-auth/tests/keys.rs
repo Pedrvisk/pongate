@@ -108,3 +108,39 @@ fn scopes_and_expiry() {
     assert!(parse_expiry("2001-01-01", now).is_err());
     assert!(parse_expiry("amanhã", now).is_err());
 }
+
+/// Regressão: a conferência gravava o registro inteiro da chave para
+/// atualizar o último uso; um `revoke` no meio era desfeito. Agora o uso
+/// fica em `meta` e o registro da chave só muda por create/revoke.
+#[tokio::test]
+async fn verify_never_rewrites_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = dir.path().join("k.db").display().to_string();
+    let api = ApiKeys::connect(&url).await.unwrap();
+    let cli = ApiKeys::connect(&url).await.unwrap();
+    let (_, secret) = api.create("ci", Scope::Run, None, None).await.unwrap();
+    let store = pongate_store::connect(&url).await.unwrap();
+    let before = store.get(Collection::ApiKeys, "ci").await.unwrap().unwrap();
+
+    assert!(api.verify(&secret).await.unwrap().is_some());
+    let after = store.get(Collection::ApiKeys, "ci").await.unwrap().unwrap();
+    assert_eq!(before.data, after.data, "verify não pode regravar a chave");
+    let used = cli.get("ci").await.unwrap().last_used_at_ms;
+    assert!(used.is_some());
+    assert_eq!(cli.list().await.unwrap()[0].last_used_at_ms, used);
+
+    // Revogada por outro processo: a próxima conferência recusa.
+    cli.revoke("ci").await.unwrap();
+    assert!(api.verify(&secret).await.unwrap().is_none());
+    assert!(cli.get("ci").await.unwrap().revoked_at_ms.is_some());
+
+    // Apagar a chave apaga o registro de uso.
+    cli.delete("ci").await.unwrap();
+    assert!(
+        store
+            .get(Collection::Meta, "api_key_used:ci")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

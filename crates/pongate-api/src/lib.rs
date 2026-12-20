@@ -25,6 +25,7 @@ use axum::routing::{get, post};
 use pongate_auth::{ApiKeys, Caller, Scope};
 use pongate_runner::{BatchReport, DeviceLocks, DeviceResult, Observer, Services};
 use serde::Serialize;
+use tokio_util::task::TaskTracker;
 
 pub use error::{ApiError, ApiResult};
 
@@ -47,6 +48,8 @@ struct Inner {
     scripts_dir: PathBuf,
     locks: DeviceLocks,
     runs: Arc<Mutex<Runs>>,
+    /// Rodadas disparadas pela API, para o desligamento esperar por elas.
+    tasks: TaskTracker,
 }
 
 impl AppState {
@@ -66,8 +69,20 @@ impl AppState {
                 scripts_dir,
                 locks,
                 runs: Arc::default(),
+                tasks: TaskTracker::new(),
             }),
         }
+    }
+
+    /// Espera as rodadas disparadas pela API terminarem (para o
+    /// desligamento do `pongated`).
+    pub async fn wait_runs(&self) {
+        self.inner.tasks.close();
+        self.inner.tasks.wait().await;
+    }
+
+    pub(crate) fn tasks(&self) -> &TaskTracker {
+        &self.inner.tasks
     }
 
     pub(crate) fn services(&self) -> &Services {
@@ -122,12 +137,15 @@ impl Runs {
     pub(crate) fn insert(&mut self, state: RunState) {
         self.by_batch.insert(state.batch.clone(), state);
         while self.by_batch.len() > KEEP_RUNS {
-            let Some(oldest) = self
+            // A terminada mais antiga; se todas estão rodando, a mais
+            // antiga de todas (o limite vale sempre).
+            let oldest = self
                 .by_batch
                 .iter()
                 .find(|(_, s)| s.status == "finished")
-                .map(|(k, _)| k.clone())
-            else {
+                .or_else(|| self.by_batch.iter().next())
+                .map(|(k, _)| k.clone());
+            let Some(oldest) = oldest else {
                 break;
             };
             self.by_batch.remove(&oldest);

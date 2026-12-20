@@ -220,3 +220,119 @@ async fn records_steps_and_queries() {
 
     assert_eq!(history.prune(i64::MAX).await.unwrap(), 2);
 }
+
+/// SQLite em arquivo e, se as variáveis existirem, os outros bancos.
+fn backends(dir: &tempfile::TempDir) -> Vec<String> {
+    let mut urls = vec![dir.path().join("h.db").display().to_string()];
+    for var in [
+        "PONGATE_TEST_POSTGRES",
+        "PONGATE_TEST_MYSQL",
+        "PONGATE_TEST_MONGODB",
+    ] {
+        if let Ok(url) = std::env::var(var)
+            && !url.trim().is_empty()
+        {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
+/// Regressão: uma execução com muitas saídas grandes passava de 16 MB e o
+/// MongoDB recusava. Agora ela é cortada para caber em todos os bancos.
+#[tokio::test]
+async fn huge_runs_fit_in_every_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let big = "x".repeat(pongate_history::MAX_OUTPUT_BYTES + 10);
+    let mut run = Run::start(script(), &input(), origin(Trigger::Manual));
+    for line in 1..=20 {
+        run.record(&Event::BlockStarted {
+            line,
+            tag: "ssh".to_owned(),
+            var: None,
+            body: "show running-config".to_owned(),
+            attrs: BTreeMap::new(),
+        });
+        let mut output = Output::ok(big.clone(), Duration::ZERO);
+        output.structured = Some(json!({ "lines": [big.clone()] }));
+        run.record(&Event::BlockFinished {
+            line,
+            tag: "ssh".to_owned(),
+            var: None,
+            output,
+        });
+    }
+    run.record(&Event::VarSet {
+        line: 21,
+        name: "tudo".to_owned(),
+        value: json!(big.repeat(3)),
+    });
+    for url in backends(&dir) {
+        let history = History::connect(&url).await.unwrap();
+        history.save(&run).await.unwrap();
+        let saved = history.get(&run.id).await.unwrap();
+        let size = serde_json::to_vec(&saved).unwrap().len();
+        assert!(
+            size <= pongate_history::MAX_RUN_BYTES,
+            "{url}: {size} bytes"
+        );
+        assert_eq!(saved.steps.len(), 21, "{url}");
+        assert_eq!(saved.blocks.total, 20, "{url}");
+        let cut = saved
+            .steps
+            .iter()
+            .filter(|s| s.output.as_ref().is_some_and(|o| o["truncated"] == true))
+            .count();
+        assert!(cut > 0, "{url}");
+        history.prune(i64::MAX).await.unwrap();
+    }
+    // Execução pequena não muda.
+    let history = History::connect("sqlite::memory:").await.unwrap();
+    let small = Run::start(script(), &input(), origin(Trigger::Manual));
+    history.save(&small).await.unwrap();
+    assert_eq!(history.get(&small.id).await.unwrap(), small);
+}
+
+/// Execuções da API que ficaram `running` (o processo caiu) são fechadas
+/// ao subir; as de outra máquina, de outra origem ou novas ficam.
+#[tokio::test]
+async fn orphan_runs_are_closed() {
+    let history = History::connect("sqlite::memory:").await.unwrap();
+    let mut api = origin(Trigger::Api);
+    api.machine = Some("srv".to_owned());
+    let orphan = Run::start(script(), &input(), api.clone());
+    history.begin(&orphan).await.unwrap();
+    let mut other = api.clone();
+    other.machine = Some("outra".to_owned());
+    let elsewhere = Run::start(script(), &input(), other);
+    history.begin(&elsewhere).await.unwrap();
+    let mut manual = origin(Trigger::Manual);
+    manual.machine = Some("srv".to_owned());
+    let cli = Run::start(script(), &input(), manual);
+    history.begin(&cli).await.unwrap();
+
+    let now = orphan.started_at_ms + 1;
+    let closed = history
+        .close_orphans(Trigger::Api, Some("srv"), now)
+        .await
+        .unwrap();
+    assert_eq!(closed, 1);
+    let saved = history.get(&orphan.id).await.unwrap();
+    assert_eq!(saved.status, RunStatus::Failed);
+    assert!(saved.error.unwrap().contains("interrompida"));
+    assert!(saved.finished_at.is_some());
+    for id in [&elsewhere.id, &cli.id] {
+        assert_eq!(history.get(id).await.unwrap().status, RunStatus::Running);
+    }
+    // Começadas depois do instante dado (deste processo) ficam.
+    let fresh = Run::start(script(), &input(), api);
+    history.begin(&fresh).await.unwrap();
+    history
+        .close_orphans(Trigger::Api, Some("srv"), fresh.started_at_ms)
+        .await
+        .unwrap();
+    assert_eq!(
+        history.get(&fresh.id).await.unwrap().status,
+        RunStatus::Running
+    );
+}
