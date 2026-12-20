@@ -73,23 +73,53 @@ O arquivo completo está em [`examples/vlan.pg`](examples/vlan.pg).
 
 ## Início rápido
 
+### 1. Instalar
+
+Baixe o binário da sua plataforma na
+[página de releases](https://github.com/Pedrvisk/pongate/releases) ou
+compile:
+
 ```bash
 git clone https://github.com/Pedrvisk/pongate
 cd pongate
-cargo run -p pongate -- validate examples/vlan.pg
-cargo run -p pongate -- validate examples/vlan.pg --tree   # mostra a árvore do script
+cargo install --path bins/pongate
+pongate validate examples/vlan.pg           # confere a sintaxe de um script
+pongate validate examples/vlan.pg --tree    # mostra a árvore do script
 ```
 
-### Rodando um script em um Cisco
+### 2. Rodar um script num equipamento cadastrado (caminho recomendado)
+
+O jeito normal de usar o pongate é cadastrar o equipamento e a credencial
+uma vez e depois só chamar `pongate run --device NOME`. A senha fica
+cifrada no cofre e não precisa ser digitada de novo.
+
+**Linux / macOS (bash, zsh):**
 
 ```bash
-export PONGATE_PASSWORD='senha'
-export PONGATE_ENABLE_PASSWORD='senha-enable'   # opcional
+# Cria a chave mestra do cofre e o banco (só na primeira vez)
+pongate vault init
 
-pongate run examples/cisco_vlan.pg \
-  --host 10.0.0.1 --name sw01 --platform cisco_ios \
-  -u admin --var vlan=120
+# Guarda usuário e senha. Sem variáveis de ambiente, o pongate pergunta a
+# senha no terminal sem mostrar o que você digita
+pongate credential add noc -u admin --enable
+
+# Cadastra o switch usando essa credencial
+pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
+
+# Roda o script
+pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
 ```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate vault init
+pongate credential add noc -u admin --enable
+pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
+pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
+```
+
+Saída:
 
 ```text
     [8] description = "CUSTOMER_SW01"
@@ -111,48 +141,88 @@ pongate run examples/cisco_vlan.pg \
 
 Com `--json` o relatório completo (saída de cada bloco e todas as
 variáveis) vai para o stdout. O código de saída é diferente de zero se algum
-bloco falhar.
+bloco falhar. Grupos, herança de variáveis e import/export estão em
+[Inventário e credenciais](#inventário-e-credenciais).
+
+### 3. Rodar sem cadastro (teste rápido)
+
+Para um teste pontual dá para passar o equipamento direto com `--host`.
+Aí o usuário vai em `-u` e a senha vem de uma **variável de ambiente**, não
+de um argumento: o que você digita como argumento fica no histórico do
+shell e aparece para outros usuários da máquina na lista de processos
+(`ps`).
+
+| O quê | Como informar | Obrigatório |
+| --- | --- | --- |
+| Usuário | `-u admin` (ou `PONGATE_USERNAME`) | sim |
+| Senha | variável `PONGATE_PASSWORD` | sim, se não usar chave |
+| Senha do modo enable | variável `PONGATE_ENABLE_PASSWORD` | só se o equipamento pedir `enable` |
+| Chave SSH | `--key ~/.ssh/id_ed25519` (+ `PONGATE_KEY_PASSPHRASE` se a chave tiver senha) | no lugar da senha |
+| Credencial do cofre | `--credential noc` | no lugar de tudo acima |
+
+**Linux / macOS:**
+
+```bash
+export PONGATE_PASSWORD='minha-senha'
+export PONGATE_ENABLE_PASSWORD='senha-enable'   # só se usar enable
+
+pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --var vlan=120
+
+unset PONGATE_PASSWORD PONGATE_ENABLE_PASSWORD  # limpa ao terminar
+```
+
+**Windows (PowerShell):**
+
+```powershell
+$env:PONGATE_PASSWORD = 'minha-senha'
+$env:PONGATE_ENABLE_PASSWORD = 'senha-enable'    # só se usar enable
+
+pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --var vlan=120
+
+Remove-Item Env:PONGATE_PASSWORD, Env:PONGATE_ENABLE_PASSWORD   # limpa ao terminar
+```
+
+Com chave SSH em vez de senha:
+
+```bash
+pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --key ~/.ssh/id_ed25519
+```
+
+### Opções do `pongate run`
 
 | Opção | Para quê |
 | --- | --- |
-| `--platform` | Driver de fabricante (`pongate drivers` lista os disponíveis) |
-| `-u`, `PONGATE_PASSWORD`, `PONGATE_ENABLE_PASSWORD` | Usuário, senha e senha de enable (prefira as variáveis de ambiente) |
-| `--key arquivo` | Login por chave privada (OpenSSH ou PuTTY), com `PONGATE_KEY_PASSPHRASE` |
-| `--var nome=valor` | Variável do script; vence o valor do `<vars>` |
-| `--host-key` | `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
+| `--device NOME` | Equipamento do inventário: host, porta, plataforma, variáveis e credencial vêm do cadastro |
+| `--host ENDEREÇO` | Equipamento avulso, sem cadastro (use com `-u` e `--platform`) |
+| `--credential NOME` | Usa uma credencial do cofre (com `--host` ou para trocar a do cadastro) |
+| `--platform` | Driver de fabricante; `pongate drivers` lista os disponíveis (padrão `generic`) |
+| `--port` | Porta SSH (padrão 22 ou a do cadastro) |
+| `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
+| `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
-| `--timeout`, `--connect-timeout` | Limites em segundos por comando e para conectar |
+| `--timeout`, `--connect-timeout` | Limites em segundos por comando (30) e para conectar (15) |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
+| `--json` | Relatório completo em JSON no stdout |
 
 ## Inventário e credenciais
 
 Equipamentos, grupos e credenciais ficam num banco; as senhas vão cifradas
 para um cofre cuja chave mestra nunca entra no banco.
 
+Os comandos básicos estão no [início rápido](#2-rodar-um-script-num-equipamento-cadastrado-caminho-recomendado).
+Com grupos, a credencial e as variáveis passam a valer para vários
+equipamentos de uma vez:
+
 ```bash
-# 1. Gera a chave mestra (~/.config/pongate/master.key) e prepara o banco
-pongate vault init
-
-# 2. Guarda uma credencial. Segredos vêm de variáveis de ambiente ou são
-#    digitados sem eco, nunca de argumentos da linha de comando
-PONGATE_PASSWORD='senha' PONGATE_ENABLE_PASSWORD='enable' \
-  pongate credential add noc -u admin
-
-# 3. Grupo com credencial e variáveis herdadas pelos membros
 pongate group add core --credential noc --var site=sp
-
-# 4. Equipamento
-pongate device add sw01 --host 10.0.0.1 --platform cisco_ios \
+pongate device add sw02 --host 10.0.0.2 --platform cisco_ios \
   --group core --tag prod --var uplink=Gi1/0/48
-
-# 5. Roda o script usando o cadastro
-pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
 ```
 
 ```text
-$ pongate device show sw01
-nome:        sw01
-host:        10.0.0.1
+$ pongate device show sw02
+nome:        sw02
+host:        10.0.0.2
 plataforma:  cisco_ios
 grupos:      core
 tags:        prod
