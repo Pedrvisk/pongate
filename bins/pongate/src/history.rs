@@ -229,8 +229,15 @@ fn print_run(run: &Run, full: bool) {
         run.script.path.as_deref().unwrap_or(&run.script.name)
     );
     println!(
-        "equip.     {} ({}, {})",
-        run.device.name, run.device.host, run.device.platform
+        "equip.     {} ({}, {}{})",
+        run.device.name,
+        run.device.host,
+        run.device.platform,
+        run.device
+            .kind
+            .as_deref()
+            .map(|k| format!(", tipo {k}"))
+            .unwrap_or_default()
     );
     let mut credentials = run.credential.clone();
     for (protocol, name) in &run.protocol_credentials {

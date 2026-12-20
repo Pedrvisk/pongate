@@ -4,7 +4,7 @@ use pongate_core::{Credential, Device};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{InventoryError, Result};
+use crate::{DeviceKind, InventoryError, Result};
 
 /// Equipamento como fica guardado no inventário: o [`Device`] mais a
 /// credencial associada diretamente a ele (por nome).
@@ -44,6 +44,9 @@ pub struct Group {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential: Option<String>,
+    /// Tipo de dispositivo herdado pelos membros que não têm um próprio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Credencial própria de um protocolo, passada para os membros.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub protocol_credentials: BTreeMap<String, String>,
@@ -92,6 +95,10 @@ pub struct Resolved {
 /// segredos nunca saem do cofre.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct InventoryFile {
+    /// Tipos de dispositivo personalizados (os embutidos e os de adapters
+    /// não entram).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<DeviceKind>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Group>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -113,6 +120,7 @@ impl InventoryFile {
                 device.retain(|_, v| match v {
                     Value::Array(a) => !a.is_empty(),
                     Value::Object(o) => !o.is_empty(),
+                    Value::Null => false,
                     _ => true,
                 });
             }
@@ -124,6 +132,8 @@ impl InventoryFile {
 /// Quantos registros um import criou ou atualizou.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct ImportSummary {
+    pub kinds_created: usize,
+    pub kinds_updated: usize,
     pub groups_created: usize,
     pub groups_updated: usize,
     pub devices_created: usize,

@@ -12,6 +12,11 @@ pub struct Device {
     /// Driver de fabricante, ex.: `cisco_ios`, `huawei_vrp`, `generic`.
     #[serde(default = "default_platform")]
     pub platform: String,
+    /// Tipo de dispositivo, ex.: `router`, `switch`, `olt` (veja
+    /// `pongate kind list`). Sempre presente no JSON (nulo quando não há),
+    /// para `{{ device.kind }}` funcionar em qualquer script.
+    #[serde(default)]
+    pub kind: Option<String>,
     /// Porta por protocolo quando não é a padrão, ex.: `{ ssh = 2222 }`.
     #[serde(default)]
     pub ports: BTreeMap<String, u16>,
@@ -47,6 +52,7 @@ impl Device {
             name: name.into(),
             host: host.into(),
             platform: platform.into(),
+            kind: None,
             ports: BTreeMap::new(),
             groups: Vec::new(),
             tags: Vec::new(),

@@ -17,6 +17,14 @@ pub enum InventoryError {
     #[error("nome inválido {0:?}: use letras, números, `-`, `_`, `.` ou `:`")]
     InvalidName(String),
 
+    #[error(
+        "nome de tipo inválido {0:?}: use minúsculas, números, `_`, `-` ou `:`, começando com letra"
+    )]
+    InvalidKindName(String),
+
+    #[error("o tipo `{name}` é {origin} e não pode ser alterado nem removido")]
+    ReadOnlyKind { name: String, origin: String },
+
     #[error("o equipamento `{0}` não tem credencial (nem própria nem herdada de um grupo)")]
     NoCredential(String),
 

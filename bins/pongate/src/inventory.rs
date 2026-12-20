@@ -1,5 +1,5 @@
-//! Comandos de inventário: `device`, `group`, `credential`, `vault` e
-//! `inventory` (import/export).
+//! Comandos de inventário: `device`, `group`, `kind`, `credential`,
+//! `vault` e `inventory` (import/export).
 
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::{Args, Subcommand, ValueEnum};
 use pongate_core::{Credential, CredentialKind, Device, Secret};
-use pongate_inventory::{DeviceEntry, Group, InventoryFile, MasterKey, Vault};
+use pongate_inventory::{DeviceEntry, DeviceKind, Group, InventoryFile, MasterKey, Vault};
 use serde_json::{Value, json};
 
 use crate::context::{KeySource, StoreArgs};
@@ -31,6 +31,9 @@ pub enum DeviceCommand {
         /// Só os com a tag
         #[arg(long)]
         tag: Option<String>,
+        /// Só os do tipo (o próprio ou o herdado do grupo), ex.: --kind olt
+        #[arg(long)]
+        kind: Option<String>,
         /// Saída em JSON
         #[arg(long)]
         json: bool,
@@ -56,6 +59,10 @@ pub struct DeviceAdd {
     /// Driver de fabricante (veja `pongate drivers`)
     #[arg(long, default_value = "generic")]
     platform: String,
+    /// Tipo de dispositivo: router, switch, olt ... (veja `pongate kind
+    /// list`). Sem ele, vale o do grupo
+    #[arg(long)]
+    kind: Option<String>,
     /// Porta por protocolo, ex.: --port ssh=2222 (pode repetir)
     #[arg(long = "port", value_name = "PROTOCOLO=PORTA")]
     ports: Vec<String>,
@@ -85,6 +92,12 @@ pub struct DeviceEdit {
     host: Option<String>,
     #[arg(long)]
     platform: Option<String>,
+    /// Tipo de dispositivo
+    #[arg(long, conflicts_with = "unset_kind")]
+    kind: Option<String>,
+    /// Tira o tipo próprio (passa a valer o do grupo)
+    #[arg(long)]
+    unset_kind: bool,
     /// Define a porta de um protocolo, ex.: --port ssh=2222
     #[arg(long = "port", value_name = "PROTOCOLO=PORTA")]
     ports: Vec<String>,
@@ -182,6 +195,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
     match command {
         DeviceCommand::Add(args) => {
             let mut device = Device::new(&args.name, &args.host, &args.platform);
+            device.kind = args.kind;
             device.ports = parse_ports(&args.ports)?;
             push_unique(&mut device.groups, &args.groups);
             push_unique(&mut device.tags, &args.tags);
@@ -205,6 +219,11 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             if let Some(platform) = args.platform {
                 warn_platform(&platform);
                 device.platform = platform;
+            }
+            if args.unset_kind {
+                device.kind = None;
+            } else if args.kind.is_some() {
+                device.kind = args.kind;
             }
             device.ports.extend(parse_ports(&args.ports)?);
             for proto in &args.unset_ports {
@@ -232,13 +251,37 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             inventory.save_device(&entry).await?;
             println!("equipamento {} alterado", args.name);
         }
-        DeviceCommand::List { group, tag, json } => {
+        DeviceCommand::List {
+            group,
+            tag,
+            kind,
+            json,
+        } => {
+            if let Some(kind) = &kind {
+                // Tipo que não existe é erro, não lista vazia.
+                inventory.kind(kind).await?;
+            }
+            let group_kinds: BTreeMap<String, Option<String>> = inventory
+                .groups()
+                .await?
+                .into_iter()
+                .map(|g| (g.name, g.kind))
+                .collect();
+            let effective_kind = |e: &DeviceEntry| -> Option<String> {
+                e.device.kind.clone().or_else(|| {
+                    e.device
+                        .groups
+                        .iter()
+                        .find_map(|g| group_kinds.get(g).cloned().flatten())
+                })
+            };
             let devices: Vec<DeviceEntry> = inventory
                 .devices()
                 .await?
                 .into_iter()
                 .filter(|e| group.as_ref().is_none_or(|g| e.device.groups.contains(g)))
                 .filter(|e| tag.as_ref().is_none_or(|t| e.device.tags.contains(t)))
+                .filter(|e| kind.is_none() || effective_kind(e) == kind)
                 .collect();
             if json {
                 println!("{}", serde_json::to_string_pretty(&devices)?);
@@ -251,6 +294,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                         vec![
                             e.device.name.clone(),
                             e.device.host.clone(),
+                            effective_kind(e).unwrap_or_else(|| "-".to_owned()),
                             e.device.platform.clone(),
                             e.device.groups.join(","),
                             e.device.tags.join(","),
@@ -259,7 +303,15 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                     })
                     .collect();
                 table(
-                    &["NOME", "HOST", "PLATAFORMA", "GRUPOS", "TAGS", "CREDENCIAL"],
+                    &[
+                        "NOME",
+                        "HOST",
+                        "TIPO",
+                        "PLATAFORMA",
+                        "GRUPOS",
+                        "TAGS",
+                        "CREDENCIAL",
+                    ],
                     rows,
                 );
             }
@@ -283,6 +335,16 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             } else {
                 println!("nome:        {}", device.name);
                 println!("host:        {}", device.host);
+                match &device.kind {
+                    Some(kind) => {
+                        let label = inventory.kind(kind).await.map(|k| k.label).ok();
+                        match label {
+                            Some(label) => println!("tipo:        {kind} ({label})"),
+                            None => println!("tipo:        {kind}"),
+                        }
+                    }
+                    None => println!("tipo:        -"),
+                }
                 println!("plataforma:  {}", device.platform);
                 if !device.ports.is_empty() {
                     let ports: Vec<_> = device
@@ -369,6 +431,9 @@ pub enum GroupCommand {
         /// Credencial herdada pelos equipamentos do grupo
         #[arg(long)]
         credential: Option<String>,
+        /// Tipo de dispositivo herdado pelos membros sem tipo próprio
+        #[arg(long)]
+        kind: Option<String>,
         /// Credencial de um protocolo herdada pelos membros, ex.:
         /// --credential-for snmp=comunidade
         #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
@@ -387,6 +452,11 @@ pub enum GroupCommand {
         /// Tira a credencial do grupo
         #[arg(long)]
         no_credential: bool,
+        #[arg(long, conflicts_with = "unset_kind")]
+        kind: Option<String>,
+        /// Tira o tipo do grupo
+        #[arg(long)]
+        unset_kind: bool,
         #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
         protocol_credentials: Vec<String>,
         #[arg(long = "unset-credential-for", value_name = "PROTOCOLO")]
@@ -418,6 +488,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
             name,
             description,
             credential,
+            kind,
             protocol_credentials,
             vars,
         } => {
@@ -425,6 +496,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 name: name.clone(),
                 description,
                 credential,
+                kind,
                 protocol_credentials: parse_protocol_credentials(&protocol_credentials)?,
                 vars: vars_map(&vars)?,
             };
@@ -436,12 +508,19 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
             description,
             credential,
             no_credential,
+            kind,
+            unset_kind,
             protocol_credentials,
             unset_protocol_credentials,
             vars,
             unset_vars,
         } => {
             let mut group = inventory.group(&name).await?;
+            if unset_kind {
+                group.kind = None;
+            } else if kind.is_some() {
+                group.kind = kind;
+            }
             if let Some(description) = description {
                 group.description = Some(description).filter(|d| !d.is_empty());
             }
@@ -483,12 +562,16 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                         vec![
                             g.name.clone(),
                             members(&g.name).to_string(),
+                            g.kind.clone().unwrap_or_else(|| "-".to_owned()),
                             g.credential.clone().unwrap_or_else(|| "-".to_owned()),
                             g.description.clone().unwrap_or_default(),
                         ]
                     })
                     .collect();
-                table(&["NOME", "EQUIPAMENTOS", "CREDENCIAL", "DESCRIÇÃO"], rows);
+                table(
+                    &["NOME", "EQUIPAMENTOS", "TIPO", "CREDENCIAL", "DESCRIÇÃO"],
+                    rows,
+                );
             }
         }
         GroupCommand::Show { name, json } => {
@@ -509,6 +592,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 if let Some(d) = &group.description {
                     println!("descrição:     {d}");
                 }
+                println!("tipo:          {}", group.kind.as_deref().unwrap_or("-"));
                 println!(
                     "credencial:    {}",
                     group.credential.as_deref().unwrap_or("-")
@@ -528,6 +612,142 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
         GroupCommand::Remove { name } => {
             inventory.remove_group(&name).await?;
             println!("grupo {name} removido");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+// ---- tipos de dispositivo -------------------------------------------------
+
+#[derive(Subcommand)]
+pub enum KindCommand {
+    /// Lista os tipos (embutidos, de adapters e personalizados) com quantos
+    /// equipamentos usam cada um
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Mostra um tipo e quem usa
+    Show {
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cria um tipo personalizado, ex.: pongate kind add olt_xgs --label "OLT XGS-PON"
+    Add {
+        name: String,
+        /// Nome para mostrar
+        #[arg(long)]
+        label: String,
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Altera o nome para mostrar ou a descrição de um tipo personalizado
+    Edit {
+        name: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Remove um tipo personalizado sem uso
+    Remove { name: String },
+}
+
+pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<ExitCode> {
+    let inventory = store.open().await?;
+    match command {
+        KindCommand::List { json } => {
+            let kinds = inventory.kinds().await?;
+            let devices = inventory.devices().await?;
+            let groups = inventory.groups().await?;
+            // Contagem pelo tipo efetivo (próprio ou herdado do grupo).
+            let mut count: BTreeMap<String, usize> = BTreeMap::new();
+            for e in &devices {
+                let kind = e.device.kind.clone().or_else(|| {
+                    e.device.groups.iter().find_map(|g| {
+                        groups
+                            .iter()
+                            .find(|x| &x.name == g)
+                            .and_then(|x| x.kind.clone())
+                    })
+                });
+                if let Some(kind) = kind {
+                    *count.entry(kind).or_default() += 1;
+                }
+            }
+            if json {
+                let value: Vec<Value> = kinds
+                    .iter()
+                    .map(|k| {
+                        let mut v = serde_json::to_value(k).unwrap_or(Value::Null);
+                        v["source"] = json!(k.source);
+                        v["devices"] = json!(count.get(&k.name).copied().unwrap_or(0));
+                        v
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&value)?);
+            } else {
+                let rows = kinds
+                    .iter()
+                    .map(|k| {
+                        vec![
+                            k.name.clone(),
+                            k.label.clone(),
+                            count.get(&k.name).copied().unwrap_or(0).to_string(),
+                            k.source.to_string(),
+                        ]
+                    })
+                    .collect();
+                table(&["TIPO", "NOME", "EQUIPAMENTOS", "ORIGEM"], rows);
+            }
+        }
+        KindCommand::Show { name, json } => {
+            let kind = inventory.kind(&name).await?;
+            let users = inventory.kind_users(&name).await?;
+            if json {
+                let mut value = serde_json::to_value(&kind)?;
+                value["source"] = json!(kind.source);
+                value["used_by"] = json!(users);
+                println!("{}", serde_json::to_string_pretty(&value)?);
+            } else {
+                println!("tipo:       {}", kind.name);
+                println!("nome:       {}", kind.label);
+                if let Some(d) = &kind.description {
+                    println!("descrição:  {d}");
+                }
+                println!("origem:     {}", kind.source);
+                println!("usado por:  {}", list_or_dash(&users));
+            }
+        }
+        KindCommand::Add {
+            name,
+            label,
+            description,
+        } => {
+            let mut kind = DeviceKind::custom(&name, label);
+            kind.description = description.filter(|d| !d.is_empty());
+            inventory.add_kind(&kind).await?;
+            println!("tipo {name} criado");
+        }
+        KindCommand::Edit {
+            name,
+            label,
+            description,
+        } => {
+            let mut kind = inventory.kind(&name).await?;
+            if let Some(label) = label {
+                kind.label = label;
+            }
+            if let Some(description) = description {
+                kind.description = Some(description).filter(|d| !d.is_empty());
+            }
+            inventory.save_kind(&kind).await?;
+            println!("tipo {name} alterado");
+        }
+        KindCommand::Remove { name } => {
+            inventory.remove_kind(&name).await?;
+            println!("tipo {name} removido");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -823,7 +1043,9 @@ pub async fn inventory(command: InventoryCommand, store: &StoreArgs) -> anyhow::
             }
             let summary = inventory.import(&parsed).await?;
             println!(
-                "grupos: {} criados, {} atualizados; equipamentos: {} criados, {} atualizados",
+                "tipos: {} criados, {} atualizados; grupos: {} criados, {} atualizados; equipamentos: {} criados, {} atualizados",
+                summary.kinds_created,
+                summary.kinds_updated,
                 summary.groups_created,
                 summary.groups_updated,
                 summary.devices_created,

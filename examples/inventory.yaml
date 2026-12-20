@@ -6,9 +6,17 @@
 # (`pongate credential add noc -u admin` e
 # `pongate credential add snmp-ro --type snmp-community`). Segredos nunca
 # vão para este arquivo.
+#
+# Os tipos embutidos (router, switch, olt, firewall ...) não precisam ser
+# declarados; aqui só entram os personalizados.
+kinds:
+  - name: olt_xgs
+    label: OLT XGS-PON
+    description: OLTs 10G
 groups:
   - name: core
     description: Switches de núcleo
+    kind: switch
     credential: noc
     # Credencial só do protocolo snmp; SSH, Telnet e NETCONF usam a `noc`.
     protocol_credentials:
@@ -20,6 +28,10 @@ groups:
     description: Equipamentos de laboratório
     vars:
       site: lab
+  - name: olts
+    description: OLTs do POP centro
+    kind: olt
+    credential: noc
 devices:
   - name: sw01
     host: 10.0.0.1
@@ -38,3 +50,13 @@ devices:
       snmp: 1161
     groups: [core, lab]
     credential: lab-local
+  - name: olt-centro
+    host: 10.20.0.1
+    platform: generic
+    groups: [olts]
+  - name: olt-norte
+    host: 10.20.0.2
+    platform: generic
+    # O tipo próprio vence o do grupo.
+    kind: olt_xgs
+    groups: [olts]

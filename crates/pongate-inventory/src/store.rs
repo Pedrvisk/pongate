@@ -9,10 +9,11 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::kinds::valid_kind_name;
 use crate::model::check_name;
 use crate::{
-    CredentialInfo, DeviceEntry, Group, ImportSummary, InventoryError, InventoryFile, Resolved,
-    Result, Vault,
+    CredentialInfo, DeviceEntry, DeviceKind, Group, ImportSummary, InventoryError, InventoryFile,
+    KindSource, Resolved, Result, Vault, builtin_kinds,
 };
 
 const KEY_CHECK: &str = "key_check";
@@ -22,6 +23,7 @@ const KEY_CHECK_TEXT: &[u8] = b"pongate";
 const DEVICE: &str = "equipamento";
 const GROUP: &str = "grupo";
 const CREDENTIAL: &str = "credencial";
+const KIND: &str = "tipo de dispositivo";
 
 /// Inventário de equipamentos, grupos e credenciais sobre qualquer
 /// [`Store`].
@@ -30,6 +32,8 @@ const CREDENTIAL: &str = "credencial";
 /// conferidas aqui, não no banco, para funcionar igual em todos eles.
 pub struct Inventory {
     store: Box<dyn Store>,
+    /// Tipos registrados por adapters (só em memória).
+    adapter_kinds: Vec<DeviceKind>,
 }
 
 fn credential_aad(name: &str) -> Vec<u8> {
@@ -73,7 +77,10 @@ impl Inventory {
     }
 
     pub fn from_store(store: Box<dyn Store>) -> Self {
-        Self { store }
+        Self {
+            store,
+            adapter_kinds: Vec::new(),
+        }
     }
 
     /// Nome do banco em uso.
@@ -160,6 +167,18 @@ impl Inventory {
         entry: &DeviceEntry,
         known_groups: &BTreeSet<String>,
     ) -> Result<()> {
+        self.check_device_with(entry, known_groups, &BTreeSet::new())
+            .await
+    }
+
+    /// Como [`check_device`](Self::check_device), aceitando também grupos e
+    /// tipos que ainda vão ser criados (import).
+    async fn check_device_with(
+        &self,
+        entry: &DeviceEntry,
+        known_groups: &BTreeSet<String>,
+        known_kinds: &BTreeSet<String>,
+    ) -> Result<()> {
         let device = &entry.device;
         check_name(&device.name)?;
         if device.host.trim().is_empty() {
@@ -184,6 +203,8 @@ impl Inventory {
             }
         }
         self.check_credential_ref(entry.credential.as_deref())
+            .await?;
+        self.check_kind_ref(device.kind.as_deref(), known_kinds)
             .await?;
         self.check_protocol_credentials(&entry.protocol_credentials)
             .await
@@ -238,8 +259,14 @@ impl Inventory {
     // ---- grupos ----------------------------------------------------------
 
     async fn check_group(&self, group: &Group) -> Result<()> {
+        self.check_group_with(group, &BTreeSet::new()).await
+    }
+
+    async fn check_group_with(&self, group: &Group, known_kinds: &BTreeSet<String>) -> Result<()> {
         check_name(&group.name)?;
         self.check_credential_ref(group.credential.as_deref())
+            .await?;
+        self.check_kind_ref(group.kind.as_deref(), known_kinds)
             .await?;
         self.check_protocol_credentials(&group.protocol_credentials)
             .await
@@ -284,6 +311,166 @@ impl Inventory {
             });
         }
         self.remove(Collection::Groups, GROUP, name).await
+    }
+
+    // ---- tipos de dispositivo --------------------------------------------
+
+    /// Registra um tipo trazido por um adapter (fica só em memória). Nome
+    /// que já existe como embutido ou de outro adapter é recusado.
+    pub fn register_kind(&mut self, adapter: &str, mut kind: DeviceKind) -> Result<()> {
+        if !valid_kind_name(&kind.name) {
+            return Err(InventoryError::InvalidKindName(kind.name));
+        }
+        if builtin_kinds().iter().any(|k| k.name == kind.name)
+            || self.adapter_kinds.iter().any(|k| k.name == kind.name)
+        {
+            return Err(InventoryError::AlreadyExists {
+                kind: KIND,
+                name: kind.name,
+            });
+        }
+        kind.source = KindSource::Adapter(adapter.to_owned());
+        self.adapter_kinds.push(kind);
+        Ok(())
+    }
+
+    /// Embutido ou de adapter (os que não ficam no banco).
+    fn fixed_kind(&self, name: &str) -> Option<DeviceKind> {
+        builtin_kinds()
+            .into_iter()
+            .chain(self.adapter_kinds.iter().cloned())
+            .find(|k| k.name == name)
+    }
+
+    /// Todos os tipos: embutidos, de adapters e personalizados, por nome.
+    pub async fn kinds(&self) -> Result<Vec<DeviceKind>> {
+        let mut all: Vec<DeviceKind> = builtin_kinds();
+        all.extend(self.adapter_kinds.iter().cloned());
+        for mut kind in self.list::<DeviceKind>(Collection::DeviceKinds).await? {
+            // Um personalizado com o nome de um embutido criado antes de
+            // existir o embutido: vale o embutido.
+            if all.iter().any(|k| k.name == kind.name) {
+                continue;
+            }
+            kind.source = KindSource::Custom;
+            all.push(kind);
+        }
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(all)
+    }
+
+    pub async fn kind(&self, name: &str) -> Result<DeviceKind> {
+        if let Some(kind) = self.fixed_kind(name) {
+            return Ok(kind);
+        }
+        let mut kind: DeviceKind = self.get(Collection::DeviceKinds, KIND, name).await?;
+        kind.source = KindSource::Custom;
+        Ok(kind)
+    }
+
+    async fn check_kind_ref(&self, kind: Option<&str>, known: &BTreeSet<String>) -> Result<()> {
+        let Some(name) = kind else {
+            return Ok(());
+        };
+        if self.fixed_kind(name).is_some()
+            || known.contains(name)
+            || self.exists(Collection::DeviceKinds, name).await?
+        {
+            return Ok(());
+        }
+        Err(InventoryError::NotFound {
+            kind: KIND,
+            name: name.to_owned(),
+        })
+    }
+
+    fn check_custom_kind(&self, kind: &DeviceKind) -> Result<()> {
+        if !valid_kind_name(&kind.name) {
+            return Err(InventoryError::InvalidKindName(kind.name.clone()));
+        }
+        if let Some(fixed) = self.fixed_kind(&kind.name) {
+            return Err(InventoryError::ReadOnlyKind {
+                name: kind.name.clone(),
+                origin: fixed.source.to_string(),
+            });
+        }
+        if kind.label.trim().is_empty() {
+            return Err(InventoryError::Corrupt(format!(
+                "o tipo `{}` está sem nome para mostrar (label)",
+                kind.name
+            )));
+        }
+        Ok(())
+    }
+
+    fn kind_record(kind: &DeviceKind) -> Result<Record> {
+        let mut kind = kind.clone();
+        kind.source = KindSource::Custom;
+        encode(&kind.name, &kind)
+    }
+
+    /// Cria um tipo personalizado.
+    pub async fn add_kind(&self, kind: &DeviceKind) -> Result<()> {
+        self.check_custom_kind(kind)?;
+        self.write(
+            Collection::DeviceKinds,
+            KIND,
+            Self::kind_record(kind)?,
+            true,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Cria ou altera um tipo personalizado. Devolve `true` quando criou.
+    pub async fn save_kind(&self, kind: &DeviceKind) -> Result<bool> {
+        self.check_custom_kind(kind)?;
+        self.write(
+            Collection::DeviceKinds,
+            KIND,
+            Self::kind_record(kind)?,
+            false,
+        )
+        .await
+    }
+
+    /// Quem usa o tipo (equipamentos e grupos), para mostrar e para
+    /// impedir a remoção.
+    pub async fn kind_users(&self, name: &str) -> Result<Vec<String>> {
+        let mut users: Vec<String> = self
+            .devices()
+            .await?
+            .into_iter()
+            .filter(|e| e.device.kind.as_deref() == Some(name))
+            .map(|e| format!("equipamento {}", e.device.name))
+            .collect();
+        users.extend(
+            self.groups()
+                .await?
+                .into_iter()
+                .filter(|g| g.kind.as_deref() == Some(name))
+                .map(|g| format!("grupo {}", g.name)),
+        );
+        Ok(users)
+    }
+
+    /// Remove um tipo personalizado que ninguém usa.
+    pub async fn remove_kind(&self, name: &str) -> Result<()> {
+        if let Some(fixed) = self.fixed_kind(name) {
+            return Err(InventoryError::ReadOnlyKind {
+                name: name.to_owned(),
+                origin: fixed.source.to_string(),
+            });
+        }
+        let users = self.kind_users(name).await?;
+        if !users.is_empty() {
+            return Err(InventoryError::InUse {
+                kind: KIND,
+                name: name.to_owned(),
+                by: users.join(", "),
+            });
+        }
+        self.remove(Collection::DeviceKinds, KIND, name).await
     }
 
     // ---- credenciais -----------------------------------------------------
@@ -437,6 +624,9 @@ impl Inventory {
         for group_name in &device.groups {
             let group = self.group(group_name).await?;
             vars.extend(group.vars);
+            if device.kind.is_none() {
+                device.kind = group.kind;
+            }
             if credential.is_none() {
                 credential = group
                     .credential
@@ -493,6 +683,12 @@ impl Inventory {
     /// Grupos e equipamentos (sem segredos), pronto para virar YAML.
     pub async fn export(&self) -> Result<InventoryFile> {
         Ok(InventoryFile {
+            kinds: self
+                .kinds()
+                .await?
+                .into_iter()
+                .filter(|k| k.source == KindSource::Custom)
+                .collect(),
             groups: self.groups().await?,
             devices: self.devices().await?,
         })
@@ -502,9 +698,19 @@ impl Inventory {
     /// conferido antes da primeira gravação; as credenciais citadas já
     /// precisam existir no cofre.
     pub async fn import(&self, file: &InventoryFile) -> Result<ImportSummary> {
+        let mut file_kinds = BTreeSet::new();
+        for kind in &file.kinds {
+            self.check_custom_kind(kind)?;
+            if !file_kinds.insert(kind.name.clone()) {
+                return Err(InventoryError::Corrupt(format!(
+                    "o tipo `{}` aparece duas vezes no arquivo",
+                    kind.name
+                )));
+            }
+        }
         let mut file_groups = BTreeSet::new();
         for group in &file.groups {
-            self.check_group(group).await?;
+            self.check_group_with(group, &file_kinds).await?;
             if !file_groups.insert(group.name.clone()) {
                 return Err(InventoryError::Corrupt(format!(
                     "o grupo `{}` aparece duas vezes no arquivo",
@@ -514,7 +720,8 @@ impl Inventory {
         }
         let mut file_devices = BTreeSet::new();
         for entry in &file.devices {
-            self.check_device(entry, &file_groups).await?;
+            self.check_device_with(entry, &file_groups, &file_kinds)
+                .await?;
             if !file_devices.insert(entry.device.name.clone()) {
                 return Err(InventoryError::Corrupt(format!(
                     "o equipamento `{}` aparece duas vezes no arquivo",
@@ -524,6 +731,17 @@ impl Inventory {
         }
 
         let mut summary = ImportSummary::default();
+        for kind in &file.kinds {
+            let record = Self::kind_record(kind)?;
+            if self
+                .write(Collection::DeviceKinds, KIND, record, false)
+                .await?
+            {
+                summary.kinds_created += 1;
+            } else {
+                summary.kinds_updated += 1;
+            }
+        }
         for group in &file.groups {
             let record = encode(&group.name, group)?;
             if self.write(Collection::Groups, GROUP, record, false).await? {

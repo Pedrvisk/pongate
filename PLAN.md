@@ -141,9 +141,20 @@ variáveis. Assim não inventamos uma linguagem de programação dentro das tags
 
 ## 4. Inventário e credenciais
 
-- `Device { name, host, platform, ports, groups, tags, vars }` + credencial
-  própria opcional (por nome).
-- `Group { name, description, credential, vars }`.
+- `Device { name, host, platform, kind, ports, groups, tags, vars }` +
+  credencial própria opcional (por nome).
+- `Group { name, description, credential, kind, vars }`.
+- **Tipos de dispositivo** (v0.10): `DeviceKind { name, label, description,
+  source }`, onde `source` é `builtin` (router, switch, firewall, olt, onu,
+  access_point, wireless_controller, load_balancer, bras, radio, cpe,
+  server, ups, other), `adapter` (registrado em memória pelo adapter com
+  `Inventory::register_kind`, some quando o adapter sai) ou `custom`
+  (coleção `device_kinds` no banco, criado pela CLI/API/import). Embutidos
+  e de adapter são só leitura. O equipamento herda o `kind` do primeiro
+  grupo que tiver um quando não tem o próprio; `kind` desconhecido é
+  recusado; tipo em uso não pode ser removido. Fica em `device.kind` no
+  script e no histórico, e é o principal seletor de alvos dos
+  agendamentos (seção 7).
 - `Credential { name, kind: Password | Key | SnmpCommunity | SnmpV3{...} }`
 - Herança grupo → equipamento: variáveis dos grupos na ordem da lista (o
   último vence), variáveis do equipamento vencem as dos grupos; credencial
@@ -211,6 +222,21 @@ REST com axum, autenticação por token (depois RBAC):
 
 ## 7. Agendamento
 
+- Um agendamento (job) liga **um script** a **um seletor de alvos** e a
+  **uma expressão cron**. O seletor é resolvido no banco a cada disparo,
+  então equipamento novo do tipo entra sozinho na próxima execução:
+  `kind` (efetivo, com herança do grupo), `platform`/fabricante, `group`,
+  `tag` e nomes explícitos, combinados com E (`kind=olt platform=huawei`).
+- Concorrência limitada por job (`max_parallel`, padrão 3): uma fila com
+  os alvos e N trabalhadores; quando um equipamento termina, o próximo
+  entra. Falha num equipamento não para os outros; o resumo da rodada diz
+  quantos deram ok/falha.
+- CLI: `pongate schedule add|list|show|edit|enable|disable|remove|run-now`;
+  `pongate schedule run-now` executa na hora com o mesmo seletor e
+  paralelismo, para testar antes de esperar o horário. `pongated` (ou
+  `pongate schedule daemon`) dispara os jobs no horário.
+- Caso avançado dentro do script: `<inventory kind="olt" platform="huawei"
+  as="olts"/>` devolve a lista de equipamentos para um `<for>`.
 - Expressões cron com segundos e fuso horário (crate `croner`).
 - Schedules persistidos no banco; o daemon recarrega ao iniciar.
 - Política de sobreposição: `skip`, `queue` ou `parallel`.
@@ -357,20 +383,25 @@ url = { type = "string", required = true }
    e fuzzing do parser e dos templates, teste por modelo do engine com
    transporte simulado, terminal com saída picotada e sequências ANSI,
    cobertura medida no CI.
-9. **Tipos de dispositivo** (v0.10): OLT, switch, roteador, firewall...
-   no cadastro, filtráveis e selecionáveis; adapters registram tipos novos.
-10. **Rollback** (seção 12): `<transaction>`/`<rollback>`, candidate e
+9. ✅ **Tipos de dispositivo** (v0.10): OLT, switch, roteador, firewall...
+   no cadastro (próprio ou herdado do grupo), filtráveis
+   (`pongate device list --kind olt`); tipos personalizados no banco e
+   tipos registrados por adapters.
+10. **Agendamentos** (v0.11, seção 7): script + seletor de alvos (tipo,
+    fabricante, grupo, tag) + cron, com no máximo N equipamentos ao mesmo
+    tempo e histórico com origem `schedule`.
+11. **Rollback** (seção 12): `<transaction>`/`<rollback>`, candidate e
     confirmed-commit no NETCONF, backup antes da mudança e `pongate
     rollback`.
-11. **Engine paralelo**: muitos dispositivos, `if/for`, relatório; mais
-    drivers (Huawei, Juniper, MikroTik).
-12. **API + daemon + scheduler**.
-13. **Agents distribuídos** (seção 13): execução a partir de servidores
+12. **Engine**: `if/for`, `<inventory>`; mais drivers (Huawei, Juniper,
+    MikroTik).
+13. **API + daemon**.
+14. **Agents distribuídos** (seção 13): execução a partir de servidores
     diferentes, com atualização automática.
-14. **Adapters**: `adapter-api` (WIT + SDK), `adapter-host`, tags e filtros
+15. **Adapters**: `adapter-api` (WIT + SDK), `adapter-host`, tags e filtros
     de adapter no script; depois hooks, rotas de API e dados próprios.
-15. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
-16. Extras (muitos como adapters): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
+16. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
+17. Extras (muitos como adapters): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
 
 ## 11. Regras do repositório
 

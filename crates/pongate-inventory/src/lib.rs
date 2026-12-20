@@ -10,14 +10,16 @@
 //! Herança: um equipamento recebe as variáveis dos seus grupos (na ordem em
 //! que os grupos aparecem, o último vence) e as próprias variáveis vencem
 //! as dos grupos. A credencial é a do equipamento ou, se ele não tiver, a do
-//! primeiro grupo que tiver uma.
+//! primeiro grupo que tiver uma. O tipo de dispositivo segue a mesma regra.
 
 mod error;
+mod kinds;
 mod model;
 mod store;
 mod vault;
 
 pub use error::{InventoryError, Result};
+pub use kinds::{DeviceKind, KindSource, builtin_kinds};
 pub use model::{CredentialInfo, DeviceEntry, Group, ImportSummary, InventoryFile, Resolved};
 pub use store::Inventory;
 pub use vault::{MasterKey, Vault};

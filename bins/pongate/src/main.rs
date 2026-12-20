@@ -44,6 +44,9 @@ enum Command {
     /// Grupos de equipamentos (herdam credencial e variáveis)
     #[command(subcommand)]
     Group(inventory::GroupCommand),
+    /// Tipos de dispositivo (roteador, switch, OLT ...)
+    #[command(subcommand)]
+    Kind(inventory::KindCommand),
     /// Credenciais cifradas no cofre
     #[command(subcommand)]
     Credential(inventory::CredentialCommand),
@@ -84,6 +87,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Run(args) => block_on(run::run(*args, &cli.store)),
         Command::Device(c) => block_on(inventory::device(c, &cli.store)),
         Command::Group(c) => block_on(inventory::group(c, &cli.store)),
+        Command::Kind(c) => block_on(inventory::kind(c, &cli.store)),
         Command::Credential(c) => block_on(inventory::credential(c, &cli.store)),
         Command::Vault(c) => block_on(inventory::vault(c, &cli.store)),
         Command::Inventory(c) => block_on(inventory::inventory(c, &cli.store)),

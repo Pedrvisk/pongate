@@ -39,14 +39,18 @@ pub enum Collection {
     Credentials,
     /// Metadados internos (versão do esquema, verificação da chave mestra).
     Meta,
+    /// Tipos de dispositivo criados pelo usuário (os embutidos e os de
+    /// adapters não são gravados).
+    DeviceKinds,
 }
 
 impl Collection {
-    pub const ALL: [Collection; 4] = [
+    pub const ALL: [Collection; 5] = [
         Collection::Devices,
         Collection::Groups,
         Collection::Credentials,
         Collection::Meta,
+        Collection::DeviceKinds,
     ];
 
     /// Nome usado no banco.
@@ -56,6 +60,7 @@ impl Collection {
             Collection::Groups => "groups",
             Collection::Credentials => "credentials",
             Collection::Meta => "meta",
+            Collection::DeviceKinds => "device_kinds",
         }
     }
 }

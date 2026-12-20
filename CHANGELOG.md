@@ -5,6 +5,28 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-20
+
+### Adicionado
+
+- Tipos de dispositivo: todo equipamento e todo grupo podem ter um `kind`
+  (roteador, switch, firewall, OLT, ONU, access point, controladora
+  wireless, balanceador, BRAS, rádio, CPE, servidor, nobreak, outro). Quem
+  não tem tipo próprio herda o do primeiro grupo que tiver um.
+- `pongate kind list|show|add|edit|remove`: lista os tipos com quantos
+  equipamentos usam cada um e cria tipos personalizados, guardados no
+  banco (coleção `device_kinds`). Embutidos e de adapter são só leitura;
+  tipo em uso não pode ser removido.
+- Adapters podem registrar tipos novos (`Inventory::register_kind`), que
+  aparecem com a origem `adapter NOME`.
+- `--kind` em `device add|edit` e `group add|edit`, `--unset-kind` para
+  tirar; `pongate device list --kind olt` filtra pelo tipo efetivo; coluna
+  TIPO em `device list` e `group list`; tipo em `device show`.
+- `{{ device.kind }}` no script (vazio quando não tem tipo) e tipo do
+  equipamento gravado no histórico.
+- Import/export do inventário com a lista `kinds` e o `kind` de
+  equipamentos e grupos; tipo desconhecido é recusado antes de gravar.
+
 ## [0.9.0] - 2026-12-20
 
 ### Corrigido

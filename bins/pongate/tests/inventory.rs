@@ -325,3 +325,94 @@ async fn snmp_credential_per_protocol() {
     );
     assert!(!stdout.contains("private") && !stderr.contains("private"));
 }
+
+#[test]
+fn device_kinds_from_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+
+    let list = ok(d, &["kind", "list"], &[]);
+    for name in ["router", "switch", "olt", "firewall", "embutido"] {
+        assert!(list.contains(name), "{list}");
+    }
+
+    ok(
+        d,
+        &[
+            "kind",
+            "add",
+            "olt_xgs",
+            "--label",
+            "OLT XGS-PON",
+            "--description",
+            "10G",
+        ],
+        &[],
+    );
+    assert!(fails(d, &["kind", "add", "OLT", "--label", "x"]).contains("nome de tipo inválido"));
+    assert!(fails(d, &["kind", "remove", "olt"]).contains("embutido"));
+    ok(d, &["kind", "edit", "olt_xgs", "--label", "OLT 10G"], &[]);
+
+    ok(d, &["group", "add", "olts", "--kind", "olt"], &[]);
+    ok(
+        d,
+        &[
+            "device", "add", "olt1", "--host", "10.0.0.1", "--group", "olts",
+        ],
+        &[],
+    );
+    ok(
+        d,
+        &[
+            "device", "add", "olt2", "--host", "10.0.0.2", "--kind", "olt_xgs",
+        ],
+        &[],
+    );
+    ok(
+        d,
+        &[
+            "device", "add", "r1", "--host", "10.0.0.3", "--kind", "router",
+        ],
+        &[],
+    );
+    assert!(
+        fails(d, &["device", "add", "x", "--host", "x", "--kind", "nope"]).contains("não existe")
+    );
+
+    // Filtro pelo tipo efetivo (olt1 herda do grupo).
+    let olts = ok(d, &["device", "list", "--kind", "olt"], &[]);
+    assert!(
+        olts.contains("olt1") && !olts.contains("olt2") && !olts.contains("r1"),
+        "{olts}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&ok(
+        d,
+        &["device", "list", "--kind", "olt_xgs", "--json"],
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(json.as_array().unwrap().len(), 1);
+    assert!(fails(d, &["device", "list", "--kind", "nope"]).contains("não existe"));
+
+    let show = ok(d, &["kind", "show", "olt_xgs"], &[]);
+    assert!(
+        show.contains("OLT 10G") && show.contains("equipamento olt2"),
+        "{show}"
+    );
+    assert!(fails(d, &["kind", "remove", "olt_xgs"]).contains("em uso"));
+
+    // Tirar o tipo próprio e trocar.
+    ok(d, &["device", "edit", "olt2", "--unset-kind"], &[]);
+    ok(d, &["kind", "remove", "olt_xgs"], &[]);
+    ok(d, &["device", "edit", "r1", "--kind", "switch"], &[]);
+    let show = ok(d, &["device", "show", "r1"], &[]);
+    assert!(show.contains("switch"), "{show}");
+
+    // Export/import levam tipos e o `kind` dos grupos.
+    ok(d, &["kind", "add", "dwdm", "--label", "DWDM"], &[]);
+    let exported = ok(d, &["inventory", "export"], &[]);
+    assert!(
+        exported.contains("dwdm") && exported.contains("kind: olt"),
+        "{exported}"
+    );
+}

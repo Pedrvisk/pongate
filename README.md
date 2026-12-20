@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.9. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.10. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -15,7 +15,9 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
 > MySQL/MariaDB ou MongoDB, e toda execução fica gravada no
 > [histórico](#histórico-de-execuções) no mesmo banco, com cada passo, saída
-> e erro. Execução paralela e API chegam nas próximas versões. Veja o
+> e erro. Cada equipamento tem um [tipo](#tipos-de-dispositivo) (roteador,
+> switch, OLT...). Agendamentos com vários equipamentos em paralelo e API
+> chegam nas próximas versões. Veja o
 > [roadmap](#roadmap).
 
 ## Por que
@@ -228,13 +230,14 @@ equipamentos de uma vez:
 ```bash
 pongate group add core --credential noc --var site=sp
 pongate device add sw02 --host 10.0.0.2 --platform cisco_ios \
-  --group core --tag prod --var uplink=Gi1/0/48
+  --kind switch --group core --tag prod --var uplink=Gi1/0/48
 ```
 
 ```text
 $ pongate device show sw02
 nome:        sw02
 host:        10.0.0.2
+tipo:        switch (Switch)
 plataforma:  cisco_ios
 grupos:      core
 tags:        prod
@@ -248,17 +251,85 @@ variáveis (já com as dos grupos):
 | --- | --- |
 | `pongate vault init` / `status` | Cria a chave mestra; mostra banco, contagens e se a chave confere |
 | `pongate credential add\|list\|show\|remove` | Credenciais `password` (com enable), `key` (chave SSH) e `snmp-community`. `--replace` troca a senha |
-| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--credential`, `--credential-for snmp=NOME`, `--var` e descrição |
-| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
+| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--kind`, `--credential`, `--credential-for snmp=NOME`, `--var` e descrição |
+| `pongate kind list\|show\|add\|edit\|remove` | [Tipos de dispositivo](#tipos-de-dispositivo): embutidos, de adapters e personalizados |
+| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--kind`, `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
 | `pongate inventory export\|import` | Inventário em YAML, sem segredos, para versionar em git ([exemplo](examples/inventory.yaml)) |
 | `pongate run --device` | Usa host, porta, plataforma, variáveis e credencial do inventário |
 
 **Herança:** o equipamento recebe as variáveis dos seus grupos, na ordem em
 que eles aparecem (o último vence), e as próprias variáveis vencem as dos
 grupos. A credencial é a do equipamento ou, se ele não tiver, a do primeiro
-grupo que tiver uma. Uma credencial própria de protocolo
+grupo que tiver uma; o tipo de dispositivo segue a mesma regra. Uma credencial própria de protocolo
 (`--credential-for snmp=NOME`) segue a mesma regra e vale só para aquele
 protocolo. No script, as variáveis ficam em `device.vars.*`.
+
+### Tipos de dispositivo
+
+Todo equipamento pode ter um tipo: roteador, switch, OLT, firewall... O
+tipo serve para filtrar o inventário, aparece no script como
+`{{ device.kind }}`, fica gravado no histórico e é por ele que os
+agendamentos vão escolher os alvos ("todas as OLTs Huawei").
+
+| Origem | Quais | Pode mudar? |
+| --- | --- | --- |
+| Embutido | `router`, `switch`, `firewall`, `olt`, `onu`, `access_point`, `wireless_controller`, `load_balancer`, `bras`, `radio`, `cpe`, `server`, `ups`, `other` | Não |
+| Adapter | Os que um adapter instalado registra (ex.: `dwdm` de um adapter de transporte óptico) | Não; somem se o adapter sair |
+| Personalizado | Os que você cria com `pongate kind add` ou no YAML do inventário | Sim |
+
+O tipo pode ficar no equipamento ou no grupo. Quem não tem tipo próprio
+herda o do primeiro grupo que tiver um, então basta marcar o grupo
+`olts` como `olt` para todas as OLTs dele ganharem o tipo.
+
+```bash
+# Tipos disponíveis e quantos equipamentos usam cada um
+pongate kind list
+
+# Um tipo seu, além dos embutidos
+pongate kind add olt_xgs --label "OLT XGS-PON" --description "OLTs 10G"
+
+# No grupo (vale para todos os membros) ou direto no equipamento
+pongate group add olts --kind olt --credential noc
+pongate device add olt-centro --host 10.20.0.1 --platform generic --group olts
+pongate device add olt-norte --host 10.20.0.2 --platform generic --kind olt_xgs
+
+# Só as OLTs (inclui quem herdou do grupo)
+pongate device list --kind olt
+
+# Trocar ou tirar o tipo próprio (volta a valer o do grupo)
+pongate device edit olt-norte --kind olt
+pongate device edit olt-norte --unset-kind
+```
+
+```powershell
+pongate kind list
+pongate kind add olt_xgs --label "OLT XGS-PON" --description "OLTs 10G"
+pongate group add olts --kind olt --credential noc
+pongate device add olt-centro --host 10.20.0.1 --platform generic --group olts
+pongate device list --kind olt
+
+# Em JSON para filtrar no PowerShell
+pongate device list --kind olt --json | ConvertFrom-Json |
+  Select-Object name, host, kind, platform
+```
+
+```text
+$ pongate device list --kind olt
+NOME        HOST       TIPO  PLATAFORMA  GRUPOS  TAGS  CREDENCIAL
+olt-centro  10.20.0.1  olt   generic     olts          -
+```
+
+No script, o tipo ajuda a escolher o comando certo:
+
+```xml
+<log>Coletando {{ device.name }} ({{ device.kind }})</log>
+<ssh as="optics">display ont info summary 0</ssh>
+```
+
+Um tipo que não existe é recusado no cadastro e no import, e um tipo
+personalizado em uso não pode ser removido (`pongate kind show` diz quem
+usa). No YAML do inventário, os tipos personalizados vão na lista `kinds`
+([exemplo](examples/inventory.yaml)).
 
 **Segurança do cofre:** cada segredo é cifrado com AES-256-GCM, com nonce
 aleatório e amarrado ao nome da credencial (copiar o valor para outro
@@ -759,13 +830,14 @@ Planejados: `pongate-scheduler`,
 6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
 7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
 8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
-9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, extensíveis por adapters (v0.10)
-10. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
-11. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
-12. **API REST, daemon e cron**
-13. **Agents distribuídos** em vários servidores, com atualização automática
-14. **Adapters WASM**
-15. **Parsing** com TextFSM, regex e JSON; `<rhai>`
+9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, extensíveis por adapters (v0.10) ✅
+10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11)
+11. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
+12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
+13. **API REST e daemon**
+14. **Agents distribuídos** em vários servidores, com atualização automática
+15. **Adapters WASM**
+16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
 

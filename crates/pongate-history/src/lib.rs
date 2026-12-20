@@ -124,6 +124,9 @@ pub struct DeviceInfo {
     pub name: String,
     pub host: String,
     pub platform: String,
+    /// Tipo de dispositivo (o próprio ou o herdado do grupo).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 /// Um acontecimento da execução, na ordem.
@@ -271,6 +274,7 @@ impl Run {
                 name: input.device.name.clone(),
                 host: input.device.host.clone(),
                 platform: input.device.platform.clone(),
+                kind: input.device.kind.clone(),
             },
             credential: input.credential.name.clone(),
             protocol_credentials: input
