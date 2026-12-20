@@ -98,6 +98,94 @@ jobs:
       - name: Testes do store e do inventário nos quatro bancos
         run: cargo test -p pongate-store -p pongate-inventory --all-features
 
+  coverage:
+    name: Cobertura
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Instalar cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Cache do cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-cov-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-cov-
+
+      - name: Testes com cobertura
+        run: cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 78
+
+      - name: Resumo
+        run: |
+          {
+            echo '### Cobertura por arquivo'
+            echo '```'
+            cargo llvm-cov report --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lcov
+          path: lcov.info
+
+  stress:
+    name: Testes de propriedade (10 mil casos) e fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust nightly
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Instalar cargo-fuzz
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - name: Cache do cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            fuzz/target
+          key: ${{ runner.os }}-cargo-stress-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-stress-
+
+      - name: Propriedades com 10 mil casos
+        env:
+          PROPTEST_CASES: "10000"
+        run: cargo test --release -p pongate-script --test properties -p pongate-engine --test model
+
+      - name: Fuzzing do parser (3 min)
+        working-directory: fuzz
+        run: cargo fuzz run parse_script -- -max_total_time=180 -rss_limit_mb=2048
+
+      - name: Fuzzing dos templates (3 min)
+        working-directory: fuzz
+        run: cargo fuzz run render_template -- -max_total_time=180 -rss_limit_mb=2048 -timeout=30
+
+      - name: Guardar entradas que quebraram
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
   msrv:
     name: MSRV (Rust 1.94)
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 //! Codificação BER (subconjunto do ASN.1 que o SNMP usa) e as mensagens
 //! SNMP v1/v2c (RFC 1157, RFC 3416).
 //!
-//! Público para o agente falso do `pongate-testkit` e para plugins que
+//! Público para o agente falso do `pongate-testkit` e para adapters que
 //! precisem montar PDUs.
 
 use std::fmt;

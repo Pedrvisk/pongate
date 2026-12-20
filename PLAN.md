@@ -12,7 +12,7 @@ agendamento por cron e scripts totalmente customizáveis.
   bloco como **variável** nos blocos seguintes.
 - Rodar scripts sob demanda (CLI ou API) ou **agendados por cron**.
 - Executar em muitos equipamentos em paralelo, com histórico de execuções.
-- Ser extensível com **plugins**: vários plugins instalados ao
+- Ser extensível com **adapters**: vários adapters instalados ao
   mesmo tempo, cada um podendo adicionar tags de script, protocolos, drivers,
   filtros, rotas de API e dados próprios (seção 8).
 
@@ -53,9 +53,9 @@ Regras de dependência (de baixo para cima, sem ciclos):
 - `store` só depende de crates externos; `inventory` depende de `core` e
   `store`.
 - `api` e `scheduler` dependem de `engine`, `inventory` e `store`.
-- `plugin-host` depende de `core` e expõe um `Registry` que o `engine`, a
+- `adapter-host` depende de `core` e expõe um `Registry` que o `engine`, a
   `api` e o `scheduler` consultam. Os protocolos nativos se registram no mesmo
-  `Registry`, então plugin e built-in são tratados igual.
+  `Registry`, então adapter e built-in são tratados igual.
 - Os binários só fazem a "colagem".
 
 ### 2.1 Trait de transporte
@@ -164,7 +164,7 @@ variáveis. Assim não inventamos uma linguagem de programação dentro das tags
 
 `pongate-store` define a trait `Store`: registros JSON identificados por
 nome dentro de uma coleção (`devices`, `groups`, `credentials`, `meta`, e
-depois `runs`, `schedules`, dados de plugins). Toda regra de negócio fica
+depois `runs`, `schedules`, dados de adapters). Toda regra de negócio fica
 acima dela, então qualquer banco que guarde um documento por chave serve.
 
 | Banco | Implementação | Feature |
@@ -220,7 +220,7 @@ REST com axum, autenticação por token (depois RBAC):
   origem `schedule` e o nome do agendamento; retenção configurável usando
   o mesmo `prune` da CLI.
 
-## 6.1 Histórico de execuções (v0.8)
+## 7.1 Histórico de execuções (v0.8)
 
 `pongate-history` grava cada execução no banco do inventário, nos quatro
 bancos. A execução entra com status `running` antes do primeiro bloco e é
@@ -242,47 +242,52 @@ atualizada no fim, então uma execução interrompida continua visível.
 - CLI: `pongate history list|show|prune`; `pongate run` grava por padrão
   (`--no-history`, `--trigger`, `--trigger-name`, `--user`).
 
-## 8. Plugins
+## 8. Adapters
 
 Ideia: o núcleo só sabe executar blocos e falar com o `Registry`. Tudo que é
-"extra" chega por plugin, e vários plugins rodam juntos.
+"extra" chega por adapter, e vários adapters rodam juntos. Um adapter pode
+trazer um protocolo novo (tag de script), drivers de fabricante, tipos de
+dispositivo e integrações com outros sistemas. O engine já aceita
+transportes registrados por fora (`Engine::register_transport`), que é o
+ponto onde o `adapter-host` vai se ligar.
 
-### 8.1 O que um plugin pode registrar
+### 8.1 O que um adapter pode registrar
 
 | Ponto de extensão | Exemplo de uso no script |
 |---|---|
 | **Tag de bloco** | `<zabbix op="ack" as="r">...</zabbix>`, `<http url="...">` |
 | **Transporte** | um protocolo novo (gNMI, RESTCONF, API proprietária) |
 | **Driver de fabricante** | `platform: datacom_dmos` |
+| **Tipo de dispositivo** | `kind: olt_gpon` com campos e ícone próprios no cadastro |
 | **Filtro/função de template** | `{{ ver.raw \| parse_huawei_version }}` |
-| **Parser** | `parse="myplugin:interfaces"` |
+| **Parser** | `parse="myadapter:interfaces"` |
 | **Hook de execução** | `before_run`, `after_block`, `on_error` (ex.: notificar Telegram) |
-| **Rotas de API** | `/api/v1/plugins/backup/...` |
-| **Modelos/dados próprios** | tabelas com prefixo do plugin, migrations do plugin |
+| **Rotas de API** | `/api/v1/adapters/backup/...` |
+| **Modelos/dados próprios** | tabelas com prefixo do adapter, migrations do adapter |
 | **Fonte de inventário** | sincronizar equipamentos de um IPAM, CMDB ou planilha |
 
 ### 8.2 Formato: WebAssembly (Component Model)
 
-- Plugin = arquivo `.wasm` + `pongate-plugin.toml` (nome, versão, versão mínima
+- Adapter = arquivo `.wasm` + `pongate-adapter.toml` (nome, versão, versão mínima
   do pongate, permissões pedidas, config com schema).
-- Interface definida em **WIT** (`pongate-plugin-api`); o SDK em Rust gera os
-  bindings, mas dá para escrever plugin em qualquer linguagem que compile para
+- Interface definida em **WIT** (`pongate-adapter-api`); o SDK em Rust gera os
+  bindings, mas dá para escrever adapter em qualquer linguagem que compile para
   componente WASM (Go, Python, JS, C).
 - Rodam em `wasmtime`, isolados: sem acesso a rede, disco ou segredos, a não
   ser o que o manifesto pede e o admin aprova (`net = ["10.0.0.0/8:443"]`,
-  `secrets = ["zabbix_token"]`). Um plugin com bug não derruba o daemon.
-- Instalar/atualizar sem recompilar o pongate: `pongate plugin install
-  ./backup.wasm`, ou via API. Ativar/desativar e configurar por plugin.
+  `secrets = ["zabbix_token"]`). Um adapter com bug não derruba o daemon.
+- Instalar/atualizar sem recompilar o pongate: `pongate adapter install
+  ./backup.wasm`, ou via API. Ativar/desativar e configurar por adapter.
 - Alternativas consideradas: `.so`/`dylib` nativo (rápido, mas ABI de Rust é
   instável e sem isolamento) e só Rhai (simples, mas fraco para protocolos).
   Os protocolos nativos (SSH, NETCONF...) continuam crates Rust compiladas,
   só registradas pelo mesmo `Registry`.
-- Plugin "leve" em Rhai também é aceito, para filtros e hooks simples.
+- Adapter "leve" em Rhai também é aceito, para filtros e hooks simples.
 
 ### 8.3 Exemplo de manifesto
 
 ```toml
-[plugin]
+[adapter]
 name = "zabbix"
 version = "0.1.0"
 pongate = ">=0.3"
@@ -302,12 +307,12 @@ url = { type = "string", required = true }
 
 ### 8.4 Regras
 
-- Nome de tag/filtro com conflito entre plugins: erro na carga, a não ser que
+- Nome de tag/filtro com conflito entre adapters: erro na carga, a não ser que
   o usuário use o nome qualificado (`<zabbix:ack>`).
-- Versão da interface WIT semântica; o host recusa plugin incompatível com
+- Versão da interface WIT semântica; o host recusa adapter incompatível com
   mensagem clara.
-- Cada chamada de plugin tem timeout e limite de memória/combustível.
-- `pongate script validate` conhece as tags dos plugins instalados.
+- Cada chamada de adapter tem timeout e limite de memória/combustível.
+- `pongate script validate` conhece as tags dos adapters instalados.
 
 ## 9. Stack sugerida
 
@@ -320,7 +325,7 @@ url = { type = "string", required = true }
 | XML | `quick-xml` |
 | Templates | `minijinja` |
 | Lógica embutida | `rhai` |
-| Plugins | `wasmtime` (Component Model, WIT) |
+| Adapters | `wasmtime` (Component Model, WIT) |
 | API | `axum` + `utoipa` |
 | Banco | `sqlx` (SQLite / PostgreSQL / MySQL) e `mongodb` |
 | Cofre | `aes-gcm` (AES-256-GCM), `zeroize` |
@@ -348,13 +353,24 @@ url = { type = "string", required = true }
 7. ✅ **Histórico de execuções** (v0.8): cada execução e cada passo gravados
    no banco (origem manual/agendada/API, usuário, tempos, status, saídas e
    variáveis, sem segredos) e `pongate history`.
-8. **Engine paralelo**: muitos dispositivos, `if/for`, relatório; mais
-   drivers (Huawei, Juniper, MikroTik).
-9. **API + daemon + scheduler**.
-10. **Plugins**: `plugin-api` (WIT + SDK), `plugin-host`, tags e filtros
-   de plugin no script; depois hooks, rotas de API e dados próprios.
-11. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
-12. Extras (muitos como plugins): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
+8. ✅ **Motor de scripts à prova de falhas** (v0.9): testes de propriedade
+   e fuzzing do parser e dos templates, teste por modelo do engine com
+   transporte simulado, terminal com saída picotada e sequências ANSI,
+   cobertura medida no CI.
+9. **Tipos de dispositivo** (v0.10): OLT, switch, roteador, firewall...
+   no cadastro, filtráveis e selecionáveis; adapters registram tipos novos.
+10. **Rollback** (seção 12): `<transaction>`/`<rollback>`, candidate e
+    confirmed-commit no NETCONF, backup antes da mudança e `pongate
+    rollback`.
+11. **Engine paralelo**: muitos dispositivos, `if/for`, relatório; mais
+    drivers (Huawei, Juniper, MikroTik).
+12. **API + daemon + scheduler**.
+13. **Agents distribuídos** (seção 13): execução a partir de servidores
+    diferentes, com atualização automática.
+14. **Adapters**: `adapter-api` (WIT + SDK), `adapter-host`, tags e filtros
+    de adapter no script; depois hooks, rotas de API e dados próprios.
+15. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
+16. Extras (muitos como adapters): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
 
 ## 11. Regras do repositório
 
@@ -364,3 +380,67 @@ url = { type = "string", required = true }
   commit em **português**.
 - `agents.md` é local e está no `.gitignore`.
 - `cargo fmt` e `cargo clippy -D warnings` limpos antes de commitar.
+
+## 12. Rollback (planejado)
+
+Desfazer uma mudança que deu errado, em três níveis:
+
+1. **`<transaction>` com `<rollback>`** no script. Cada passo pode ter o seu
+   desfazer; se um passo falha, o engine roda os `<rollback>` dos passos
+   que já tinham dado certo, em ordem inversa, e a execução termina como
+   `rolled_back` no histórico.
+
+   ```xml
+   <transaction>
+     <ssh mode="config">vlan {{ vlan }}</ssh>
+     <rollback><ssh mode="config">no vlan {{ vlan }}</ssh></rollback>
+
+     <ssh mode="config">interface Gi1/0/1
+      switchport access vlan {{ vlan }}</ssh>
+     <rollback><ssh mode="config">default interface Gi1/0/1</ssh></rollback>
+   </transaction>
+   ```
+
+2. **NETCONF nativo**: dentro de uma transação, `edit-config` vai para a
+   `candidate`; falha vira `discard-changes`, sucesso vira
+   `commit confirmed` com prazo (`confirm_timeout`) e um `commit` final só
+   depois dos passos de verificação. Se o pongate perder a conexão, o
+   próprio equipamento volta sozinho quando o prazo vence.
+
+3. **Backup e restauração**: `backup="true"` no script (ou `--backup`)
+   guarda a configuração em uso (`show running-config`, `get-config`) no
+   histórico antes da primeira mudança. `pongate rollback <execução>`
+   devolve o equipamento àquela configuração (config replace quando o
+   driver suporta, NETCONF `copy-config`, ou comandos inversos gerados por
+   diff), e grava a restauração como uma execução nova ligada à original.
+
+Drivers ganham `rollback_strategy` (`config_replace`, `netconf`, `none`)
+para o engine saber o que cada equipamento aceita.
+
+## 13. Agents distribuídos (planejado)
+
+O servidor central (`pongated`) não precisa alcançar todos os
+equipamentos. Agents rodam em servidores espalhados (um por site, por
+cliente, dentro de cada rede isolada) e executam a partir dali.
+
+- **Agent** = o mesmo binário em modo `pongate agent`, com o engine e os
+  transportes. Ele **abre a conexão** para o central (WebSocket/gRPC sobre
+  TLS, com mTLS ou token de registro), então não precisa de porta aberta
+  no site.
+- **Atribuição**: cada dispositivo ou grupo tem um campo `agent` (com
+  herança igual à da credencial). Sem agent, roda no próprio central.
+  Um grupo de agents pode dividir a carga e servir de reserva.
+- **Despacho**: o central monta o job (script, variáveis, credenciais
+  decifradas só para aquele job, cifradas com a chave do agent) e envia; o
+  agent devolve os eventos ao vivo, que vão para o histórico do central.
+  Segredos nunca ficam gravados no agent.
+- **Agendamento**: o cron do central despacha para o agent certo; se o
+  agent estiver offline, o job espera numa fila com prazo ou falha com
+  `agent_offline`, conforme a política do agendamento.
+- **Atualização automática**: o agent informa versão e plataforma; o
+  central oferece a versão nova (binário assinado das GitHub Releases ou
+  espelho interno), o agent baixa, confere a assinatura, troca o binário e
+  reinicia fora de uma execução, com volta automática se não subir.
+  Canal `stable`/`beta` e janela de manutenção configuráveis.
+- **Saúde**: heartbeat, versão, carga e alcance (testes de conexão) de
+  cada agent na API e na CLI (`pongate agent list`).

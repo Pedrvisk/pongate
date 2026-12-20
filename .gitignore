@@ -30,3 +30,9 @@ master.key
 .vscode/
 *.swp
 .DS_Store
+
+# Fuzzing
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/coverage/

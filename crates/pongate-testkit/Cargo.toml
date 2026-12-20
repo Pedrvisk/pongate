@@ -9,6 +9,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+async-trait.workspace = true
+pongate-core.workspace = true
+serde_json.workspace = true
 pongate-snmp.workspace = true
 rand = { version = "0.10", features = ["thread_rng"] }
 regex.workspace = true

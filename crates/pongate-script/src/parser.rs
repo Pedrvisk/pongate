@@ -1,11 +1,27 @@
 use crate::ast::{Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, WaitNode};
 use crate::error::ParseError;
 
+/// Quantos `<if>`, `<for>` e `<wait>` podem ficar um dentro do outro. Bem
+/// acima de qualquer script real; evita estourar a pilha com arquivo
+/// malformado ou malicioso.
+pub const MAX_DEPTH: usize = 64;
+
 /// Analisa o texto de um script `.pg`.
 pub fn parse(source: &str) -> Result<Script, ParseError> {
+    // Editores no Windows (Bloco de Notas, PowerShell) gravam o BOM do UTF-8
+    // no começo do arquivo. Ele vira espaço para as colunas baterem.
+    let (src, bom) = match source.strip_prefix('\u{feff}') {
+        Some(rest) => (rest, true),
+        None => (source, false),
+    };
+    let mut line_starts = vec![0];
+    line_starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
     let mut parser = Parser {
-        src: source,
+        src,
         pos: 0,
+        depth: 0,
+        line_starts,
+        bom,
     };
     let (nodes, end) = parser.nodes(None)?;
     debug_assert!(matches!(end, End::Eof));
@@ -33,6 +49,12 @@ struct OpenTag {
 struct Parser<'a> {
     src: &'a str,
     pos: usize,
+    /// Profundidade atual de tags de controle.
+    depth: usize,
+    /// Posição onde cada linha começa, para achar a linha em O(log n).
+    line_starts: Vec<usize>,
+    /// O arquivo começava com BOM (já removido de `src`).
+    bom: bool,
 }
 
 impl Parser<'_> {
@@ -88,6 +110,20 @@ impl Parser<'_> {
         }
     }
 
+    /// Nós filhos de uma tag de controle, contando a profundidade.
+    fn children(&mut self, tag: &OpenTag) -> Result<(Vec<Node>, End), ParseError> {
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error_at(
+                tag.start,
+                format!("tags de controle aninhadas demais (máximo {MAX_DEPTH})"),
+            ));
+        }
+        self.depth += 1;
+        let result = self.nodes(Some(tag.name.as_str()));
+        self.depth -= 1;
+        result
+    }
+
     /// Transforma uma tag de abertura no nó correspondente.
     fn node(&mut self, tag: OpenTag) -> Result<Node, ParseError> {
         let line = self.line_of(tag.start);
@@ -95,9 +131,18 @@ impl Parser<'_> {
             "if" => {
                 let cond = self.required(&tag, "cond")?;
                 self.require_children(&tag)?;
-                let (then, end) = self.nodes(Some("if"))?;
+                let (then, end) = self.children(&tag)?;
                 let otherwise = match end {
-                    End::Else => self.nodes(Some("if"))?.0,
+                    End::Else => {
+                        let else_at = self.pos;
+                        let (otherwise, end) = self.children(&tag)?;
+                        if matches!(end, End::Else) {
+                            // `self.pos` está logo depois do segundo `<else/>`.
+                            let second = self.src[..self.pos].rfind("<else").unwrap_or(else_at);
+                            return Err(self.error_at(second, "<if> com mais de um <else/>"));
+                        }
+                        otherwise
+                    }
                     _ => Vec::new(),
                 };
                 Ok(Node::If(IfNode {
@@ -111,7 +156,7 @@ impl Parser<'_> {
                 let item = self.required(&tag, "item")?;
                 let iter = self.required(&tag, "in")?;
                 self.require_children(&tag)?;
-                let (body, _) = self.nodes(Some("for"))?;
+                let (body, _) = self.children(&tag)?;
                 Ok(Node::For(ForNode {
                     item,
                     iter,
@@ -143,7 +188,7 @@ impl Parser<'_> {
                     }
                     Vec::new()
                 } else {
-                    let (body, _) = self.nodes(Some("wait"))?;
+                    let (body, _) = self.children(&tag)?;
                     if body.is_empty() {
                         return Err(self.error_at(
                             tag.start,
@@ -287,7 +332,7 @@ impl Parser<'_> {
     }
 
     /// Nome de tag ou atributo: letras, dígitos, `_`, `-` e `:` (para tags
-    /// qualificadas de plugin, ex.: `zabbix:ack`). Não pode começar com dígito.
+    /// qualificadas de adapter, ex.: `zabbix:ack`). Não pode começar com dígito.
     fn ident(&mut self) -> Result<String, ParseError> {
         let rest = self.rest();
         let len = rest
@@ -354,15 +399,19 @@ impl Parser<'_> {
     }
 
     fn line_of(&self, offset: usize) -> usize {
-        self.src[..offset].matches('\n').count() + 1
+        self.line_starts.partition_point(|&start| start <= offset)
     }
 
     fn error_at(&self, offset: usize, message: impl Into<String>) -> ParseError {
-        let before = &self.src[..offset];
-        let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+        let line = self.line_of(offset);
+        let line_start = self.line_starts[line - 1];
+        let mut column = self.src[line_start..offset].chars().count() + 1;
+        if line == 1 && self.bom {
+            column += 1;
+        }
         ParseError {
-            line: self.line_of(offset),
-            column: before[line_start..].chars().count() + 1,
+            line,
+            column,
             message: message.into(),
         }
     }
@@ -401,15 +450,32 @@ fn dedent(text: &str) -> String {
         return String::new();
     };
     let lines = &lines[first..=last];
-    let indent = lines
-        .iter()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start().len())
-        .min()
-        .unwrap_or(0);
+    // Indentação comum = maior prefixo de espaços em branco igual em todas
+    // as linhas com conteúdo. Comparar o prefixo (e não só o tamanho) evita
+    // cortar texto quando as linhas misturam tab, espaço e espaços Unicode.
+    let mut common: Option<&str> = None;
+    for line in lines.iter().filter(|l| !l.trim().is_empty()) {
+        let indent = &line[..line.len() - line.trim_start().len()];
+        common = Some(match common {
+            None => indent,
+            Some(prev) => {
+                let len = prev
+                    .char_indices()
+                    .zip(indent.chars())
+                    .find(|((_, a), b)| a != b)
+                    .map_or(prev.len().min(indent.len()), |((i, _), _)| i);
+                &prev[..len]
+            }
+        });
+    }
+    let common = common.unwrap_or("");
     lines
         .iter()
-        .map(|l| l.get(indent..).unwrap_or("").trim_end())
+        .map(|l| {
+            l.strip_prefix(common)
+                .unwrap_or_else(|| l.trim_start())
+                .trim_end()
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }

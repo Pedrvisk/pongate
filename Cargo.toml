@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
+# Alvos de fuzzing: precisam do nightly e do cargo-fuzz (veja fuzz/README.md).
+exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
@@ -32,7 +34,8 @@ clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"
-minijinja = { version = "3", features = ["serde"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+minijinja = { version = "3", features = ["serde", "fuel"] }
 mongodb = { version = "3", default-features = false, features = ["compat-3-0-0", "rustls-tls", "dns-resolver"] }
 quick-xml = "0.42"
 regex = "1"

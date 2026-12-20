@@ -1,7 +1,7 @@
 //! Núcleo do pongate: tipos de domínio, erros e a trait [`Transport`].
 //!
 //! Este crate não depende de nenhum outro crate do projeto. Todos os
-//! transportes (SSH, Telnet, NETCONF, SNMP e os vindos de plugins)
+//! transportes (SSH, Telnet, NETCONF, SNMP e os vindos de adapters)
 //! implementam [`Transport`], e o engine só conversa com essa interface.
 
 mod device;

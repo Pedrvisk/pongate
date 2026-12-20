@@ -6,9 +6,11 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e as tags de
-//! plugin chegam nas próximas fases do roadmap; scripts que usam esses
-//! recursos são recusados antes de qualquer conexão.
+//! `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e
+//! `<log>`, além das tags com transporte registrado por
+//! [`Engine::register_transport`]. `<if>`, `<for>` e `<rhai>` chegam nas
+//! próximas fases do roadmap; scripts que usam esses recursos são recusados
+//! antes de qualquer conexão.
 
 mod error;
 mod value;
@@ -22,7 +24,7 @@ use pongate_core::{
 };
 use pongate_drivers::Drivers;
 use pongate_script::{Block, BlockKind, Node, Script, SetNode, WaitNode};
-use pongate_template::Templates;
+use pongate_template::{Context, Templates};
 use serde_json::Value;
 
 pub use error::EngineError;
@@ -158,8 +160,16 @@ impl OnError {
     }
 }
 
+/// Cria uma sessão nova de um transporte registrado com
+/// [`Engine::register_transport`]. É chamada a cada conexão (inclusive nas
+/// reconexões depois de uma queda).
+pub type TransportFactory = Arc<dyn Fn() -> Box<dyn Transport> + Send + Sync>;
+
 /// Executor de scripts.
 pub struct Engine {
+    /// Transportes registrados por fora (adapters, testes). Vencem os
+    /// embutidos com a mesma tag.
+    custom: BTreeMap<String, TransportFactory>,
     #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
     drivers: Arc<Drivers>,
     #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
@@ -170,16 +180,26 @@ pub struct Engine {
 impl Engine {
     pub fn new(drivers: Arc<Drivers>, config: EngineConfig) -> Self {
         Self {
+            custom: BTreeMap::new(),
             drivers,
             config,
             templates: Templates::new(),
         }
     }
 
+    /// Registra um transporte para a tag `tag` (`<tag>...</tag>` no
+    /// script). Serve para transportes de adapter e para trocar um embutido
+    /// (por exemplo, um falso nos testes).
+    pub fn register_transport(&mut self, tag: impl Into<String>, factory: TransportFactory) {
+        self.custom.insert(tag.into(), factory);
+    }
+
     /// Confere se o script só usa o que este engine sabe executar, sem
     /// abrir conexão nenhuma.
     pub fn check(&self, script: &Script) -> Result<(), EngineError> {
-        check_nodes(&script.nodes)
+        check_nodes(&script.nodes, &|kind| {
+            self.custom.contains_key(kind.tag()) || supported(kind)
+        })
     }
 
     /// Roda o script no equipamento. `on_event` recebe cada acontecimento
@@ -195,10 +215,12 @@ impl Engine {
     {
         self.check(script)?;
 
+        let vars = initial_vars(input);
         let mut run = Run {
             engine: self,
             input,
-            vars: initial_vars(input),
+            ctx: Context::from_vars(&vars),
+            vars,
             script_vars: serde_json::Map::new(),
             sessions: BTreeMap::new(),
             blocks: Vec::new(),
@@ -216,6 +238,9 @@ impl Engine {
     }
 
     fn transport(&self, kind: &BlockKind) -> Option<Box<dyn Transport>> {
+        if let Some(factory) = self.custom.get(kind.tag()) {
+            return Some(factory());
+        }
         match kind {
             #[cfg(feature = "ssh")]
             BlockKind::Ssh => Some(Box::new(pongate_ssh::SshTransport::new(
@@ -252,12 +277,12 @@ fn supported(kind: &BlockKind) -> bool {
     }
 }
 
-fn check_nodes(nodes: &[Node]) -> Result<(), EngineError> {
+fn check_nodes(nodes: &[Node], known: &dyn Fn(&BlockKind) -> bool) -> Result<(), EngineError> {
     let unsupported = |line: usize, what: String| Err(EngineError::Unsupported { line, what });
     for node in nodes {
         match node {
             Node::Block(block) => {
-                if !supported(&block.kind) {
+                if !known(&block.kind) {
                     return unsupported(block.line, format!("o bloco <{}>", block.kind.tag()));
                 }
                 for attr in ["device", "group", "parse"] {
@@ -296,7 +321,7 @@ fn check_nodes(nodes: &[Node]) -> Result<(), EngineError> {
             Node::Log { .. } => {}
             Node::Wait(wait) => {
                 check_wait(wait)?;
-                check_nodes(&wait.body)?;
+                check_nodes(&wait.body, known)?;
             }
             Node::If(n) => return unsupported(n.line, "<if>".to_owned()),
             Node::For(n) => return unsupported(n.line, "<for>".to_owned()),
@@ -440,6 +465,9 @@ struct Run<'a> {
     engine: &'a Engine,
     input: &'a RunInput,
     vars: Vars,
+    /// As mesmas variáveis de `vars`, já no formato do template. Sempre
+    /// mudar as duas juntas, por [`Run::set_var`].
+    ctx: Context,
     script_vars: Vars,
     sessions: BTreeMap<String, Box<dyn Transport>>,
     blocks: Vec<BlockResult>,
@@ -474,10 +502,15 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn set_var(&mut self, name: &str, value: Value) {
+        self.ctx.set(name, &value);
+        self.vars.insert(name.to_owned(), value);
+    }
+
     fn render(&self, line: usize, source: &str) -> Result<String, EngineError> {
         self.engine
             .templates
-            .render(source, &self.vars)
+            .render_context(source, &self.ctx)
             .map_err(|source| EngineError::Template { line, source })
     }
 
@@ -485,7 +518,7 @@ impl Run<'_> {
     where
         F: FnMut(Event) + Send,
     {
-        self.vars.insert(name.to_owned(), value.clone());
+        self.set_var(name, value.clone());
         on_event(Event::VarSet {
             line,
             name: name.to_owned(),
@@ -511,7 +544,7 @@ impl Run<'_> {
             self.script_vars.insert(name.clone(), value.clone());
             let mut all = self.input.vars.clone();
             all.extend(self.script_vars.clone());
-            self.vars.insert("vars".to_owned(), Value::Object(all));
+            self.set_var("vars", Value::Object(all));
             self.assign(line, name, value, on_event);
         }
         Ok(())
@@ -543,7 +576,14 @@ impl Run<'_> {
                     })?;
                     match re.captures(&text) {
                         Some(caps) => {
-                            let m = caps.get(1).or_else(|| caps.get(0));
+                            // Com grupo, vale o grupo 1 (nulo se ele não
+                            // participou do casamento); sem grupo, o trecho
+                            // inteiro.
+                            let m = if re.captures_len() > 1 {
+                                caps.get(1)
+                            } else {
+                                caps.get(0)
+                            };
                             m.map_or(Value::Null, |m| Value::String(m.as_str().to_owned()))
                         }
                         None => {
@@ -630,12 +670,17 @@ impl Run<'_> {
                             .last()
                             .map(|b| b.output.raw.clone()),
                     };
-                    let failed = self.blocks[first_block..]
-                        .iter()
-                        .any(|b| b.output.status == OutputStatus::Failed);
+                    // Bloco com on_error="continue" que falhou não estraga a
+                    // volta (o autor aceitou a falha), mas, se for o último,
+                    // a saída dele é vazia e só serve para o `<wait>` sem
+                    // padrão.
+                    let last_failed = !wait.attrs.contains_key("from")
+                        && self.blocks[first_block..]
+                            .last()
+                            .is_some_and(|b| b.output.status == OutputStatus::Failed);
                     let text = text.unwrap_or_default();
-                    if failed {
-                        (false, "um bloco falhou".to_owned(), text)
+                    if last_failed {
+                        (false, "o último bloco falhou".to_owned(), text)
                     } else if matcher.matches(&text) {
                         (true, String::new(), text)
                     } else {
@@ -788,7 +833,7 @@ impl Run<'_> {
         };
 
         if let Some(name) = &var {
-            self.vars.insert(name.clone(), output_value(&output));
+            self.set_var(name, output_value(&output));
         }
         on_event(Event::BlockFinished {
             line: block.line,

@@ -170,10 +170,14 @@ pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
         if name.is_empty() {
             bail!("--var {item:?}: nome vazio");
         }
-        let value = value
-            .parse::<i64>()
-            .map(serde_json::Value::from)
-            .unwrap_or_else(|_| serde_json::Value::String(value.to_owned()));
+        // Inteiro vira número, menos com zero à esquerda (`007`, `01`),
+        // que continua texto, igual ao <vars> do script.
+        let digits = value.strip_prefix(['-', '+']).unwrap_or(value);
+        let leading_zero = digits.len() > 1 && digits.starts_with('0');
+        let value = match value.parse::<i64>() {
+            Ok(n) if !leading_zero => serde_json::Value::from(n),
+            _ => serde_json::Value::String(value.to_owned()),
+        };
         vars.insert(name.to_owned(), value);
     }
     Ok(vars)
@@ -530,5 +534,9 @@ mod tests {
         assert_eq!(vars["vlan"], serde_json::json!(120));
         assert_eq!(vars["name"], serde_json::json!("A=B"));
         assert!(parse_vars(&["semigual".into()]).is_err());
+        let vars = parse_vars(&["pin=007".into(), "zero=0".into(), "neg=-3".into()]).unwrap();
+        assert_eq!(vars["pin"], serde_json::json!("007"));
+        assert_eq!(vars["zero"], serde_json::json!(0));
+        assert_eq!(vars["neg"], serde_json::json!(-3));
     }
 }

@@ -319,35 +319,84 @@ fn strip_echo(raw: &str, command: &str) -> String {
 }
 
 /// Emulação mínima de terminal: só o suficiente para montar o texto que um
-/// humano veria. Trata `\r`, backspace e descarta sequências ANSI.
+/// humano veria. Trata `\r`, backspace, tab e as sequências de escape que
+/// os equipamentos mandam: cores e estilos (descartados), movimento do
+/// cursor na linha (`ESC[nD`, `ESC[nC`, `ESC[nG`), apagar linha (`ESC[K`),
+/// título da janela (`ESC]...BEL`) e troca de conjunto de caracteres
+/// (`ESC(B`).
 #[derive(Debug, Default)]
 struct Screen {
     done: String,
     line: Vec<char>,
     cursor: usize,
     escape: Escape,
+    /// Parâmetros da sequência CSI em andamento (`1;32` em `ESC[1;32m`).
+    params: String,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Escape {
     #[default]
     None,
+    /// Logo depois do ESC.
     Start,
+    /// `ESC[` ... até a letra final.
     Csi,
+    /// `ESC]` ... até BEL ou `ESC\`.
+    Osc,
+    /// ESC dentro de um OSC (pode ser o `ESC\` que fecha).
+    OscEnd,
+    /// `ESC(`, `ESC)` ...: ignora mais um caractere.
+    Skip,
 }
+
+/// Limite de parâmetros guardados de uma sequência CSI (lixo na linha não
+/// pode crescer sem fim).
+const MAX_CSI_PARAMS: usize = 32;
 
 impl Screen {
     fn write(&mut self, text: &str) {
         for ch in text.chars() {
             match self.escape {
                 Escape::Start => {
-                    self.escape = if ch == '[' { Escape::Csi } else { Escape::None };
+                    self.escape = match ch {
+                        '[' => {
+                            self.params.clear();
+                            Escape::Csi
+                        }
+                        ']' => Escape::Osc,
+                        '(' | ')' | '*' | '+' | '#' | '%' => Escape::Skip,
+                        _ => Escape::None,
+                    };
                     continue;
                 }
                 Escape::Csi => {
                     if ('\u{40}'..='\u{7e}').contains(&ch) {
                         self.escape = Escape::None;
+                        self.csi(ch);
+                    } else if self.params.len() < MAX_CSI_PARAMS {
+                        self.params.push(ch);
                     }
+                    continue;
+                }
+                Escape::Osc => {
+                    match ch {
+                        '\u{7}' => self.escape = Escape::None,
+                        '\u{1b}' => self.escape = Escape::OscEnd,
+                        _ => {}
+                    }
+                    continue;
+                }
+                Escape::OscEnd => {
+                    self.escape = if ch == '\\' {
+                        Escape::None
+                    } else {
+                        Escape::Osc
+                    };
+                    continue;
+                }
+                Escape::Skip => {
+                    self.escape = Escape::None;
                     continue;
                 }
                 Escape::None => {}
@@ -363,15 +412,46 @@ impl Screen {
                 '\r' => self.cursor = 0,
                 '\u{8}' => self.cursor = self.cursor.saturating_sub(1),
                 '\u{7}' | '\0' => {}
-                ch => {
-                    if self.cursor < self.line.len() {
-                        self.line[self.cursor] = ch;
-                    } else {
-                        self.line.push(ch);
-                    }
-                    self.cursor += 1;
-                }
+                ch => self.put(ch),
             }
+        }
+    }
+
+    fn put(&mut self, ch: char) {
+        while self.line.len() < self.cursor {
+            self.line.push(' ');
+        }
+        if self.cursor < self.line.len() {
+            self.line[self.cursor] = ch;
+        } else {
+            self.line.push(ch);
+        }
+        self.cursor += 1;
+    }
+
+    /// Executa o fim de uma sequência CSI.
+    fn csi(&mut self, command: char) {
+        // Primeiro número (padrão 1 para movimento, 0 para apagar).
+        let first = self
+            .params
+            .split(';')
+            .next()
+            .and_then(|n| n.trim_start_matches('?').parse::<usize>().ok());
+        let count = first.unwrap_or(1).max(1);
+        match command {
+            'D' => self.cursor = self.cursor.saturating_sub(count),
+            'C' => self.cursor = self.cursor.saturating_add(count).min(4096),
+            'G' => self.cursor = (count - 1).min(4096),
+            'K' => match first.unwrap_or(0) {
+                0 => self.line.truncate(self.cursor.min(self.line.len())),
+                1 => {
+                    let end = (self.cursor + 1).min(self.line.len());
+                    self.line[..end].iter_mut().for_each(|c| *c = ' ');
+                }
+                _ => self.line.clear(),
+            },
+            // Cores, estilos, posição na tela, rolagem: nada muda no texto.
+            _ => {}
         }
     }
 
@@ -411,6 +491,52 @@ mod tests {
         s.write("          \r");
         s.write("line two\n");
         assert_eq!(s.take(), "line two\n");
+    }
+
+    #[test]
+    fn screen_cursor_movement_and_erase() {
+        // Paginação no estilo Huawei: volta o cursor e apaga a linha.
+        let mut s = Screen::default();
+        s.write("  ---- More ----\u{1b}[42D\u{1b}[K");
+        assert_eq!(s.current(), "");
+        s.write("interface Vlanif10\r\n");
+        assert_eq!(s.take(), "interface Vlanif10\n");
+
+        // Coluna absoluta, avanço e apagar o começo.
+        let mut s = Screen::default();
+        s.write("abcdef\u{1b}[3Gx\u{1b}[2Cy");
+        assert_eq!(s.current(), "abxdey");
+        s.write("\u{1b}[3D\u{1b}[1K");
+        assert_eq!(s.current(), "    ey");
+        s.write("\u{1b}[2K");
+        assert_eq!(s.current(), "");
+
+        // Cursor além do fim preenche com espaços.
+        let mut s = Screen::default();
+        s.write("ab\u{1b}[3Cc");
+        assert_eq!(s.current(), "ab   c");
+    }
+
+    #[test]
+    fn screen_ignores_titles_charsets_and_private_modes() {
+        let mut s = Screen::default();
+        s.write("\u{1b}]0;admin@router: ~\u{7}\u{1b}(B\u{1b}[?2004h[admin@MikroTik] > ");
+        assert_eq!(s.current(), "[admin@MikroTik] > ");
+        let mut s = Screen::default();
+        s.write("\u{1b}]2;título\u{1b}\\R1#");
+        assert_eq!(s.current(), "R1#");
+        // Sequência cortada entre dois pacotes.
+        let mut s = Screen::default();
+        s.write("ok\u{1b}[1;3");
+        s.write("2mverde\u{1b}[0m\u{1b}");
+        s.write("[KR1#");
+        assert_eq!(s.current(), "okverdeR1#");
+        // Lixo sem fim não cresce a memória.
+        let mut s = Screen::default();
+        s.write(&format!("\u{1b}[{}", "9".repeat(100_000)));
+        assert!(s.params.len() <= MAX_CSI_PARAMS);
+        s.write("mR1#");
+        assert_eq!(s.current(), "R1#");
     }
 
     #[test]

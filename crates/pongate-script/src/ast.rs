@@ -13,7 +13,7 @@ pub struct Script {
 
 impl Script {
     /// Percorre todos os blocos de protocolo, inclusive os que estão dentro
-    /// de `<if>` e `<for>`. Útil para validar tags de plugin, por exemplo.
+    /// de `<if>` e `<for>`. Útil para validar tags de adapter, por exemplo.
     pub fn blocks(&self) -> Vec<&Block> {
         fn walk<'a>(nodes: &'a [Node], out: &mut Vec<&'a Block>) {
             for node in nodes {
@@ -85,9 +85,9 @@ pub enum BlockKind {
     Telnet,
     Netconf,
     Snmp,
-    /// Qualquer outra tag é tratada como bloco de plugin. Se existe um plugin
+    /// Qualquer outra tag é tratada como bloco de adapter. Se existe um adapter
     /// com esse nome é verificado depois, na validação contra o registry.
-    Plugin(String),
+    Adapter(String),
 }
 
 impl BlockKind {
@@ -97,7 +97,7 @@ impl BlockKind {
             "telnet" => Self::Telnet,
             "netconf" => Self::Netconf,
             "snmp" => Self::Snmp,
-            other => Self::Plugin(other.to_owned()),
+            other => Self::Adapter(other.to_owned()),
         }
     }
 
@@ -107,7 +107,7 @@ impl BlockKind {
             Self::Telnet => "telnet",
             Self::Netconf => "netconf",
             Self::Snmp => "snmp",
-            Self::Plugin(name) => name,
+            Self::Adapter(name) => name,
         }
     }
 }

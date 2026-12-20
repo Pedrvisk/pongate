@@ -115,7 +115,7 @@ Script {
         ),
         Block(
             Block {
-                kind: Plugin(
+                kind: Adapter(
                     "zabbix:ack",
                 ),
                 attrs: {

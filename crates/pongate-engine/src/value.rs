@@ -4,6 +4,11 @@ use serde_json::{Value, json};
 /// Valor de variável a partir de texto: inteiro, decimal ou texto.
 pub(crate) fn parse_scalar(text: &str) -> Value {
     let trimmed = text.trim();
+    // Zero à esquerda (`007`, `0100`) é texto: PIN, código, porta "01".
+    let digits = trimmed.strip_prefix(['-', '+']).unwrap_or(trimmed);
+    if digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.") {
+        return Value::String(text.to_owned());
+    }
     if let Ok(n) = trimmed.parse::<i64>() {
         return Value::from(n);
     }
@@ -61,6 +66,19 @@ mod tests {
         assert_eq!(parse_scalar("1.5"), json!(1.5));
         assert_eq!(parse_scalar("CUSTOMER_X"), json!("CUSTOMER_X"));
         assert_eq!(parse_scalar("inf"), json!("inf"));
+        assert_eq!(parse_scalar("0"), json!(0));
+        assert_eq!(parse_scalar("-0"), json!(0));
+        assert_eq!(parse_scalar("007"), json!("007"));
+        assert_eq!(parse_scalar("0.5"), json!(0.5));
+        assert_eq!(parse_scalar("-12"), json!(-12));
+        assert_eq!(parse_scalar("1e3"), json!("1e3"));
+        assert_eq!(
+            parse_scalar("99999999999999999999"),
+            json!("99999999999999999999")
+        );
+        assert_eq!(parse_scalar(" 42 "), json!(42));
+        assert_eq!(parse_scalar("10.0.0.1"), json!("10.0.0.1"));
+        assert_eq!(parse_scalar("Gi1/0/1"), json!("Gi1/0/1"));
     }
 
     #[test]

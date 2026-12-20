@@ -5,6 +5,56 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+### Corrigido
+
+- Parser: scripts grandes eram analisados em tempo quadrático (200 mil
+  blocos levavam minutos; agora menos de 1 s).
+- Parser: tags de controle aninhadas sem limite estouravam a pilha e
+  derrubavam o processo; agora o limite é 64 níveis, com erro na linha.
+- Parser: linhas do corpo com indentação mista (tab, espaço, espaço
+  Unicode) podiam perder o conteúdo; a indentação comum agora é o maior
+  prefixo igual, e nenhum caractere do comando é cortado.
+- Parser: arquivo com BOM do UTF-8 (Bloco de Notas, PowerShell) era
+  recusado.
+- Parser: `<if>` com dois `<else/>` dava um erro confuso em outra linha.
+- Engine: `<set regex>` com grupo opcional que não participou devolvia o
+  trecho inteiro em vez de nulo.
+- Engine: com saídas grandes e muitos blocos, as variáveis eram
+  convertidas de novo a cada bloco (um script de 2 mil blocos com 5 MB de
+  saída caiu de 2 min para 3 s).
+- Templates: `true`/`false` saíam como `True`/`False` (quebrava XML do
+  NETCONF); nulo saía `none`; a quebra de linha do fim sumia só quando o
+  texto tinha `{{ }}`.
+- Valores com zero à esquerda (`007`) viravam número em `<vars>`,
+  `<set value>` e `--var`.
+- Terminal: título de janela (`ESC]...BEL`), troca de charset (`ESC(B`),
+  movimento de cursor e apagar linha (`ESC[nD`, `ESC[K`) sujavam a saída.
+
+### Mudado
+
+- Dentro do `<wait>`, um bloco com `on_error="continue"` que falha não
+  estraga a tentativa, a não ser que seja o último.
+- "Plugin" passa a se chamar **adapter** em todo o projeto
+  (`BlockKind::Adapter`, PLAN e README).
+
+### Adicionado
+
+- `Engine::register_transport` para transportes de fora (adapters e
+  testes); tags registradas passam na validação.
+- `pongate_template::Context` (variáveis já convertidas) e limites de
+  combustível e de tamanho de saída nos templates.
+- `MockProtocol` no `pongate-testkit`: transporte programável que confere
+  o contrato do `Transport`.
+- Testes de propriedade (proptest) do parser, dos templates, do terminal e
+  um teste por modelo do engine; casos de borda; alvos de fuzzing em
+  `fuzz/`.
+- CI: job de cobertura (cargo-llvm-cov, mínimo de 78% das linhas) e job
+  com 10 mil casos de propriedade e fuzzing.
+- PLAN: desenho do rollback (`<transaction>`, confirmed-commit, `pongate
+  rollback`) e dos agents distribuídos.
+
 ## [0.8.0] - 2026-12-20
 
 ### Adicionado

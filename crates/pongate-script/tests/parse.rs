@@ -41,11 +41,11 @@ fn blocks_are_found_inside_if_and_for() {
 }
 
 #[test]
-fn unknown_tag_becomes_plugin_block() {
+fn unknown_tag_becomes_adapter_block() {
     let script = parse(r#"<zabbix:ack event="1"/>"#).unwrap();
     assert_eq!(
         script.blocks()[0].kind,
-        BlockKind::Plugin("zabbix:ack".to_owned())
+        BlockKind::Adapter("zabbix:ack".to_owned())
     );
 }
 

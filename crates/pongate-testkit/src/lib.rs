@@ -8,14 +8,18 @@
 //! - [`FakeSnmpAgent`]: agente SNMP v1/v2c local com uma MIB-2 pequena.
 //! - [`FakeTelnetServer`]: servidor Telnet local (negociação + login) que
 //!   atende como o emulador.
+//! - [`MockProtocol`]: transporte programável, sem rede, que registra tudo
+//!   e confere o contrato do `Transport` (para testar o engine).
 
 mod cisco;
+mod mock;
 mod netconf;
 mod snmp;
 mod ssh;
 mod telnet;
 
 pub use cisco::{CiscoOptions, FakeCisco};
+pub use mock::{Call, MockEvent, MockLog, MockProtocol, Reply};
 pub use netconf::NetconfOptions;
 pub use snmp::{FakeSnmpAgent, SnmpAgentOptions};
 pub use ssh::{FakeSshServer, SshServerOptions};

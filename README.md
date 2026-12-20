@@ -4,9 +4,9 @@ Automação de equipamentos de rede multi-fabricante, escrita em Rust.
 Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 **NETCONF** e **SNMP**, executa scripts customizados e usa a saída de cada
 comando como variável nos passos seguintes. Tem inventário com credenciais
-cifradas, API REST, agendamento por cron e um sistema de plugins.
+cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.8. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.9. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -30,7 +30,7 @@ cifradas, API REST, agendamento por cron e um sistema de plugins.
   equipamento como está: `|`, `>` e `<` não precisam de escape.
 - **Feito para rede.** Drivers por fabricante cuidam de prompt, paginação e
   modo enable/config (Cisco, Huawei, Juniper, MikroTik, Datacom...).
-- **Extensível.** Plugins WASM adicionam tags de script, filtros, protocolos,
+- **Extensível.** Adapters WASM adicionam tags de script, filtros, protocolos,
   hooks e rotas de API, sem recompilar o pongate.
 
 ## Exemplo
@@ -390,7 +390,7 @@ não abrir, o `run` avisa e roda mesmo assim, sem gravar.
 | `<wait>` | Pausa (`seconds`) ou repete os blocos de dentro até responderem, opcionalmente até a saída conter um texto (`until`) ou casar com uma regex (`regex`) |
 | `<log>` | Mensagem no histórico da execução |
 | `<rhai>` | Lógica livre na linguagem [Rhai](https://rhai.rs) |
-| `<plugin:tag>` | Qualquer outra tag é resolvida pelos plugins instalados |
+| `<adapter:tag>` | Qualquer outra tag é resolvida pelos adapters instalados |
 
 Atributos comuns a todo bloco: `as`, `device`/`group`, `timeout`,
 `on_error="fail|continue|retry(3)"` e `parse="regex|json|xml|textfsm:..."`.
@@ -402,10 +402,29 @@ A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
 indefinida no template é erro, para um nome digitado errado não virar um
 comando incompleto no equipamento.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e `<log>` em um
-> equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, tags de
-> plugin ou `device`/`group` são recusados com a linha exata antes de
-> qualquer conexão; esses recursos chegam nas fases 4 a 9.
+Regras que valem em qualquer script:
+
+- **Corpo cru:** tudo entre `<ssh>` e `</ssh>` vai como está, inclusive
+  `|`, `<`, `>`, `&`, aspas, XML e comentários `<!-- -->`. Só sai a
+  indentação comum às linhas (o maior prefixo igual de espaços/tabs) e as
+  linhas vazias das pontas; nenhum caractere do comando é cortado.
+- **Arquivo:** UTF-8, com ou sem BOM (o Bloco de Notas e o PowerShell
+  gravam com BOM), quebra de linha LF ou CRLF.
+- **Valores:** `120` vira número, `007` e `10.0.0.1` continuam texto
+  (zero à esquerda não some), em `<vars>`, `<set value>` e `--var`.
+  No template, `true`/`false` saem minúsculos (como o XML do NETCONF
+  espera) e um valor nulo sai vazio (`{% if x is none %}` testa).
+- **Saída do equipamento não vira template:** um `{{ }}` que veio dentro
+  de `x.raw` é inserido como texto no bloco seguinte.
+- **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`) uma
+  dentro da outra; um template que entra em laço gigante ou gera mais de
+  16 MiB para com erro, em vez de travar a execução.
+
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`,
+> `<snmp>`, `<set/>`, `<wait>` e `<log>` em um equipamento por vez. Scripts
+> com `<if>`, `<for>`, `<rhai>`, tags de adapter ainda não instalados ou
+> `device`/`group` são recusados com a linha exata antes de qualquer
+> conexão.
 
 ### Telnet: `<telnet>`
 
@@ -673,7 +692,9 @@ pongate run consulta.pg --host 10.0.0.1
 
 Dentro do `<wait>`, um bloco que falha (comando inválido, conexão
 recusada, timeout) não para o script: conta como tentativa e a sessão é
-reaberta na próxima. Todos os tempos aceitam fração e template
+reaberta na próxima. Um bloco com `on_error="continue"` que falha não
+estraga a tentativa, a não ser que seja o último (é a saída dele que o
+`<wait>` confere). Todos os tempos aceitam fração e template
 (`timeout="{{ vars.limite }}"`).
 
 ## Drivers de fabricante
@@ -725,7 +746,7 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate`](bins/pongate) | CLI: `validate`, `run`, `history`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
 Planejados: `pongate-scheduler`,
-`pongate-api`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
+`pongate-api`, `pongate-adapter-api`, `pongate-adapter-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
@@ -737,10 +758,14 @@ Planejados: `pongate-scheduler`,
 5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6) ✅
 6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
 7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
-8. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
-9. **API REST, daemon e cron**
-10. **Plugins WASM**
-11. **Parsing** com TextFSM, regex e JSON; `<rhai>`
+8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
+9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, extensíveis por adapters (v0.10)
+10. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
+11. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)
+12. **API REST, daemon e cron**
+13. **Agents distribuídos** em vários servidores, com atualização automática
+14. **Adapters WASM**
+15. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
 
@@ -771,6 +796,34 @@ MySQL e MongoDB reais. Os testes de SSH sobem um
 servidor SSH local que se comporta como um Cisco IOS (login, enable,
 `--More--`, modo de configuração, VLANs e erros), então nenhum teste
 precisa de equipamento real.
+
+### Como o motor de scripts é testado
+
+| Camada | O que é testado |
+| --- | --- |
+| Parser | Testes de propriedade com milhares de scripts gerados: um AST aleatório escrito como texto (indentação, CRLF, comentários, Unicode, `<`/`>`/`|` nos comandos) volta igual; qualquer texto dá script ou erro com linha e coluna válidas, nunca pânico. Mais os casos de borda um a um (BOM, aninhamento de 1 milhão de níveis, 200 mil blocos) |
+| Templates | Qualquer valor entra sem escape nem reinterpretação; laços gigantes e saídas enormes param com erro |
+| Engine | Transporte simulado (`MockProtocol` no `pongate-testkit`) que confere o contrato de cada sessão: variáveis entre SSH, NETCONF e SNMP, `on_error`, `retry(N)`, queda e reconexão, `<wait>` aninhado, erros de template, sessões sempre fechadas, 31 execuções simultâneas. Um teste por modelo compara o engine com um modelo independente em centenas de scripts aleatórios |
+| Terminal | Saída picotada em pedaços de 1 a 64 bytes (UTF-8 cortado no meio), paginação de vários fabricantes, cores e títulos ANSI, prompt mudando, conexão caindo no meio do comando |
+| Fuzzing | [`fuzz/`](fuzz) com `cargo-fuzz` para o parser e os templates |
+
+```bash
+# Propriedades com mais casos (o CI usa 10 mil)
+PROPTEST_CASES=10000 cargo test --release -p pongate-script --test properties
+
+# Cobertura (o CI publica o resumo e exige no mínimo 78% das linhas)
+cargo install cargo-llvm-cov
+cargo llvm-cov --workspace --summary-only
+
+# Fuzzing (Rust nightly)
+cargo install cargo-fuzz
+cd fuzz && cargo +nightly fuzz run parse_script -- -max_total_time=300
+```
+
+```powershell
+$env:PROPTEST_CASES = "10000"; cargo test --release -p pongate-script --test properties
+cargo llvm-cov --workspace --summary-only
+```
 
 ## Licença
 
