@@ -171,13 +171,15 @@ jobs:
           PROPTEST_CASES: "10000"
         run: cargo test --release -p pongate-script --test properties -p pongate-engine --test model
 
+      # O cargo-fuzz pré-compilado é musl e usaria esse alvo por padrão
+      # (o sanitizer não funciona com libc estática): o alvo vai explícito.
       - name: Fuzzing do parser (3 min)
         working-directory: fuzz
-        run: cargo fuzz run parse_script -- -max_total_time=180 -rss_limit_mb=2048
+        run: cargo fuzz run --target x86_64-unknown-linux-gnu parse_script -- -max_total_time=180 -rss_limit_mb=2048
 
       - name: Fuzzing dos templates (3 min)
         working-directory: fuzz
-        run: cargo fuzz run render_template -- -max_total_time=180 -rss_limit_mb=2048 -timeout=30
+        run: cargo fuzz run --target x86_64-unknown-linux-gnu render_template -- -max_total_time=180 -rss_limit_mb=2048 -timeout=30
 
       - name: Guardar entradas que quebraram
         if: failure()
