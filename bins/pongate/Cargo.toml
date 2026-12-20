@@ -22,6 +22,7 @@ pongate-core.workspace = true
 pongate-drivers.workspace = true
 pongate-engine.workspace = true
 pongate-inventory.workspace = true
+pongate-netconf.workspace = true
 pongate-script.workspace = true
 pongate-ssh.workspace = true
 pongate-telnet.workspace = true

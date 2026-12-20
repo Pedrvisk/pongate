@@ -2282,7 +2282,7 @@ dependencies = [
 
 [[package]]
 name = "pongate"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2291,6 +2291,7 @@ dependencies = [
  "pongate-drivers",
  "pongate-engine",
  "pongate-inventory",
+ "pongate-netconf",
  "pongate-script",
  "pongate-ssh",
  "pongate-store",
@@ -2306,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -2316,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-drivers"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "pongate-core",
  "pongate-testkit",
@@ -2330,10 +2331,11 @@ dependencies = [
 
 [[package]]
 name = "pongate-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "pongate-core",
  "pongate-drivers",
+ "pongate-netconf",
  "pongate-script",
  "pongate-ssh",
  "pongate-telnet",
@@ -2349,7 +2351,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-inventory"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -2365,8 +2367,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "pongate-netconf"
+version = "0.6.0"
+dependencies = [
+ "async-trait",
+ "pongate-core",
+ "pongate-ssh",
+ "pongate-testkit",
+ "quick-xml",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "pongate-script"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "insta",
  "serde",
@@ -2375,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-ssh"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2388,7 +2404,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-store"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2403,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-telnet"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2416,7 +2432,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-template"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "minijinja",
  "serde_json",
@@ -2425,9 +2441,10 @@ dependencies = [
 
 [[package]]
 name = "pongate-testkit"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rand 0.10.5",
+ "regex",
  "russh",
  "tokio",
 ]
@@ -2509,6 +2526,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

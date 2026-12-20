@@ -5,6 +5,30 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Adicionado
+
+- Transporte NETCONF (`pongate-netconf`) e blocos `<netconf>` nos
+  scripts. Roda sobre o subsistema SSH `netconf` (porta 830) com a mesma
+  credencial e verificação de chave do host do SSH; troca o `<hello>`, usa
+  o framing 1.1 (pedaços) quando o equipamento suporta e o 1.0
+  (`]]>]]>`) quando não.
+- Operações `get`, `get-config`, `edit-config`, `copy-config`,
+  `delete-config`, `lock`, `unlock`, `commit` (com `confirmed` e
+  `confirm_timeout`), `discard-changes`, `validate`, `capabilities` e RPC
+  livre. Filtro subtree no corpo ou XPath no atributo `filter`.
+- Resposta em `x.raw` (XML do `<rpc-reply>`) e em `x.structured` (JSON:
+  conteúdo de `<data>` ou `{"ok": true}`), usável em templates
+  (`{{ cfg.structured.interfaces.interface[0].name }}`) e no `<set/>`.
+  `<rpc-error>` com severidade `error` faz o bloco falhar.
+- `pongate run --netconf-port` (ou `--port netconf=830` no inventário).
+  `--timeout` vale como limite de cada RPC.
+- Exemplo `examples/netconf.pg`, com a saída da CLI usada no NETCONF.
+- Servidor NETCONF falso no `pongate-testkit` (subsistema do servidor SSH
+  falso, com `running`, `candidate`, `lock` e erros).
+- `SshClient` público no `pongate-ssh`, para outros protocolos sobre SSH.
+
 ## [0.5.0] - 2026-12-20
 
 ### Adicionado

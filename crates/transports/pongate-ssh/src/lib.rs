@@ -77,7 +77,6 @@ impl SshTransport {
     }
 
     async fn open(&self, target: &Target, credential: &Credential) -> Result<Connected> {
-        let addr = format!("{}:{}", target.host, target.port);
         let driver = self.drivers.get(&target.platform).ok_or_else(|| {
             Error::Other(format!(
                 "plataforma desconhecida `{}` (drivers disponíveis: {})",
@@ -85,39 +84,17 @@ impl SshTransport {
                 self.drivers.names().collect::<Vec<_>>().join(", ")
             ))
         })?;
-
-        let config = Arc::new(client::Config {
-            inactivity_timeout: None,
-            keepalive_interval: Some(Duration::from_secs(30)),
-            ..Default::default()
-        });
-        let handler = ClientHandler::new(
-            self.config.host_key.clone(),
-            target.host.clone(),
-            target.port,
-        );
-        let rejection = handler.rejection();
-        let mut handle = client::connect(config, (target.host.as_str(), target.port), handler)
-            .await
-            .map_err(|e| {
-                let reason = rejection
-                    .lock()
-                    .ok()
-                    .and_then(|r| r.clone())
-                    .unwrap_or_else(|| e.to_string());
-                Error::Connect {
-                    target: addr.clone(),
-                    reason,
-                }
-            })?;
-
-        let enable = authenticate(&mut handle, credential, &addr).await?;
-
+        let (client, enable) = SshClient::connect(&self.config, target, credential).await?;
+        let addr = client.addr.clone();
         let ssh_err = |e: russh::Error| Error::Connect {
             target: addr.clone(),
             reason: e.to_string(),
         };
-        let channel = handle.channel_open_session().await.map_err(ssh_err)?;
+        let channel = client
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(ssh_err)?;
         channel
             .request_pty(false, "vt100", 511, 24, 0, 0, &[])
             .await
@@ -128,7 +105,106 @@ impl SshTransport {
         cli.init(enable.as_ref(), self.config.connect_timeout)
             .await?;
         tracing::debug!(target = %addr, prompt = cli.prompt(), "sessão SSH pronta");
-        Ok(Connected { handle, cli })
+        Ok(Connected {
+            handle: client.handle,
+            cli,
+        })
+    }
+}
+
+/// Fluxo de bytes de um canal SSH (ex.: o subsistema `netconf`).
+pub type ChannelStream = russh::ChannelStream<client::Msg>;
+
+/// Conexão SSH já autenticada, sem canal aberto. Serve para outros
+/// transportes que rodam sobre SSH, como o NETCONF (subsistema `netconf`).
+pub struct SshClient {
+    handle: client::Handle<ClientHandler>,
+    addr: String,
+}
+
+impl SshClient {
+    /// Conecta, verifica a chave do host pela política da configuração e
+    /// autentica. Devolve também a senha de enable da credencial, se houver.
+    pub async fn connect(
+        config: &SshConfig,
+        target: &Target,
+        credential: &Credential,
+    ) -> Result<(Self, Option<Secret>)> {
+        let addr = format!("{}:{}", target.host, target.port);
+        let russh_config = Arc::new(client::Config {
+            inactivity_timeout: None,
+            keepalive_interval: Some(Duration::from_secs(30)),
+            ..Default::default()
+        });
+        let handler = ClientHandler::new(config.host_key.clone(), target.host.clone(), target.port);
+        let rejection = handler.rejection();
+        let mut handle =
+            client::connect(russh_config, (target.host.as_str(), target.port), handler)
+                .await
+                .map_err(|e| {
+                    let reason = rejection
+                        .lock()
+                        .ok()
+                        .and_then(|r| r.clone())
+                        .unwrap_or_else(|| e.to_string());
+                    Error::Connect {
+                        target: addr.clone(),
+                        reason,
+                    }
+                })?;
+        let enable = authenticate(&mut handle, credential, &addr).await?;
+        Ok((Self { handle, addr }, enable))
+    }
+
+    /// `host:porta` da conexão.
+    pub fn addr(&self) -> &str {
+        &self.addr
+    }
+
+    /// Abre um canal com o subsistema pedido (ex.: `netconf`) e devolve o
+    /// fluxo de bytes dele.
+    pub async fn open_subsystem(&self, name: &str) -> Result<ChannelStream> {
+        let ssh_err = |e: russh::Error| Error::Connect {
+            target: self.addr.clone(),
+            reason: e.to_string(),
+        };
+        let mut channel = self.handle.channel_open_session().await.map_err(ssh_err)?;
+        channel
+            .request_subsystem(true, name)
+            .await
+            .map_err(ssh_err)?;
+        // Espera o equipamento aceitar ou recusar antes de usar o canal.
+        loop {
+            match channel.wait().await {
+                Some(russh::ChannelMsg::Success) => break,
+                Some(russh::ChannelMsg::Failure) => {
+                    return Err(Error::Unsupported(format!(
+                        "o equipamento recusou o subsistema SSH `{name}`"
+                    )));
+                }
+                Some(
+                    russh::ChannelMsg::Eof
+                    | russh::ChannelMsg::Close
+                    | russh::ChannelMsg::ExitStatus { .. },
+                )
+                | None => {
+                    return Err(Error::Connect {
+                        target: self.addr.clone(),
+                        reason: format!("canal fechado ao pedir o subsistema `{name}`"),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(channel.into_stream())
+    }
+
+    /// Encerra a conexão.
+    pub async fn disconnect(&self) {
+        let _ = self
+            .handle
+            .disconnect(russh::Disconnect::ByApplication, "", "pt-BR")
+            .await;
     }
 }
 

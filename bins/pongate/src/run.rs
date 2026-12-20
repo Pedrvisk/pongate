@@ -11,6 +11,7 @@ use clap::{Args, ValueEnum};
 use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
+use pongate_netconf::NetconfConfig;
 use pongate_ssh::{HostKeyPolicy, SshConfig};
 use pongate_telnet::TelnetConfig;
 
@@ -46,6 +47,10 @@ pub struct RunArgs {
     #[arg(long)]
     telnet_port: Option<u16>,
 
+    /// Porta NETCONF (padrão 830 ou a do inventário)
+    #[arg(long)]
+    netconf_port: Option<u16>,
+
     /// Credencial do cofre, no lugar da do inventário ou de -u/senha
     #[arg(long, conflicts_with = "key")]
     credential: Option<String>,
@@ -74,7 +79,7 @@ pub struct RunArgs {
     #[arg(long = "var", value_name = "NOME=VALOR")]
     vars: Vec<String>,
 
-    /// Tempo máximo por comando, em segundos
+    /// Tempo máximo por comando (SSH/Telnet) ou por RPC (NETCONF), em segundos
     #[arg(long, default_value_t = 30)]
     timeout: u64,
 
@@ -172,7 +177,11 @@ fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
 
 /// Portas passadas na linha de comando vencem as do inventário.
 fn apply_ports(args: &RunArgs, device: &mut Device) {
-    for (protocol, port) in [("ssh", args.port), ("telnet", args.telnet_port)] {
+    for (protocol, port) in [
+        ("ssh", args.port),
+        ("telnet", args.telnet_port),
+        ("netconf", args.netconf_port),
+    ] {
         if let Some(port) = port {
             device.ports.insert(protocol.to_owned(), port);
         }
@@ -262,14 +271,19 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         credential,
         vars: parse_vars(&args.vars)?,
     };
+    let ssh = SshConfig {
+        connect_timeout: Duration::from_secs(args.connect_timeout),
+        command_timeout: Duration::from_secs(args.timeout),
+        host_key,
+    };
     let engine = Engine::new(
         Arc::new(drivers),
         EngineConfig {
-            ssh: SshConfig {
-                connect_timeout: Duration::from_secs(args.connect_timeout),
-                command_timeout: Duration::from_secs(args.timeout),
-                host_key,
+            netconf: NetconfConfig {
+                ssh: ssh.clone(),
+                rpc_timeout: Duration::from_secs(args.timeout),
             },
+            ssh,
             telnet: TelnetConfig {
                 connect_timeout: Duration::from_secs(args.connect_timeout),
                 command_timeout: Duration::from_secs(args.timeout),

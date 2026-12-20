@@ -29,6 +29,7 @@ fn engine() -> Engine {
                 command_timeout: Duration::from_secs(10),
                 ..TelnetConfig::default()
             },
+            ..EngineConfig::default()
         },
     )
 }

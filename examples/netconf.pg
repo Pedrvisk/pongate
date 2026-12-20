@@ -1,0 +1,32 @@
+<!--
+  Muda a descrição de uma interface por NETCONF (candidate + commit) usando
+  o modelo lido pela CLI, e confere o resultado na configuração em JSON.
+
+  pongate run examples/netconf.pg --device r1 --var iface=GigabitEthernet2
+-->
+<vars>
+  iface = GigabitEthernet1
+</vars>
+
+<ssh as="ver">show version</ssh>
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
+
+<netconf op="lock" target="candidate" />
+
+<netconf op="edit-config" target="candidate">
+  <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+    <interface>
+      <name>{{ iface }}</name>
+      <description>gerenciado pelo pongate ({{ model | escape }})</description>
+    </interface>
+  </interfaces>
+</netconf>
+
+<netconf op="commit" />
+<netconf op="unlock" target="candidate" />
+
+<netconf op="get-config" as="cfg">
+  <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces"/>
+</netconf>
+
+<log>{{ device.name }}: {{ cfg.structured.interfaces.interface | length }} interfaces; hostname {{ cfg.structured.system.hostname }}</log>

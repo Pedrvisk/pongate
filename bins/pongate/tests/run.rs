@@ -164,3 +164,56 @@ async fn ssh_and_telnet_in_the_same_script() {
     );
     assert!(telnet.commands().contains(&"vlan 130".to_owned()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn netconf_example_against_fake_server() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let port = server.port.to_string();
+    let script = example("netconf.pg");
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port,
+                "--netconf-port",
+                &port,
+                "--name",
+                "r1",
+                "--platform",
+                "cisco_ios",
+                "-u",
+                "admin",
+                "--host-key",
+                "accept-any",
+                "--var",
+                "iface=GigabitEthernet2",
+                "--json",
+            ])
+            .env("PONGATE_PASSWORD", "cisco")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let ifaces = report["vars"]["cfg"]["structured"]["interfaces"]["interface"]
+        .as_array()
+        .unwrap();
+    assert!(ifaces.iter().any(|i| i["name"] == "GigabitEthernet2"
+        && i["description"] == "gerenciado pelo pongate (WS-C3850-24T)"));
+    assert!(stderr.contains("r1: 2 interfaces; hostname R1"), "{stderr}");
+}

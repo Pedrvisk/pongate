@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 rand = { version = "0.10", features = ["thread_rng"] }
+regex.workspace = true
 russh.workspace = true
 tokio.workspace = true
 

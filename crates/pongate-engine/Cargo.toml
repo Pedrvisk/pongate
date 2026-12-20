@@ -8,14 +8,16 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["ssh", "telnet"]
+default = ["ssh", "telnet", "netconf"]
 ssh = ["dep:pongate-ssh"]
 telnet = ["dep:pongate-telnet"]
+netconf = ["dep:pongate-netconf"]
 
 [dependencies]
 pongate-core.workspace = true
 pongate-drivers.workspace = true
 pongate-script.workspace = true
+pongate-netconf = { workspace = true, optional = true }
 pongate-ssh = { workspace = true, optional = true }
 pongate-telnet = { workspace = true, optional = true }
 pongate-template.workspace = true

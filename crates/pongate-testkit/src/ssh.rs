@@ -8,7 +8,8 @@ use russh::{Channel, ChannelId, MethodKind, MethodSet};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-use crate::{CiscoOptions, FakeCisco};
+use crate::netconf::{FakeNetconf, NetconfState};
+use crate::{CiscoOptions, FakeCisco, NetconfOptions};
 
 /// Opções do servidor SSH falso.
 #[derive(Debug, Clone)]
@@ -20,6 +21,8 @@ pub struct SshServerOptions {
     /// Chave pública aceita para login por chave.
     pub authorized_key: Option<PublicKey>,
     pub cisco: CiscoOptions,
+    /// Atende o subsistema `netconf`. `None` recusa o subsistema.
+    pub netconf: Option<NetconfOptions>,
 }
 
 impl Default for SshServerOptions {
@@ -30,6 +33,7 @@ impl Default for SshServerOptions {
             keyboard_interactive_only: false,
             authorized_key: None,
             cisco: CiscoOptions::default(),
+            netconf: Some(NetconfOptions::default()),
         }
     }
 }
@@ -40,6 +44,7 @@ pub struct FakeSshServer {
     pub port: u16,
     pub host_key: PublicKey,
     commands: Arc<Mutex<Vec<String>>>,
+    netconf: Option<Arc<Mutex<NetconfState>>>,
     task: JoinHandle<()>,
 }
 
@@ -60,6 +65,11 @@ impl FakeSshServer {
         let port = listener.local_addr()?.port();
         let commands: Arc<Mutex<Vec<String>>> = Arc::default();
         let shared = Arc::clone(&commands);
+        let netconf = opts
+            .netconf
+            .clone()
+            .map(|o| Arc::new(Mutex::new(NetconfState::new(o))));
+        let netconf_shared = netconf.clone();
         let opts = Arc::new(opts);
 
         let task = tokio::spawn(async move {
@@ -68,6 +78,8 @@ impl FakeSshServer {
                     opts: Arc::clone(&opts),
                     device: None,
                     commands: Arc::clone(&shared),
+                    netconf_state: netconf_shared.clone(),
+                    netconf: None,
                 };
                 let config = Arc::clone(&config);
                 tokio::spawn(async move {
@@ -82,8 +94,18 @@ impl FakeSshServer {
             port,
             host_key,
             commands,
+            netconf,
             task,
         })
+    }
+
+    /// Operações NETCONF recebidas (`get-config`, `edit-config` ...), em
+    /// todas as sessões.
+    pub fn netconf_rpcs(&self) -> Vec<String> {
+        self.netconf
+            .as_ref()
+            .and_then(|n| n.lock().ok().map(|s| s.rpcs.clone()))
+            .unwrap_or_default()
     }
 
     /// Todos os comandos que o equipamento recebeu, em todas as sessões.
@@ -102,6 +124,8 @@ struct Handler {
     opts: Arc<SshServerOptions>,
     device: Option<FakeCisco>,
     commands: Arc<Mutex<Vec<String>>>,
+    netconf_state: Option<Arc<Mutex<NetconfState>>>,
+    netconf: Option<FakeNetconf>,
 }
 
 impl Handler {
@@ -208,6 +232,24 @@ impl russh::server::Handler for Handler {
         Ok(())
     }
 
+    async fn subsystem_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        match (&self.netconf_state, name) {
+            (Some(state), "netconf") => {
+                session.channel_success(channel)?;
+                let netconf = FakeNetconf::new(Arc::clone(state));
+                session.data(channel, netconf.hello())?;
+                self.netconf = Some(netconf);
+            }
+            _ => session.channel_failure(channel)?,
+        }
+        Ok(())
+    }
+
     async fn shell_request(
         &mut self,
         channel: ChannelId,
@@ -226,6 +268,13 @@ impl russh::server::Handler for Handler {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if let Some(netconf) = self.netconf.as_mut() {
+            let out = netconf.feed(data);
+            if !out.is_empty() {
+                session.data(channel, out)?;
+            }
+            return Ok(());
+        }
         if let Some(device) = self.device.as_mut() {
             let out = device.feed(data);
             if !out.is_empty() {

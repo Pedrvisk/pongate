@@ -6,13 +6,14 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** v0.5. Scripts com blocos `<ssh>` e `<telnet>` já rodam de ponta
-> a ponta em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
-> `generic`), com variáveis, modo de configuração e paginação automática, e
-> a saída de um protocolo pode ser usada no outro. Equipamentos, grupos e
+> **Status:** v0.6. Scripts com blocos `<ssh>`, `<telnet>` e `<netconf>` já
+> rodam de ponta a ponta: CLI em equipamentos Cisco IOS/IOS-XE (ou qualquer
+> CLI com o driver `generic`), com variáveis, modo de configuração e
+> paginação automática, e NETCONF com a resposta convertida para JSON. A
+> saída de um protocolo pode ser usada no outro. Equipamentos, grupos e
 > credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
-> MySQL/MariaDB ou MongoDB. NETCONF, SNMP, histórico de execuções,
-> execução paralela e API chegam nas próximas versões. Veja o
+> MySQL/MariaDB ou MongoDB. SNMP, histórico de execuções, execução
+> paralela e API chegam nas próximas versões. Veja o
 > [roadmap](#roadmap).
 
 ## Por que
@@ -199,10 +200,11 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--platform` | Driver de fabricante; `pongate drivers` lista os disponíveis (padrão `generic`) |
 | `--port` | Porta SSH (padrão 22 ou a do cadastro) |
 | `--telnet-port` | Porta Telnet (padrão 23 ou a do cadastro) |
+| `--netconf-port` | Porta NETCONF (padrão 830 ou a do cadastro) |
 | `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
 | `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
-| `--timeout`, `--connect-timeout` | Limites em segundos por comando (30) e para conectar e fazer login (15), no SSH e no Telnet |
+| `--timeout`, `--connect-timeout` | Limites em segundos por comando ou RPC (30) e para conectar e fazer login (15), no SSH, Telnet e NETCONF |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
 | `--json` | Relatório completo em JSON no stdout |
 
@@ -280,7 +282,7 @@ Binários prontos para Linux, macOS e Windows saem em cada
 | Tag | O que faz |
 | --- | --- |
 | `<ssh>` / `<telnet>` | Envia comandos de CLI, um por linha. Atributos: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
-| `<netconf>` | Operação NETCONF (`op="get-config"`, `edit-config`, `get`, RPC livre) com o XML no corpo |
+| `<netconf>` | Operação NETCONF (`op="get-config"`, `edit-config`, `commit`, `lock` ... ou RPC livre) com o XML no corpo; resposta em JSON |
 | `<snmp>` | `op="get"`, `walk`, `set` com os OIDs no corpo |
 | `<vars>` | Variáveis do script, uma por linha: `nome = valor` |
 | `<set/>` | Cria variável a partir de outra: `from`, `regex`, `value` |
@@ -301,7 +303,7 @@ A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
 indefinida no template é erro, para um nome digitado errado não virar um
 comando incompleto no equipamento.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<set/>`, `<wait>` e `<log>` em um
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`, `<set/>`, `<wait>` e `<log>` em um
 > equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, outros
 > protocolos ou `device`/`group` são recusados com a linha exata antes de
 > qualquer conexão; esses recursos chegam nas fases 4 a 9.
@@ -359,6 +361,92 @@ pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin
 > O Telnet não cifra nada: usuário, senha e comandos passam em texto puro
 > pela rede. Use só em rede de gerência isolada e prefira SSH sempre que o
 > equipamento suportar.
+
+### NETCONF: `<netconf>`
+
+O NETCONF roda sobre SSH (subsistema `netconf`, porta 830) com a mesma
+credencial e a mesma verificação de chave do host do `<ssh>`. O pongate
+troca o `<hello>`, usa o framing do NETCONF 1.1 quando o equipamento
+suporta (e o 1.0 quando não), e cada bloco vira um `<rpc>`. A resposta
+fica em dois formatos:
+
+- `x.raw`: o `<rpc-reply>` em XML, como o equipamento mandou;
+- `x.structured`: a resposta em JSON. No `get` e no `get-config` é o
+  conteúdo de `<data>`; nas operações que só confirmam, `{"ok": true}`.
+
+Um `<rpc-error>` com severidade `error` faz o bloco falhar (com
+`on_error="continue"` o erro fica em `x.error`); avisos são ignorados.
+
+```xml
+<!-- examples/netconf.pg -->
+<ssh as="ver">show version</ssh>
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
+
+<netconf op="lock" target="candidate" />
+<netconf op="edit-config" target="candidate">
+  <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+    <interface>
+      <name>{{ iface }}</name>
+      <description>gerenciado pelo pongate ({{ model | escape }})</description>
+    </interface>
+  </interfaces>
+</netconf>
+<netconf op="commit" />
+<netconf op="unlock" target="candidate" />
+
+<netconf op="get-config" as="cfg">
+  <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces"/>
+</netconf>
+
+<!-- O JSON da resposta direto no template e no <set/> -->
+<set var="hostname" from="cfg.structured.system.hostname" />
+<ssh mode="config">
+  interface {{ cfg.structured.interfaces.interface[0].name }}
+   shutdown
+</ssh>
+```
+
+| `op` | Corpo do bloco | Atributos |
+| --- | --- | --- |
+| `get` | filtro subtree (opcional) | `filter="xpath"` |
+| `get-config` | filtro subtree (opcional) | `source` (padrão `running`), `filter` |
+| `edit-config` | a configuração (com ou sem `<config>`) | `target` (padrão `running`), `default_operation`, `test_option`, `error_option` |
+| `copy-config` | - | `source` (padrão `running`), `target` (padrão `startup`) |
+| `delete-config` | - | `target` (padrão `startup`) |
+| `lock` / `unlock` | - | `target` (padrão `running`) |
+| `commit` | - | `confirmed="true"`, `confirm_timeout` (segundos) |
+| `discard-changes` | - | - |
+| `validate` | - | `source` (padrão `candidate`) |
+| `capabilities` | - | não manda nada: devolve `session_id` e as capabilities do `<hello>` |
+| `rpc` (padrão sem `op`) | a operação em XML, como vai dentro de `<rpc>` | - |
+
+Como o XML vira JSON: o prefixo de namespace sai do nome (`nc:data` vira
+`data`), elemento só com texto vira string (valores não viram número, para
+não perder zeros à esquerda), elemento vazio vira `null`, nomes repetidos
+viram lista e atributos aparecem como `"@nome"`. Variáveis colocadas dentro
+do XML devem passar pelo filtro `escape` quando puderem ter `&`, `<` ou `>`.
+
+**Linux / macOS:**
+
+```bash
+pongate device add r1 --host 10.0.0.1 --platform cisco_ios --credential noc --port netconf=830
+pongate run examples/netconf.pg --device r1 --var iface=GigabitEthernet2
+
+# Sem cadastro
+export PONGATE_PASSWORD='minha-senha'
+pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --netconf-port 830
+```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate device add r1 --host 10.0.0.1 --platform cisco_ios --credential noc --port netconf=830
+pongate run examples/netconf.pg --device r1 --var iface=GigabitEthernet2
+
+# Sem cadastro
+$env:PONGATE_PASSWORD = 'minha-senha'
+pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --netconf-port 830
+```
 
 ### Esperando um retorno: `<wait>`
 
@@ -431,16 +519,16 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-template`](crates/pongate-template) | Interpolação `{{ var }}` com filtros |
 | [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
 | [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
+| [`pongate-netconf`](crates/transports/pongate-netconf) | Transporte NETCONF sobre SSH (framing 1.0 e 1.1, operações do RFC 6241, XML para JSON) |
 | [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
 | [`pongate-store`](crates/pongate-store) | Trait `Store` e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
-| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso e servidores SSH e Telnet locais para os testes (não publicado) |
+| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF locais para os testes (não publicado) |
 | [`pongate`](bins/pongate) | CLI: `validate`, `run`, `drivers`, `device`, `group`, `credential`, `vault`, `inventory` e `databases` |
 
 Planejados: `pongate-scheduler`,
-`pongate-api`, os transportes `pongate-netconf` e
-`pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
+`pongate-api`, o transporte `pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
@@ -449,7 +537,7 @@ Planejados: `pongate-scheduler`,
 2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
 3. **Inventário e cofre** de credenciais (SQLite, PostgreSQL, MySQL, MongoDB) ✅
 4. **Telnet** com a mesma CLI do SSH e uso cruzado entre protocolos (v0.5) ✅
-5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6)
+5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6) ✅
 6. **SNMP** v1/v2c com `get`, `walk` e `set` (v0.7)
 7. **Histórico de execuções** no banco e `pongate history` (v0.8)
 8. **Engine paralelo** com `if`/`for` e mais drivers (Huawei, Juniper, MikroTik)

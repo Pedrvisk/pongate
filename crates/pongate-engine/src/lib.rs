@@ -6,7 +6,7 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<telnet>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
+//! `<ssh>`, `<telnet>`, `<netconf>`, `<set/>`, `<wait>` e `<log>`. `<if>`, `<for>`, `<rhai>` e os outros
 //! protocolos chegam nas próximas fases do roadmap; scripts que usam esses
 //! recursos são recusados antes de qualquer conexão.
 
@@ -38,6 +38,8 @@ pub struct EngineConfig {
     pub ssh: pongate_ssh::SshConfig,
     #[cfg(feature = "telnet")]
     pub telnet: pongate_telnet::TelnetConfig,
+    #[cfg(feature = "netconf")]
+    pub netconf: pongate_netconf::NetconfConfig,
 }
 
 /// O que rodar e onde.
@@ -211,6 +213,10 @@ impl Engine {
                 self.config.ssh.clone(),
                 Arc::clone(&self.drivers),
             ))),
+            #[cfg(feature = "netconf")]
+            BlockKind::Netconf => Some(Box::new(pongate_netconf::NetconfTransport::new(
+                self.config.netconf.clone(),
+            ))),
             #[cfg(feature = "telnet")]
             BlockKind::Telnet => Some(Box::new(pongate_telnet::TelnetTransport::new(
                 self.config.telnet.clone(),
@@ -227,6 +233,7 @@ fn supported(kind: &BlockKind) -> bool {
     match kind {
         BlockKind::Ssh => cfg!(feature = "ssh"),
         BlockKind::Telnet => cfg!(feature = "telnet"),
+        BlockKind::Netconf => cfg!(feature = "netconf"),
         _ => false,
     }
 }
