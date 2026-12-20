@@ -88,11 +88,11 @@ comandos com `<`, `>` ou `|` não quebram o parser.
 show version
 </ssh>
 
-<set var="modelo" from="ver" regex="Model number\s*:\s*(\S+)" />
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
 
 <ssh as="cfg" mode="config">
 vlan {{ vlan }}
- name CLIENTE_{{ device.name | upper }}
+ name CUSTOMER_{{ device.name | upper }}
 </ssh>
 
 <netconf op="get-config" source="running" as="ifaces">
@@ -105,7 +105,7 @@ vlan {{ vlan }}
 1.3.6.1.2.1.1.3.0
 </snmp>
 
-<if cond="modelo starts_with 'WS-C3850'">
+<if cond="model starts_with 'WS-C3850'">
   <ssh>write memory</ssh>
 </if>
 
@@ -113,7 +113,7 @@ vlan {{ vlan }}
   <ssh>show interface {{ i.name }}</ssh>
 </for>
 
-<log>{{ device.name }}: {{ modelo }}, uptime {{ uptime.value }}</log>
+<log>{{ device.name }}: {{ model }}, uptime {{ uptime.value }}</log>
 ```
 
 Atributos comuns em todo bloco: `as` (nome da variável de saída),
@@ -186,7 +186,7 @@ Ideia: o núcleo só sabe executar blocos e falar com o `Registry`. Tudo que é
 | **Transporte** | um protocolo novo (gNMI, RESTCONF, API proprietária) |
 | **Driver de fabricante** | `platform: datacom_dmos` |
 | **Filtro/função de template** | `{{ ver.raw \| parse_huawei_version }}` |
-| **Parser** | `parse="meuplugin:interfaces"` |
+| **Parser** | `parse="myplugin:interfaces"` |
 | **Hook de execução** | `before_run`, `after_block`, `on_error` (ex.: notificar Telegram) |
 | **Rotas de API** | `/api/v1/plugins/backup/...` |
 | **Modelos/dados próprios** | tabelas com prefixo do plugin, migrations do plugin |
@@ -224,7 +224,7 @@ filters = ["zbx_severity"]
 hooks = ["on_error"]
 
 [permissions]
-net = ["zabbix.empresa.local:443"]
+net = ["zabbix.example.local:443"]
 secrets = ["zabbix_token"]
 
 [config]
@@ -278,5 +278,8 @@ url = { type = "string", required = true }
 ## 11. Regras do repositório
 
 - Todo commit com autor `Pedrvisk <pedrobrbrpedro@gmail.com>`.
+- Idioma: variáveis, funções, tipos, nomes de crates, tags e atributos de
+  script em **inglês**. Comentários no código, `README.md` e mensagens de
+  commit em **português**.
 - `agents.md` é local e está no `.gitignore`.
 - `cargo fmt` e `cargo clippy -D warnings` limpos antes de commitar.
