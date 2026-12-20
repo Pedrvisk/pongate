@@ -1,0 +1,133 @@
+---
+source: crates/pongate-script/tests/parse.rs
+expression: script
+---
+Script {
+    nodes: [
+        Vars {
+            line: 2,
+            vars: [
+                (
+                    "vlan",
+                    "120",
+                ),
+                (
+                    "description",
+                    "CUSTOMER_{{ device.name | upper }}",
+                ),
+            ],
+        },
+        Block(
+            Block {
+                kind: Ssh,
+                attrs: {
+                    "as": "ver",
+                },
+                body: "show version | include Model",
+                line: 8,
+            },
+        ),
+        Set(
+            SetNode {
+                var: "model",
+                attrs: {
+                    "from": "ver",
+                    "regex": "Model number\\s*:\\s*(\\S+)",
+                },
+                line: 12,
+            },
+        ),
+        Block(
+            Block {
+                kind: Ssh,
+                attrs: {
+                    "as": "cfg",
+                    "mode": "config",
+                    "on_error": "continue",
+                },
+                body: "vlan {{ vlan }}\n name {{ description }}",
+                line: 14,
+            },
+        ),
+        Block(
+            Block {
+                kind: Netconf,
+                attrs: {
+                    "as": "ifaces",
+                    "op": "get-config",
+                    "source": "running",
+                },
+                body: "<filter type=\"subtree\">\n  <interfaces xmlns=\"urn:ietf:params:xml:ns:yang:ietf-interfaces\"/>\n</filter>",
+                line: 19,
+            },
+        ),
+        Block(
+            Block {
+                kind: Snmp,
+                attrs: {
+                    "as": "uptime",
+                    "op": "get",
+                },
+                body: "1.3.6.1.2.1.1.3.0",
+                line: 25,
+            },
+        ),
+        If(
+            IfNode {
+                cond: "model starts_with 'WS-C3850'",
+                then: [
+                    Block(
+                        Block {
+                            kind: Ssh,
+                            attrs: {},
+                            body: "write memory",
+                            line: 28,
+                        },
+                    ),
+                ],
+                otherwise: [
+                    Log {
+                        line: 30,
+                        message: "{{ device.name }}: modelo {{ model }} não precisa salvar",
+                    },
+                ],
+                line: 27,
+            },
+        ),
+        For(
+            ForNode {
+                item: "i",
+                iter: "ifaces.structured.interfaces.interface",
+                body: [
+                    Block(
+                        Block {
+                            kind: Ssh,
+                            attrs: {
+                                "as": "iface",
+                            },
+                            body: "show interface {{ i.name }}",
+                            line: 34,
+                        },
+                    ),
+                ],
+                line: 33,
+            },
+        ),
+        Block(
+            Block {
+                kind: Plugin(
+                    "zabbix:ack",
+                ),
+                attrs: {
+                    "event": "{{ vars.event_id }}",
+                },
+                body: "",
+                line: 37,
+            },
+        ),
+        Rhai {
+            line: 39,
+            code: "let up = uptime.structured.value / 100;\nlog(`uptime em segundos: ${up}`);",
+        },
+    ],
+}

@@ -1,0 +1,89 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Secret;
+
+/// Equipamento cadastrado no inventário.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub name: String,
+    pub host: String,
+    /// Driver de fabricante, ex.: `cisco_ios`, `huawei_vrp`, `generic`.
+    #[serde(default = "default_platform")]
+    pub platform: String,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Variáveis livres do equipamento, acessíveis no script como `device.*`.
+    #[serde(default)]
+    pub vars: BTreeMap<String, serde_json::Value>,
+}
+
+fn default_platform() -> String {
+    "generic".to_owned()
+}
+
+/// Endereço resolvido para uma conexão específica (host + porta do protocolo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub host: String,
+    pub port: u16,
+    pub platform: String,
+}
+
+impl Target {
+    pub fn from_device(device: &Device, port: u16) -> Self {
+        Self {
+            host: device.host.clone(),
+            port,
+            platform: device.platform.clone(),
+        }
+    }
+}
+
+/// Credencial usada para autenticar em um equipamento.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Credential {
+    pub name: String,
+    pub kind: CredentialKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CredentialKind {
+    /// Usuário e senha (SSH, Telnet, NETCONF). `enable` é a senha de modo
+    /// privilegiado, quando o equipamento pede.
+    Password {
+        username: String,
+        password: Secret,
+        #[serde(default)]
+        enable: Option<Secret>,
+    },
+    /// Chave privada SSH em formato OpenSSH.
+    Key {
+        username: String,
+        private_key: Secret,
+        #[serde(default)]
+        passphrase: Option<Secret>,
+    },
+    /// SNMP v1/v2c.
+    SnmpCommunity { community: Secret },
+    /// SNMP v3 (USM).
+    SnmpV3 {
+        username: String,
+        #[serde(default)]
+        auth: Option<SnmpV3Auth>,
+        #[serde(default)]
+        privacy: Option<SnmpV3Auth>,
+    },
+}
+
+/// Algoritmo e senha de autenticação ou privacidade do SNMP v3.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnmpV3Auth {
+    /// Ex.: `sha256`, `aes128`.
+    pub protocol: String,
+    pub password: Secret,
+}

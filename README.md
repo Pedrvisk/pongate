@@ -19,7 +19,20 @@ Veja o [PLAN.md](PLAN.md) para a arquitetura completa e o roadmap.
 
 ## Status
 
-Em planejamento. Ainda não há código.
+Fase 1 (fundação): workspace, `pongate-core` e o parser de scripts. Ainda não
+conecta em equipamentos.
+
+```sh
+cargo run -p pongate -- validate examples/vlan.pg
+cargo run -p pongate -- validate examples/vlan.pg --tree
+```
+
+## Estrutura
+
+- `crates/pongate-core`: tipos de domínio, erros, `Secret` e a trait `Transport`.
+- `crates/pongate-script`: parser e AST dos scripts `.pg`.
+- `bins/pongate`: CLI.
+- `examples/`: scripts de exemplo.
 
 ## Licença
 
