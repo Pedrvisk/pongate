@@ -1,0 +1,18 @@
+[package]
+name = "pongate-script"
+description = "Parser e AST dos scripts .pg do pongate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,131 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+/// Atributos de uma tag, em ordem alfabética (deixa a saída determinística).
+pub type Attrs = BTreeMap<String, String>;
+
+/// Script inteiro, já analisado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Script {
+    pub nodes: Vec<Node>,
+}
+
+impl Script {
+    /// Percorre todos os blocos de protocolo, inclusive os que estão dentro
+    /// de `<if>` e `<for>`. Útil para validar tags de plugin, por exemplo.
+    pub fn blocks(&self) -> Vec<&Block> {
+        fn walk<'a>(nodes: &'a [Node], out: &mut Vec<&'a Block>) {
+            for node in nodes {
+                match node {
+                    Node::Block(b) => out.push(b),
+                    Node::If(n) => {
+                        walk(&n.then, out);
+                        walk(&n.otherwise, out);
+                    }
+                    Node::For(n) => walk(&n.body, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.nodes, &mut out);
+        out
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "node", rename_all = "snake_case")]
+pub enum Node {
+    /// Bloco de protocolo: `<ssh>`, `<netconf>`, `<zabbix:ack>` ...
+    Block(Block),
+    /// `<vars>` com linhas `chave = valor`.
+    Vars {
+        line: usize,
+        vars: Vec<(String, String)>,
+    },
+    /// `<set var="x" from="y" regex="..."/>`
+    Set(SetNode),
+    /// `<if cond="..."> ... <else/> ... </if>`
+    If(IfNode),
+    /// `<for item="i" in="lista"> ... </for>`
+    For(ForNode),
+    /// `<log>texto com {{ variaveis }}</log>`
+    Log { line: usize, message: String },
+    /// `<rhai>codigo</rhai>` executado no interpretador Rhai.
+    Rhai { line: usize, code: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub attrs: Attrs,
+    /// Conteúdo sem a indentação comum e sem linhas vazias nas pontas.
+    pub body: String,
+    /// Linha (começando em 1) onde a tag abre.
+    pub line: usize,
+}
+
+impl Block {
+    /// Nome da variável que recebe a saída (`as="..."`), se houver.
+    pub fn output_var(&self) -> Option<&str> {
+        self.attrs.get("as").map(String::as_str)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    Ssh,
+    Telnet,
+    Netconf,
+    Snmp,
+    /// Qualquer outra tag é tratada como bloco de plugin. Se existe um plugin
+    /// com esse nome é verificado depois, na validação contra o registry.
+    Plugin(String),
+}
+
+impl BlockKind {
+    pub fn from_tag(name: &str) -> Self {
+        match name {
+            "ssh" => Self::Ssh,
+            "telnet" => Self::Telnet,
+            "netconf" => Self::Netconf,
+            "snmp" => Self::Snmp,
+            other => Self::Plugin(other.to_owned()),
+        }
+    }
+
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Telnet => "telnet",
+            Self::Netconf => "netconf",
+            Self::Snmp => "snmp",
+            Self::Plugin(name) => name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SetNode {
+    pub var: String,
+    pub attrs: Attrs,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IfNode {
+    pub cond: String,
+    pub then: Vec<Node>,
+    pub otherwise: Vec<Node>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ForNode {
+    pub item: String,
+    pub iter: String,
+    pub body: Vec<Node>,
+    pub line: usize,
+}
