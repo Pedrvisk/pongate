@@ -1,0 +1,26 @@
+# Cisco IOS e IOS-XE.
+name = "cisco_ios"
+description = "Cisco IOS / IOS-XE"
+
+# R1>, R1#, R1(config)#, R1(config-if)# ...
+prompt = '^(?P<host>[\w.\-@/:+]{1,63})(?:\([\w.\-@/:+ ]{1,40}\))?[>#]\s*$'
+privileged_prompt = '#\s*$'
+config_prompt = '\(config[^)]*\)#\s*$'
+
+# Paginação: " --More-- " no fim da tela; espaço mostra a próxima página.
+pager = '-+\s*More\s*-+'
+pager_continue = " "
+disable_paging = ["terminal length 0", "terminal width 511"]
+
+config_enter = ["configure terminal"]
+config_exit = ["end"]
+
+# Linhas de erro que fazem o bloco falhar.
+errors = [
+  '^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command|Unknown command|Bad mask|Access denied|Error)',
+  '^\s*%\s*\S.*\bnot (?:found|supported|allowed)\b',
+]
+
+[enable]
+command = "enable"
+password_prompt = '(?i)password:\s*$'

@@ -29,6 +29,10 @@ pub trait Transport: Send {
     /// Nome do protocolo, igual ao nome da tag no script (`ssh`, `netconf` ...).
     fn name(&self) -> &str;
 
+    /// Porta usada quando o equipamento não define outra (22 no SSH, 830
+    /// no NETCONF ...).
+    fn default_port(&self) -> u16;
+
     async fn connect(&mut self, target: &Target, credential: &Credential) -> Result<()>;
 
     async fn execute(&mut self, request: &BlockRequest, vars: &Vars) -> Result<Output>;

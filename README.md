@@ -6,8 +6,10 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de plugins.
 
-> **Status:** fase 1 (fundação). O parser de scripts e a CLI `validate` já
-> funcionam; as conexões com equipamentos chegam nas próximas fases. Veja o
+> **Status:** fase 2. Scripts com blocos `<ssh>` já rodam de ponta a ponta
+> em equipamentos Cisco IOS/IOS-XE (ou qualquer CLI com o driver
+> `generic`), com variáveis, modo de configuração e paginação automática.
+> NETCONF, SNMP, Telnet, inventário e API chegam nas próximas fases. Veja o
 > [roadmap](PLAN.md#10-roadmap).
 
 ## Por que
@@ -76,6 +78,50 @@ cargo run -p pongate -- validate examples/vlan.pg
 cargo run -p pongate -- validate examples/vlan.pg --tree   # mostra a árvore do script
 ```
 
+### Rodando um script em um Cisco
+
+```bash
+export PONGATE_PASSWORD='senha'
+export PONGATE_ENABLE_PASSWORD='senha-enable'   # opcional
+
+pongate run examples/cisco_vlan.pg \
+  --host 10.0.0.1 --name sw01 --platform cisco_ios \
+  -u admin --var vlan=120
+```
+
+```text
+    [8] description = "CUSTOMER_SW01"
+==> [13] <ssh as="ver">
+    Cisco IOS XE Software, Version 16.12.04
+    ...
+    Model number                    : WS-C3850-24T
+    ok em 210 ms
+    [17] model = "WS-C3850-24T"
+==> [19] <ssh as="cfg">
+    ok em 95 ms
+==> [24] <ssh as="vlans">
+    VLAN Name                             Status    Ports
+    ...
+    120  CUSTOMER_SW01                    active
+    ok em 60 ms
+--- [26] sw01 (WS-C3850-24T): VLAN 120 criada
+```
+
+Com `--json` o relatório completo (saída de cada bloco e todas as
+variáveis) vai para o stdout. O código de saída é diferente de zero se algum
+bloco falhar.
+
+| Opção | Para quê |
+| --- | --- |
+| `--platform` | Driver de fabricante (`pongate drivers` lista os disponíveis) |
+| `-u`, `PONGATE_PASSWORD`, `PONGATE_ENABLE_PASSWORD` | Usuário, senha e senha de enable (prefira as variáveis de ambiente) |
+| `--key arquivo` | Login por chave privada (OpenSSH ou PuTTY), com `PONGATE_KEY_PASSPHRASE` |
+| `--var nome=valor` | Variável do script; vence o valor do `<vars>` |
+| `--host-key` | `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
+| `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
+| `--timeout`, `--connect-timeout` | Limites em segundos por comando e para conectar |
+| `--drivers-dir` | Diretório com drivers próprios em TOML |
+
 Binários prontos para Linux, macOS e Windows saem em cada
 [GitHub Release](https://github.com/Pedrvisk/pongate/releases).
 
@@ -83,7 +129,7 @@ Binários prontos para Linux, macOS e Windows saem em cada
 
 | Tag | O que faz |
 | --- | --- |
-| `<ssh>` / `<telnet>` | Envia comandos de CLI. Atributos: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
+| `<ssh>` / `<telnet>` | Envia comandos de CLI, um por linha. Atributos: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
 | `<netconf>` | Operação NETCONF (`op="get-config"`, `edit-config`, `get`, RPC livre) com o XML no corpo |
 | `<snmp>` | `op="get"`, `walk`, `set` com os OIDs no corpo |
 | `<vars>` | Variáveis do script, uma por linha: `nome = valor` |
@@ -99,6 +145,43 @@ Atributos comuns a todo bloco: `as`, `device`/`group`, `timeout`,
 Variáveis disponíveis: `device.*`, `vars.*`, `env.*`, `run.*` e a saída de
 cada bloco pelo nome dado em `as`.
 
+A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
+`x.lines`, `x.status` (`ok`/`failed`) e `x.duration_ms`. Uma variável
+indefinida no template é erro, para um nome digitado errado não virar um
+comando incompleto no equipamento.
+
+> Nesta versão o engine executa `<vars>`, `<ssh>`, `<set/>` e `<log>` em um
+> equipamento por vez. Scripts com `<if>`, `<for>`, `<rhai>`, outros
+> protocolos ou `device`/`group` são recusados com a linha exata antes de
+> qualquer conexão; esses recursos chegam nas fases 4 a 9.
+
+## Drivers de fabricante
+
+O driver diz como conversar com a CLI de cada fabricante. Os embutidos são
+`generic` (qualquer prompt terminando em `>`, `#`, `$` ou `%`) e
+`cisco_ios` (IOS e IOS-XE). Um driver é um arquivo TOML; para adicionar um
+fabricante basta criar o arquivo e passar `--drivers-dir`:
+
+```toml
+name = "cisco_ios"
+prompt = '^(?P<host>[\w.\-@/:+]{1,63})(?:\([\w.\-@/:+ ]{1,40}\))?[>#]\s*$'
+privileged_prompt = '#\s*$'
+config_prompt = '\(config[^)]*\)#\s*$'
+pager = '-+\s*More\s*-+'
+disable_paging = ["terminal length 0", "terminal width 511"]
+config_enter = ["configure terminal"]
+config_exit = ["end"]
+errors = ['^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command)']
+
+[enable]
+command = "enable"
+password_prompt = '(?i)password:\s*$'
+```
+
+O grupo `host` do prompt evita falso positivo: depois do primeiro prompt
+só valem linhas com o mesmo hostname (uma troca de hostname é aceita quando
+o equipamento para de mandar dados).
+
 ## Arquitetura
 
 Workspace com um crate por responsabilidade. Hoje existem:
@@ -107,18 +190,22 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | --- | --- |
 | [`pongate-core`](crates/pongate-core) | Tipos de domínio (`Device`, `Credential`, `Output`), `Secret` que nunca aparece em logs, erros e a trait `Transport` |
 | [`pongate-script`](crates/pongate-script) | Parser e AST dos scripts `.pg`, com erros de linha e coluna |
-| [`pongate`](bins/pongate) | CLI (`validate`; `run`, `inventory` e `server` nas próximas fases) |
+| [`pongate-template`](crates/pongate-template) | Interpolação `{{ var }}` com filtros |
+| [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
+| [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
+| [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
+| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso e servidor SSH local para os testes (não publicado) |
+| [`pongate`](bins/pongate) | CLI: `validate`, `run` e `drivers` |
 
-Planejados: `pongate-template`, `pongate-engine`, `pongate-inventory`,
-`pongate-store`, `pongate-scheduler`, `pongate-api`, os transportes
-`pongate-ssh`, `pongate-telnet`, `pongate-netconf`, `pongate-snmp`,
-`pongate-drivers`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
+Planejados: `pongate-inventory`, `pongate-store`, `pongate-scheduler`,
+`pongate-api`, os transportes `pongate-telnet`, `pongate-netconf`,
+`pongate-snmp`, `pongate-plugin-api`, `pongate-plugin-host` e o daemon
 `pongated`. O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
 
 1. **Fundação**: workspace, core, parser de scripts, CI ✅
-2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando
+2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
 3. **Inventário e cofre** de credenciais (SQLite)
 4. **Engine paralelo** com `if`/`for`/`set` e `on_error`
 5. **NETCONF** e **SNMP**
@@ -136,8 +223,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Requer Rust 1.85+ (conferido no CI). O CI roda em Linux, macOS e Windows,
-além da checagem de MSRV e do `cargo audit`.
+Requer Rust 1.89+ (conferido no CI). O CI roda em Linux, macOS e Windows,
+além da checagem de MSRV e do `cargo audit`. Os testes de SSH sobem um
+servidor SSH local que se comporta como um Cisco IOS (login, enable,
+`--More--`, modo de configuração, VLANs e erros), então nenhum teste
+precisa de equipamento real.
 
 ## Licença
 

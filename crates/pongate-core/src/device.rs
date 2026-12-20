@@ -12,6 +12,9 @@ pub struct Device {
     /// Driver de fabricante, ex.: `cisco_ios`, `huawei_vrp`, `generic`.
     #[serde(default = "default_platform")]
     pub platform: String,
+    /// Porta por protocolo quando não é a padrão, ex.: `{ ssh = 2222 }`.
+    #[serde(default)]
+    pub ports: BTreeMap<String, u16>,
     #[serde(default)]
     pub groups: Vec<String>,
     #[serde(default)]
@@ -31,6 +34,30 @@ pub struct Target {
     pub host: String,
     pub port: u16,
     pub platform: String,
+}
+
+impl Device {
+    /// Equipamento só com nome, host e plataforma.
+    pub fn new(
+        name: impl Into<String>,
+        host: impl Into<String>,
+        platform: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            host: host.into(),
+            platform: platform.into(),
+            ports: BTreeMap::new(),
+            groups: Vec::new(),
+            tags: Vec::new(),
+            vars: BTreeMap::new(),
+        }
+    }
+
+    /// Porta configurada para o protocolo, ou `default`.
+    pub fn port(&self, protocol: &str, default: u16) -> u16 {
+        self.ports.get(protocol).copied().unwrap_or(default)
+    }
 }
 
 impl Target {

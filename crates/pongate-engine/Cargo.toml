@@ -1,0 +1,31 @@
+[package]
+name = "pongate-engine"
+description = "Executor dos scripts .pg do pongate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["ssh"]
+ssh = ["dep:pongate-ssh"]
+
+[dependencies]
+pongate-core.workspace = true
+pongate-drivers.workspace = true
+pongate-script.workspace = true
+pongate-ssh = { workspace = true, optional = true }
+pongate-template.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pongate-testkit.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -1,25 +1,48 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "bins/*"]
+members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
-rust-version = "1.85"
+rust-version = "1.89"
 
 [workspace.dependencies]
 pongate-core = { path = "crates/pongate-core" }
+pongate-drivers = { path = "crates/pongate-drivers" }
+pongate-engine = { path = "crates/pongate-engine" }
 pongate-script = { path = "crates/pongate-script" }
+pongate-ssh = { path = "crates/transports/pongate-ssh" }
+pongate-template = { path = "crates/pongate-template" }
+pongate-testkit = { path = "crates/pongate-testkit" }
 
 anyhow = "1"
 async-trait = "0.1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 insta = "1"
+minijinja = { version = "3", features = ["serde"] }
+regex = "1"
+russh = { version = "0.66", default-features = false, features = [
+  "ring",
+  "cipher-aes-cbc",
+  "cipher-aes-ctr",
+  "cipher-aes-gcm",
+  "kex-dh",
+  "kex-ecdh",
+  "key-ecdsa",
+  "key-rsa",
+  "key-encryption",
+  "hash-sha1",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

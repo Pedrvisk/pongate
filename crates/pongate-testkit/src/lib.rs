@@ -1,0 +1,55 @@
+//! Equipamentos e servidores falsos para testar o pongate sem hardware.
+//!
+//! - [`FakeCisco`]: emulador de CLI Cisco IOS (máquina de estados pura).
+//! - [`duplex_cisco`]: o emulador atrás de um `tokio::io::duplex`.
+//! - [`FakeSshServer`]: servidor SSH local que atende como o emulador.
+
+mod cisco;
+mod ssh;
+
+pub use cisco::{CiscoOptions, FakeCisco};
+pub use ssh::{FakeSshServer, SshServerOptions};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+
+/// Liga um [`FakeCisco`] a uma ponta de um `duplex` e devolve a outra ponta,
+/// junto com o log de comandos recebidos.
+pub fn duplex_cisco(
+    opts: CiscoOptions,
+) -> (DuplexStream, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let (client, mut server) = tokio::io::duplex(64 * 1024);
+    let mut device = FakeCisco::new(opts);
+    let log = device.log();
+    tokio::spawn(async move {
+        if server.write_all(&device.greeting()).await.is_err() {
+            return;
+        }
+        let mut buf = [0u8; 1024];
+        loop {
+            match server.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let out = device.feed(&buf[..n]);
+                    if server.write_all(&out).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    (client, log)
+}
+
+/// Gera uma chave Ed25519 para login por chave nos testes. Devolve a chave
+/// privada em formato OpenSSH e a pública correspondente.
+pub fn client_key() -> (String, russh::keys::PublicKey) {
+    use russh::keys::ssh_key::LineEnding;
+    use russh::keys::{Algorithm, PrivateKey};
+
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
+        .unwrap_or_else(|e| panic!("não consegui gerar a chave: {e}"));
+    let pem = key
+        .to_openssh(LineEnding::LF)
+        .unwrap_or_else(|e| panic!("não consegui serializar a chave: {e}"));
+    (pem.to_string(), key.public_key().clone())
+}

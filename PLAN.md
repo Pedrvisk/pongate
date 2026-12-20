@@ -35,7 +35,8 @@ pongate/
 │   │   ├── pongate-telnet/    # Telnet (implementação própria sobre tokio)
 │   │   ├── pongate-netconf/   # NETCONF sobre subsistema SSH (RFC 6241/6242)
 │   │   └── pongate-snmp/      # SNMP v1/v2c/v3
-│   └── pongate-drivers/       # perfis por fabricante: prompts, paginação, enable
+│   ├── pongate-drivers/       # perfis por fabricante + CliSession (prompt, paginação, enable)
+│   └── pongate-testkit/       # equipamentos e servidores falsos para os testes (não publicado)
 └── bins/
     ├── pongate/               # CLI: run, validate, inventory, server
     └── pongated/              # daemon: API + scheduler + workers
@@ -150,8 +151,11 @@ Cada driver define:
 - como entrar/sair do modo enable/config;
 - padrões de erro (`% Invalid input`, `Error:`) que viram falha do bloco.
 
-Drivers em YAML/TOML embutidos + possibilidade de o usuário cadastrar os
-próprios sem recompilar.
+Drivers em TOML embutidos (`crates/pongate-drivers/drivers/*.toml`) +
+possibilidade de o usuário cadastrar os próprios sem recompilar
+(`--drivers-dir`). A lógica de diálogo com a CLI (`CliSession`) fica no
+`pongate-drivers` e funciona sobre qualquer fluxo de bytes, então SSH e
+Telnet usam o mesmo código.
 
 ## 6. API (pongated)
 
@@ -261,9 +265,9 @@ url = { type = "string", required = true }
 
 ## 10. Roadmap
 
-1. **Fundação**: workspace, `core`, CI (fmt, clippy, test), parser de
+1. ✅ **Fundação**: workspace, `core`, CI (fmt, clippy, test), parser de
    script com testes de snapshot.
-2. **SSH CLI**: `pongate-ssh` + drivers `generic` e `cisco_ios`; `pongate run
+2. ✅ **SSH CLI**: `pongate-ssh` + drivers `generic` e `cisco_ios`; `pongate run
    script.pg --host x` funcionando com variáveis.
 3. **Inventário e cofre**: SQLite, CRUD, credenciais cifradas, grupos.
 4. **Engine paralelo**: muitos dispositivos, `if/for/set`, `on_error`, relatório.

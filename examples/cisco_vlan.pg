@@ -1,0 +1,26 @@
+<!--
+  Cria uma VLAN em um switch Cisco IOS e confere o resultado.
+
+  pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios \
+    -u admin --var vlan=120
+  (senhas em PONGATE_PASSWORD e PONGATE_ENABLE_PASSWORD)
+-->
+<vars>
+  vlan = 100
+  description = CUSTOMER_{{ device.name | upper }}
+</vars>
+
+<ssh as="ver">
+show version
+</ssh>
+
+<set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
+
+<ssh as="cfg" mode="config">
+  vlan {{ vlan }}
+   name {{ description }}
+</ssh>
+
+<ssh as="vlans">show vlan brief</ssh>
+
+<log>{{ device.name }} ({{ model }}): VLAN {{ vlan }} criada</log>

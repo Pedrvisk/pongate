@@ -1,0 +1,283 @@
+//! `pongate run`: executa um script em um equipamento.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use clap::{Args, ValueEnum};
+use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
+use pongate_drivers::Drivers;
+use pongate_engine::{Engine, EngineConfig, Event, RunInput};
+use pongate_ssh::{HostKeyPolicy, SshConfig};
+
+#[derive(Args)]
+pub struct RunArgs {
+    /// Script .pg
+    script: PathBuf,
+
+    /// Endereço do equipamento
+    #[arg(long)]
+    host: String,
+
+    /// Nome do equipamento (`device.name` no script). Padrão: o host
+    #[arg(long)]
+    name: Option<String>,
+
+    /// Driver de fabricante (veja `pongate drivers`)
+    #[arg(long, default_value = "generic")]
+    platform: String,
+
+    /// Porta SSH
+    #[arg(long, default_value_t = 22)]
+    port: u16,
+
+    /// Usuário
+    #[arg(short, long, env = "PONGATE_USERNAME")]
+    username: String,
+
+    /// Senha (prefira a variável de ambiente, que não aparece no `ps`)
+    #[arg(long, env = "PONGATE_PASSWORD", hide_env_values = true)]
+    password: Option<String>,
+
+    /// Senha do modo enable
+    #[arg(long, env = "PONGATE_ENABLE_PASSWORD", hide_env_values = true)]
+    enable_password: Option<String>,
+
+    /// Chave privada SSH (formato OpenSSH ou PuTTY). Tem prioridade sobre a senha
+    #[arg(long, value_name = "ARQUIVO")]
+    key: Option<PathBuf>,
+
+    /// Senha da chave privada
+    #[arg(long, env = "PONGATE_KEY_PASSPHRASE", hide_env_values = true)]
+    key_passphrase: Option<String>,
+
+    /// Variável do script, ex.: --var vlan=120 (pode repetir)
+    #[arg(long = "var", value_name = "NOME=VALOR")]
+    vars: Vec<String>,
+
+    /// Tempo máximo por comando, em segundos
+    #[arg(long, default_value_t = 30)]
+    timeout: u64,
+
+    /// Tempo máximo para conectar e chegar no prompt, em segundos
+    #[arg(long, default_value_t = 15)]
+    connect_timeout: u64,
+
+    /// Verificação da chave do host
+    #[arg(long, value_enum, default_value_t = HostKeyMode::AcceptNew)]
+    host_key: HostKeyMode,
+
+    /// Arquivo known_hosts. Padrão: ~/.ssh/known_hosts
+    #[arg(long, value_name = "ARQUIVO")]
+    known_hosts: Option<PathBuf>,
+
+    /// Aceita só a chave com este fingerprint (SHA256:...)
+    #[arg(long, value_name = "SHA256:...", conflicts_with = "host_key")]
+    host_key_fingerprint: Option<String>,
+
+    /// Diretório com drivers próprios em TOML
+    #[arg(long, value_name = "DIR")]
+    drivers_dir: Option<PathBuf>,
+
+    /// Imprime o relatório final em JSON no stdout (o andamento vai para o
+    /// stderr)
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum HostKeyMode {
+    /// Grava chaves novas no known_hosts e recusa chaves que mudaram
+    AcceptNew,
+    /// Só aceita hosts que já estão no known_hosts
+    Strict,
+    /// Aceita qualquer chave (só para laboratório)
+    AcceptAny,
+}
+
+pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
+    let mut drivers = Drivers::builtin()?;
+    if let Some(dir) = dir {
+        drivers.load_dir(dir)?;
+    }
+    Ok(drivers)
+}
+
+fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
+    let mut vars = Vars::new();
+    for item in items {
+        let Some((name, value)) = item.split_once('=') else {
+            bail!("--var {item:?}: use NOME=VALOR");
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("--var {item:?}: nome vazio");
+        }
+        let value = value
+            .parse::<i64>()
+            .map(serde_json::Value::from)
+            .unwrap_or_else(|_| serde_json::Value::String(value.to_owned()));
+        vars.insert(name.to_owned(), value);
+    }
+    Ok(vars)
+}
+
+fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
+    let kind = if let Some(path) = &args.key {
+        let private_key = std::fs::read_to_string(path)
+            .with_context(|| format!("não consegui ler a chave {}", path.display()))?;
+        CredentialKind::Key {
+            username: args.username.clone(),
+            private_key: Secret::new(private_key),
+            passphrase: args.key_passphrase.as_deref().map(Secret::new),
+        }
+    } else if let Some(password) = &args.password {
+        CredentialKind::Password {
+            username: args.username.clone(),
+            password: Secret::new(password.as_str()),
+            enable: args.enable_password.as_deref().map(Secret::new),
+        }
+    } else {
+        bail!("informe a senha (PONGATE_PASSWORD ou --password) ou uma chave (--key)");
+    };
+    Ok(Credential {
+        name: "cli".to_owned(),
+        kind,
+    })
+}
+
+pub async fn run(args: RunArgs) -> anyhow::Result<ExitCode> {
+    let source = std::fs::read_to_string(&args.script)
+        .with_context(|| format!("não consegui ler {}", args.script.display()))?;
+    let script = pongate_script::parse(&source).map_err(|e| {
+        anyhow::anyhow!(
+            "{}:{}:{}: {}",
+            args.script.display(),
+            e.line,
+            e.column,
+            e.message
+        )
+    })?;
+
+    let drivers = load_drivers(args.drivers_dir.as_deref())?;
+    if drivers.get(&args.platform).is_none() {
+        bail!(
+            "plataforma desconhecida `{}` (disponíveis: {})",
+            args.platform,
+            drivers.names().collect::<Vec<_>>().join(", ")
+        );
+    }
+
+    let host_key = match (&args.host_key_fingerprint, args.host_key) {
+        (Some(fp), _) => HostKeyPolicy::Fingerprint(fp.clone()),
+        (None, HostKeyMode::AcceptNew) => HostKeyPolicy::AcceptNew {
+            known_hosts: args.known_hosts.clone(),
+        },
+        (None, HostKeyMode::Strict) => HostKeyPolicy::Strict {
+            known_hosts: args.known_hosts.clone(),
+        },
+        (None, HostKeyMode::AcceptAny) => HostKeyPolicy::AcceptAny,
+    };
+
+    let mut device = Device::new(
+        args.name.clone().unwrap_or_else(|| args.host.clone()),
+        args.host.clone(),
+        args.platform.clone(),
+    );
+    device.ports.insert("ssh".to_owned(), args.port);
+
+    let input = RunInput {
+        device,
+        credential: credential(&args)?,
+        vars: parse_vars(&args.vars)?,
+    };
+    let engine = Engine::new(
+        Arc::new(drivers),
+        EngineConfig {
+            ssh: SshConfig {
+                connect_timeout: Duration::from_secs(args.connect_timeout),
+                command_timeout: Duration::from_secs(args.timeout),
+                host_key,
+            },
+        },
+    );
+
+    let json = args.json;
+    let result = engine
+        .run(&script, &input, move |event| print_event(&event, json))
+        .await;
+
+    match result {
+        Ok(report) => {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            Ok(if report.all_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        Err(err) => {
+            eprintln!("erro: {err}");
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
+/// Andamento legível. Com `--json` vai para o stderr, para o stdout ficar
+/// só com o relatório.
+fn print_event(event: &Event, json: bool) {
+    let mut out: Box<dyn Write> = if json {
+        Box::new(std::io::stderr().lock())
+    } else {
+        Box::new(std::io::stdout().lock())
+    };
+    let _ = match event {
+        Event::BlockStarted { line, tag, var } => match var {
+            Some(var) => writeln!(out, "==> [{line}] <{tag} as=\"{var}\">"),
+            None => writeln!(out, "==> [{line}] <{tag}>"),
+        },
+        Event::BlockFinished { output, .. } => {
+            for line in output.lines() {
+                let _ = if line.is_empty() {
+                    writeln!(out)
+                } else {
+                    writeln!(out, "    {line}")
+                };
+            }
+            writeln!(out, "    ok em {} ms", output.duration.as_millis())
+        }
+        Event::BlockFailed {
+            line,
+            tag,
+            error,
+            next,
+        } => {
+            let next = match *next {
+                "retry" => "tentando de novo",
+                "continue" => "seguindo (on_error=continue)",
+                _ => "parando",
+            };
+            writeln!(out, "!!! [{line}] <{tag}> falhou: {error} ({next})")
+        }
+        Event::VarSet { line, name, value } => writeln!(out, "    [{line}] {name} = {value}"),
+        Event::Log { line, message } => writeln!(out, "--- [{line}] {message}"),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vars_from_cli() {
+        let vars = parse_vars(&["vlan=120".into(), "name=A=B".into()]).unwrap();
+        assert_eq!(vars["vlan"], serde_json::json!(120));
+        assert_eq!(vars["name"], serde_json::json!("A=B"));
+        assert!(parse_vars(&["semigual".into()]).is_err());
+    }
+}

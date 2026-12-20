@@ -1,0 +1,108 @@
+//! `pongate run` de ponta a ponta: binário real contra o SSH falso.
+
+#![allow(clippy::unwrap_used)] // helpers de teste fora de #[test]
+
+use std::process::Command;
+
+use pongate_testkit::{FakeSshServer, SshServerOptions};
+
+fn example(name: &str) -> String {
+    format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_example_against_fake_cisco() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let port = server.port.to_string();
+    let script = example("cisco_vlan.pg");
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port,
+                "--name",
+                "sw01",
+                "--platform",
+                "cisco_ios",
+                "-u",
+                "admin",
+                "--host-key",
+                "accept-any",
+                "--var",
+                "vlan=120",
+                "--json",
+            ])
+            .env("PONGATE_PASSWORD", "cisco")
+            .env("PONGATE_ENABLE_PASSWORD", "enable123")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["device"], "sw01");
+    assert_eq!(report["vars"]["model"], "WS-C3850-24T");
+    assert!(
+        report["vars"]["vlans"]["raw"]
+            .as_str()
+            .unwrap()
+            .contains("120  CUSTOMER_SW01")
+    );
+    assert!(
+        stderr.contains("sw01 (WS-C3850-24T): VLAN 120 criada"),
+        "{stderr}"
+    );
+    assert!(!stdout.contains("enable123") && !stderr.contains("enable123"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_password_exits_with_failure() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let port = server.port.to_string();
+    let script = example("cisco_vlan.pg");
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port,
+                "--platform",
+                "cisco_ios",
+                "-u",
+                "admin",
+                "--host-key",
+                "accept-any",
+            ])
+            .env("PONGATE_PASSWORD", "errada")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("falha de autenticação"), "{stderr}");
+    assert!(!stderr.contains("errada"));
+}
