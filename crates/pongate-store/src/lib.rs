@@ -42,15 +42,18 @@ pub enum Collection {
     /// Tipos de dispositivo criados pelo usuário (os embutidos e os de
     /// adapters não são gravados).
     DeviceKinds,
+    /// Agendamentos (script + alvos + cron).
+    Schedules,
 }
 
 impl Collection {
-    pub const ALL: [Collection; 5] = [
+    pub const ALL: [Collection; 6] = [
         Collection::Devices,
         Collection::Groups,
         Collection::Credentials,
         Collection::Meta,
         Collection::DeviceKinds,
+        Collection::Schedules,
     ];
 
     /// Nome usado no banco.
@@ -61,6 +64,7 @@ impl Collection {
             Collection::Credentials => "credentials",
             Collection::Meta => "meta",
             Collection::DeviceKinds => "device_kinds",
+            Collection::Schedules => "schedules",
         }
     }
 }

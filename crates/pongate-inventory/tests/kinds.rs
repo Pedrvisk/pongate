@@ -229,3 +229,43 @@ devices:
     assert!(empty.import(&bad).await.is_err());
     assert!(empty.devices().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn selector_uses_effective_kind() {
+    use pongate_inventory::Selector;
+    let inv = open().await;
+    let mut olts = Group::new("olts");
+    olts.kind = Some("olt".to_owned());
+    inv.add_group(&olts).await.unwrap();
+    let mut a = device("olt-a", None, &["olts"]);
+    a.device.platform = "huawei_smartax".to_owned();
+    inv.add_device(&a).await.unwrap();
+    let mut b = device("olt-b", None, &["olts"]);
+    b.device.platform = "zte".to_owned();
+    b.device.tags = vec!["prod".to_owned()];
+    inv.add_device(&b).await.unwrap();
+    inv.add_device(&device("sw1", Some("switch"), &["olts"]))
+        .await
+        .unwrap();
+    inv.add_device(&device("solto", None, &[])).await.unwrap();
+
+    let sel = |kinds: &[&str], platforms: &[&str]| Selector {
+        kinds: kinds.iter().map(|s| (*s).to_owned()).collect(),
+        platforms: platforms.iter().map(|s| (*s).to_owned()).collect(),
+        ..Selector::default()
+    };
+    assert_eq!(
+        inv.select(&sel(&["olt"], &[])).await.unwrap(),
+        ["olt-a", "olt-b"]
+    );
+    assert_eq!(
+        inv.select(&sel(&["olt"], &["huawei*"])).await.unwrap(),
+        ["olt-a"]
+    );
+    assert_eq!(inv.select(&sel(&["switch"], &[])).await.unwrap(), ["sw1"]);
+    assert_eq!(inv.select(&sel(&[], &[])).await.unwrap().len(), 4);
+    let mut by_tag = sel(&["olt"], &[]);
+    by_tag.tags = vec!["prod".to_owned()];
+    assert_eq!(inv.select(&by_tag).await.unwrap(), ["olt-b"]);
+    assert_eq!(inv.effective_devices().await.unwrap().len(), 4);
+}

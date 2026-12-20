@@ -618,24 +618,39 @@ impl Inventory {
     /// precisa da chave mestra.
     pub async fn effective(&self, name: &str) -> Result<(Device, Option<(String, String)>)> {
         let entry = self.device(name).await?;
-        let mut device = entry.device;
-        let mut vars: BTreeMap<String, Value> = BTreeMap::new();
-        let mut credential = entry.credential.map(|c| (c, "device".to_owned()));
-        for group_name in &device.groups {
-            let group = self.group(group_name).await?;
-            vars.extend(group.vars);
-            if device.kind.is_none() {
-                device.kind = group.kind;
-            }
-            if credential.is_none() {
-                credential = group
-                    .credential
-                    .map(|c| (c, format!("group:{}", group.name)));
-            }
+        let mut groups = BTreeMap::new();
+        for group_name in &entry.device.groups {
+            groups.insert(group_name.clone(), self.group(group_name).await?);
         }
-        vars.extend(std::mem::take(&mut device.vars));
-        device.vars = vars;
-        Ok((device, credential))
+        inherit(entry, &groups)
+    }
+
+    /// Todos os equipamentos já com a herança dos grupos, lendo os grupos
+    /// uma vez só. Ordenados por nome.
+    pub async fn effective_devices(&self) -> Result<Vec<(Device, Option<(String, String)>)>> {
+        let groups: BTreeMap<String, Group> = self
+            .groups()
+            .await?
+            .into_iter()
+            .map(|g| (g.name.clone(), g))
+            .collect();
+        self.devices()
+            .await?
+            .into_iter()
+            .map(|entry| inherit(entry, &groups))
+            .collect()
+    }
+
+    /// Nomes dos equipamentos que casam com o seletor (tipo efetivo, com a
+    /// herança do grupo), em ordem alfabética.
+    pub async fn select(&self, selector: &crate::Selector) -> Result<Vec<String>> {
+        Ok(self
+            .effective_devices()
+            .await?
+            .into_iter()
+            .filter(|(d, _)| selector.matches(d))
+            .map(|(d, _)| d.name)
+            .collect())
     }
 
     /// Credenciais por protocolo (nome e origem), herdadas dos grupos: a do
@@ -763,4 +778,36 @@ impl Inventory {
         }
         Ok(summary)
     }
+}
+
+/// Aplica a herança dos grupos: variáveis (o último grupo vence, as do
+/// equipamento vencem todas), tipo e credencial do primeiro grupo que tiver.
+fn inherit(
+    entry: DeviceEntry,
+    groups: &BTreeMap<String, Group>,
+) -> Result<(Device, Option<(String, String)>)> {
+    let mut device = entry.device;
+    let mut vars: BTreeMap<String, Value> = BTreeMap::new();
+    let mut credential = entry.credential.map(|c| (c, "device".to_owned()));
+    for group_name in &device.groups {
+        let group = groups
+            .get(group_name)
+            .ok_or_else(|| InventoryError::NotFound {
+                kind: GROUP,
+                name: group_name.clone(),
+            })?;
+        vars.extend(group.vars.clone());
+        if device.kind.is_none() {
+            device.kind.clone_from(&group.kind);
+        }
+        if credential.is_none() {
+            credential = group
+                .credential
+                .clone()
+                .map(|c| (c, format!("group:{}", group.name)));
+        }
+    }
+    vars.extend(std::mem::take(&mut device.vars));
+    device.vars = vars;
+    Ok((device, credential))
 }

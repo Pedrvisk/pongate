@@ -29,7 +29,7 @@ pongate/
 │   ├── pongate-inventory/     # equipamentos, grupos, credenciais (cofre)
 │   ├── pongate-store/         # trait Store + SQLite (padrão), PostgreSQL, MySQL/MariaDB, MongoDB
 │   ├── pongate-history/       # histórico de execuções no banco
-│   ├── pongate-scheduler/     # cron, fila de jobs
+│   ├── pongate-schedule/      # agendamentos: seletor + cron + paralelismo limitado
 │   ├── pongate-api/           # API REST (axum) + OpenAPI
 │   ├── transports/
 │   │   ├── pongate-ssh/       # SSH CLI interativo (russh)
@@ -220,31 +220,39 @@ REST com axum, autenticação por token (depois RBAC):
 - `GET/POST/DELETE /api/v1/schedules` (cron + script + alvos)
 - `/openapi.json` gerado (utoipa)
 
-## 7. Agendamento
+## 7. Agendamento (v0.11)
 
-- Um agendamento (job) liga **um script** a **um seletor de alvos** e a
-  **uma expressão cron**. O seletor é resolvido no banco a cada disparo,
-  então equipamento novo do tipo entra sozinho na próxima execução:
-  `kind` (efetivo, com herança do grupo), `platform`/fabricante, `group`,
-  `tag` e nomes explícitos, combinados com E (`kind=olt platform=huawei`).
-- Concorrência limitada por job (`max_parallel`, padrão 3): uma fila com
-  os alvos e N trabalhadores; quando um equipamento termina, o próximo
-  entra. Falha num equipamento não para os outros; o resumo da rodada diz
-  quantos deram ok/falha.
-- CLI: `pongate schedule add|list|show|edit|enable|disable|remove|run-now`;
-  `pongate schedule run-now` executa na hora com o mesmo seletor e
-  paralelismo, para testar antes de esperar o horário. `pongated` (ou
-  `pongate schedule daemon`) dispara os jobs no horário.
-- Caso avançado dentro do script: `<inventory kind="olt" platform="huawei"
-  as="olts"/>` devolve a lista de equipamentos para um `<for>`.
-- Expressões cron com segundos e fuso horário (crate `croner`).
-- Schedules persistidos no banco; o daemon recarrega ao iniciar.
-- Política de sobreposição: `skip`, `queue` ou `parallel`.
-- Limite de concorrência global e por dispositivo (evita duas sessões
-  mexendo no mesmo equipamento ao mesmo tempo).
-- Toda execução agendada grava no histórico (`pongate-history`) com
-  origem `schedule` e o nome do agendamento; retenção configurável usando
-  o mesmo `prune` da CLI.
+- Um agendamento liga **um script** a **um seletor de equipamentos** e a
+  **uma expressão cron** (crate `pongate-schedule`, coleção `schedules`
+  no banco do inventário). O seletor (`pongate_inventory::Selector`) é
+  resolvido no banco a cada disparo, então um equipamento novo entra
+  sozinho na próxima rodada: `kind` (efetivo, com herança do grupo),
+  `platform`, `group`, `tag` e nome. Critérios diferentes se somam (E), o
+  mesmo critério repetido vale qualquer valor (OU), e os valores aceitam
+  `*` (`huawei*`). Tipo, grupo e equipamento escritos errado são
+  recusados no cadastro.
+- Concorrência limitada por agendamento (`max_parallel`, padrão 3, até
+  64): `buffer_unordered` sobre a lista de equipamentos; quando um termina,
+  o próximo entra. Falha num equipamento (sem credencial, plataforma
+  desconhecida, bloco com erro, rede) vira resultado `failed` e não para
+  os outros.
+- Cron de 5 campos (minuto) ou 6 (segundo primeiro), `@daily` etc., com
+  fuso opcional (`chrono-tz`); sem fuso vale o horário local da máquina.
+- `pongate schedule daemon` relê a lista a cada volta (no máximo 30 s),
+  então edições valem sem reiniciar. Disparos perdidos com a máquina
+  parada viram uma rodada só (a mais recente). Um agendamento que ainda
+  está rodando tem o disparo pulado (sem fila). Uma trava por equipamento
+  impede dois agendamentos de mexerem no mesmo equipamento ao mesmo
+  tempo. Ctrl+C espera as rodadas em andamento.
+- Cada equipamento da rodada vira uma execução no histórico com origem
+  `schedule`, `trigger_name` = nome do agendamento e `batch` = id da
+  rodada; o resumo da última rodada fica no próprio agendamento
+  (`last_run`).
+- CLI: `pongate schedule add|edit|list|show|enable|disable|remove|run-now|daemon`;
+  `run-now --dry-run` mostra quem entraria.
+- Depois: serviço `pongated` com a API; política de sobreposição
+  configurável (`skip`/`queue`); `<inventory kind="olt" as="olts"/>` +
+  `<for>` dentro do script para casos avançados.
 
 ## 7.1 Histórico de execuções (v0.8)
 
@@ -387,9 +395,10 @@ url = { type = "string", required = true }
    no cadastro (próprio ou herdado do grupo), filtráveis
    (`pongate device list --kind olt`); tipos personalizados no banco e
    tipos registrados por adapters.
-10. **Agendamentos** (v0.11, seção 7): script + seletor de alvos (tipo,
-    fabricante, grupo, tag) + cron, com no máximo N equipamentos ao mesmo
-    tempo e histórico com origem `schedule`.
+10. ✅ **Agendamentos** (v0.11, seção 7): script + seletor de
+    equipamentos (tipo, plataforma, grupo, tag) + cron, com no máximo N
+    equipamentos ao mesmo tempo, `pongate schedule daemon` e histórico com
+    origem `schedule`.
 11. **Rollback** (seção 12): `<transaction>`/`<rollback>`, candidate e
     confirmed-commit no NETCONF, backup antes da mudança e `pongate
     rollback`.

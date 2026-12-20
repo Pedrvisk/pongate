@@ -160,6 +160,37 @@ pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
     Ok(drivers)
 }
 
+/// Engine com os transportes configurados pelos tempos (em segundos) e a
+/// política de chave do host.
+pub fn build_engine(
+    drivers: Drivers,
+    timeout: u64,
+    connect_timeout: u64,
+    host_key: HostKeyPolicy,
+) -> Engine {
+    let ssh = SshConfig {
+        connect_timeout: Duration::from_secs(connect_timeout),
+        command_timeout: Duration::from_secs(timeout),
+        host_key,
+    };
+    Engine::new(
+        Arc::new(drivers),
+        EngineConfig {
+            netconf: NetconfConfig {
+                ssh: ssh.clone(),
+                rpc_timeout: Duration::from_secs(timeout),
+            },
+            ssh,
+            snmp: SnmpConfig::default(),
+            telnet: TelnetConfig {
+                connect_timeout: Duration::from_secs(connect_timeout),
+                command_timeout: Duration::from_secs(timeout),
+                ..TelnetConfig::default()
+            },
+        },
+    )
+}
+
 pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
     let mut vars = Vars::new();
     for item in items {
@@ -360,27 +391,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         credentials,
         vars: parse_vars(&args.vars)?,
     };
-    let ssh = SshConfig {
-        connect_timeout: Duration::from_secs(args.connect_timeout),
-        command_timeout: Duration::from_secs(args.timeout),
-        host_key,
-    };
-    let engine = Engine::new(
-        Arc::new(drivers),
-        EngineConfig {
-            netconf: NetconfConfig {
-                ssh: ssh.clone(),
-                rpc_timeout: Duration::from_secs(args.timeout),
-            },
-            ssh,
-            snmp: SnmpConfig::default(),
-            telnet: TelnetConfig {
-                connect_timeout: Duration::from_secs(args.connect_timeout),
-                command_timeout: Duration::from_secs(args.timeout),
-                ..TelnetConfig::default()
-            },
-        },
-    );
+    let engine = build_engine(drivers, args.timeout, args.connect_timeout, host_key);
 
     let json = args.json;
     let (history, mut run) = start_history(&args, store, &source, &input).await;
@@ -489,20 +500,26 @@ fn print_event(event: &Event, json: bool) {
     } else {
         Box::new(std::io::stdout().lock())
     };
+    write_event(&mut *out, event, "");
+}
+
+/// Escreve o andamento de um evento; `prefix` vai no começo de cada linha
+/// (o nome do equipamento nas rodadas com vários).
+pub fn write_event(out: &mut dyn Write, event: &Event, prefix: &str) {
     let _ = match event {
         Event::BlockStarted { line, tag, var, .. } => match var {
-            Some(var) => writeln!(out, "==> [{line}] <{tag} as=\"{var}\">"),
-            None => writeln!(out, "==> [{line}] <{tag}>"),
+            Some(var) => writeln!(out, "{prefix}==> [{line}] <{tag} as=\"{var}\">"),
+            None => writeln!(out, "{prefix}==> [{line}] <{tag}>"),
         },
         Event::BlockFinished { output, .. } => {
             for line in output.lines() {
                 let _ = if line.is_empty() {
-                    writeln!(out)
+                    writeln!(out, "{prefix}")
                 } else {
-                    writeln!(out, "    {line}")
+                    writeln!(out, "{prefix}    {line}")
                 };
             }
-            writeln!(out, "    ok em {} ms", output.duration.as_millis())
+            writeln!(out, "{prefix}    ok em {} ms", output.duration.as_millis())
         }
         Event::BlockFailed {
             line,
@@ -516,11 +533,13 @@ fn print_event(event: &Event, json: bool) {
                 "wait" => "o <wait> tenta de novo",
                 _ => "parando",
             };
-            writeln!(out, "!!! [{line}] <{tag}> falhou: {error} ({next})")
+            writeln!(out, "{prefix}!!! [{line}] <{tag}> falhou: {error} ({next})")
         }
-        Event::VarSet { line, name, value } => writeln!(out, "    [{line}] {name} = {value}"),
-        Event::Log { line, message } => writeln!(out, "--- [{line}] {message}"),
-        Event::Wait { line, message } => writeln!(out, "... [{line}] <wait> {message}"),
+        Event::VarSet { line, name, value } => {
+            writeln!(out, "{prefix}    [{line}] {name} = {value}")
+        }
+        Event::Log { line, message } => writeln!(out, "{prefix}--- [{line}] {message}"),
+        Event::Wait { line, message } => writeln!(out, "{prefix}... [{line}] <wait> {message}"),
     };
 }
 

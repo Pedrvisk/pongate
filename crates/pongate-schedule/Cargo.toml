@@ -1,0 +1,26 @@
+[package]
+name = "pongate-schedule"
+description = "Agendamentos do pongate: script + seletor de equipamentos + cron, com paralelismo limitado"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
+croner.workspace = true
+futures-util.workspace = true
+pongate-inventory.workspace = true
+pongate-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pongate-store = { workspace = true, features = ["sqlite"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

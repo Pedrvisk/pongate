@@ -52,6 +52,7 @@ fn origin(trigger: Trigger) -> Origin {
     Origin {
         trigger,
         trigger_name: None,
+        batch: None,
         user: Some("pedro".to_owned()),
         machine: Some("noc-01".to_owned()),
     }

@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.10. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.11. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -16,8 +16,9 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > MySQL/MariaDB ou MongoDB, e toda execução fica gravada no
 > [histórico](#histórico-de-execuções) no mesmo banco, com cada passo, saída
 > e erro. Cada equipamento tem um [tipo](#tipos-de-dispositivo) (roteador,
-> switch, OLT...). Agendamentos com vários equipamentos em paralelo e API
-> chegam nas próximas versões. Veja o
+> switch, OLT...), e os [agendamentos](#agendamentos) rodam um script por
+> cron em todos os equipamentos de um tipo, plataforma, grupo ou tag, no
+> máximo N por vez. A API chega nas próximas versões. Veja o
 > [roadmap](#roadmap).
 
 ## Por que
@@ -357,6 +358,105 @@ A tabela (ou coleção) é criada sozinha na primeira conexão.
 
 Binários prontos para Linux, macOS e Windows saem em cada
 [GitHub Release](https://github.com/Pedrvisk/pongate/releases).
+
+## Agendamentos
+
+Um agendamento junta **um script**, **quais equipamentos** e **quando**.
+A cada disparo o pongate procura no inventário os equipamentos que casam
+(um equipamento cadastrado depois entra sozinho) e roda o script neles,
+**no máximo N ao mesmo tempo**: quando um termina, o próximo entra. Se um
+falhar, os outros seguem. Cada equipamento vira uma execução no
+[histórico](#histórico-de-execuções) com origem `schedule`.
+
+```bash
+# Todo dia às 3h (horário de Brasília), em todas as OLTs de plataforma
+# huawei*, 3 por vez
+pongate schedule add backup-olts --script scripts/backup.pg \
+  --cron "0 3 * * *" --timezone America/Sao_Paulo \
+  --kind olt --platform 'huawei*' --max-parallel 3
+
+# Quem entraria agora, sem rodar nada
+pongate schedule run-now backup-olts --dry-run
+
+# Roda agora, igual ao disparo do horário (bom para testar)
+pongate schedule run-now backup-olts
+
+# Lista com o próximo disparo e a última rodada; detalhes de um
+pongate schedule list
+pongate schedule show backup-olts
+
+# Deixa rodando: dispara cada agendamento no horário (Ctrl+C para)
+pongate schedule daemon
+```
+
+```powershell
+pongate schedule add backup-olts --script scripts\backup.pg `
+  --cron "0 3 * * *" --timezone America/Sao_Paulo `
+  --kind olt --platform 'huawei*' --max-parallel 3
+pongate schedule run-now backup-olts --dry-run
+pongate schedule run-now backup-olts
+
+# Resultado da rodada como objeto no PowerShell
+$r = pongate schedule run-now backup-olts --json | ConvertFrom-Json
+$r.devices | Where-Object status -eq 'failed' | Select-Object device, error
+
+pongate schedule daemon
+```
+
+```text
+$ pongate schedule run-now backup-olts
+rodada 01a29c3e8f10-7d2c11aa de backup-olts: 5 equipamento(s), até 3 por vez
+[olt-centro] começou
+[olt-norte] começou
+[olt-sul] começou
+[olt-norte] ok em 4.2s
+[olt-leste] começou
+[olt-sul] falhou: falha de autenticação em 10.20.0.3:22
+[olt-oeste] começou
+...
+rodada 01a29c3e8f10-7d2c11aa de backup-olts: 4 ok, 1 falha(s) de 5 em 9.8s
+```
+
+**Quais equipamentos:** `--kind` (o tipo próprio ou o herdado do grupo),
+`--platform`, `--group`, `--tag`, `--device` ou `--all`. Critérios
+diferentes se somam (`--kind olt --tag prod` = OLTs com a tag prod), e o
+mesmo critério repetido vale qualquer um (`--platform 'huawei*' --platform
+'zte*'`). O `*` funciona em todos. Tipo, grupo ou equipamento escrito
+errado é recusado na hora do cadastro. A lógica que muda de um equipamento
+para outro fica no script (`{{ device.kind }}`, `{{ device.platform }}`,
+`{{ device.vars.* }}`).
+
+**Quando:** cron de 5 campos (`minuto hora dia mês dia-da-semana`) ou de 6
+com o segundo na frente, e atalhos como `@daily` e `@hourly`. Exemplos:
+`"0 3 * * *"` todo dia às 3h, `"*/15 * * * *"` a cada 15 minutos,
+`"0 6 * * MON-FRI"` dias úteis às 6h, `"0 2 1 * *"` todo dia 1º às 2h. Sem
+`--timezone`, vale o fuso da máquina.
+
+| Comando | Para quê |
+| --- | --- |
+| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--host-key`, `--description`, `--disabled` |
+| `pongate schedule edit NOME ...` | Altera; alvos informados substituem os anteriores |
+| `pongate schedule list` / `show NOME` | Próximo disparo, última rodada (ok/total), próximos 5 horários e os equipamentos que entrariam agora |
+| `pongate schedule enable\|disable NOME` | Liga ou desliga sem apagar |
+| `pongate schedule run-now NOME` | Roda na hora (`--dry-run` só lista; `--progress` mostra cada bloco; `--json` dá o relatório) |
+| `pongate schedule daemon` | Dispara no horário; relê os agendamentos sozinho, sem reiniciar |
+| `pongate schedule remove NOME` | Apaga |
+
+**Regras do daemon:** se a rodada anterior de um agendamento ainda não
+terminou, o disparo seguinte é pulado (com aviso), e dois agendamentos
+nunca mexem no mesmo equipamento ao mesmo tempo: o segundo espera. Se a
+máquina ficou parada e perdeu disparos, roda uma vez só ao voltar. O
+script é lido de novo a cada rodada, então editar o `.pg` vale para o
+próximo disparo. Para deixar no ar, rode o `pongate schedule daemon` como
+serviço (systemd, NSSM, Agendador de Tarefas) com as mesmas variáveis
+`PONGATE_DB` e `PONGATE_MASTER_KEY_FILE`.
+
+Para ver tudo o que uma rodada fez:
+
+```bash
+pongate history list --trigger schedule
+pongate history show last   # mostra "origem schedule (backup-olts), rodada ..."
+```
 
 ## Histórico de execuções
 
@@ -811,6 +911,7 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
 | [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
 | [`pongate-store`](crates/pongate-store) | Trait `Store` (inventário e histórico) e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
+| [`pongate-schedule`](crates/pongate-schedule) | Agendamentos: script + seletor de equipamentos + cron, com paralelismo limitado |
 | [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
@@ -831,7 +932,7 @@ Planejados: `pongate-scheduler`,
 7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
 8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
 9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, extensíveis por adapters (v0.10) ✅
-10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11)
+10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11) ✅
 11. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon**

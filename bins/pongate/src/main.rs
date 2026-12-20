@@ -4,6 +4,7 @@ mod context;
 mod history;
 mod inventory;
 mod run;
+mod schedule;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -56,6 +57,10 @@ enum Command {
     /// Import/export do inventário em YAML
     #[command(subcommand)]
     Inventory(inventory::InventoryCommand),
+    /// Agendamentos: script + equipamentos (por tipo, plataforma, grupo,
+    /// tag) + cron, com no máximo N equipamentos por vez
+    #[command(subcommand)]
+    Schedule(schedule::ScheduleCommand),
     /// Histórico de execuções gravado no banco
     #[command(subcommand)]
     History(history::HistoryCommand),
@@ -91,6 +96,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Credential(c) => block_on(inventory::credential(c, &cli.store)),
         Command::Vault(c) => block_on(inventory::vault(c, &cli.store)),
         Command::Inventory(c) => block_on(inventory::inventory(c, &cli.store)),
+        Command::Schedule(c) => block_on(schedule::schedule(c, &cli.store)),
         Command::History(c) => block_on(history::history(c, &cli.store)),
         Command::Databases => {
             for name in pongate_store::backends() {

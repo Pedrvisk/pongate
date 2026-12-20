@@ -217,6 +217,9 @@ fn print_run(run: &Run, full: bool) {
     if let Some(name) = &run.trigger_name {
         origin.push_str(&format!(" ({name})"));
     }
+    if let Some(batch) = &run.batch {
+        origin.push_str(&format!(", rodada {batch}"));
+    }
     println!("origem     {origin}");
     if let Some(user) = &run.user {
         match &run.machine {

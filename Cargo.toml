@@ -5,7 +5,7 @@ members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
@@ -17,6 +17,7 @@ pongate-drivers = { path = "crates/pongate-drivers" }
 pongate-engine = { path = "crates/pongate-engine" }
 pongate-history = { path = "crates/pongate-history" }
 pongate-inventory = { path = "crates/pongate-inventory", default-features = false }
+pongate-schedule = { path = "crates/pongate-schedule" }
 pongate-script = { path = "crates/pongate-script" }
 pongate-store = { path = "crates/pongate-store", default-features = false }
 pongate-netconf = { path = "crates/transports/pongate-netconf" }
@@ -30,7 +31,10 @@ aes-gcm = "0.10"
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
+croner = "5"
 dirs = "6"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"

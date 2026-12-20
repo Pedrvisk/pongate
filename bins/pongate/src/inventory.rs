@@ -388,7 +388,7 @@ fn list_or_dash(items: &[String]) -> String {
 }
 
 /// Tabela simples alinhada por coluna.
-fn table(headers: &[&str], rows: Vec<Vec<String>>) {
+pub fn table(headers: &[&str], rows: Vec<Vec<String>>) {
     let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
     for row in &rows {
         for (i, cell) in row.iter().enumerate() {

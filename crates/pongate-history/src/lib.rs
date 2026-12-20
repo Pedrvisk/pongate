@@ -185,6 +185,10 @@ pub struct Run {
     /// Nome do agendamento ou do cliente da API, quando houver.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_name: Option<String>,
+    /// Rodada de um agendamento: todas as execuções disparadas juntas têm
+    /// o mesmo id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
     /// Usuário que disparou (do sistema, no modo manual).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
@@ -225,6 +229,7 @@ pub struct Run {
 pub struct Origin {
     pub trigger: Trigger,
     pub trigger_name: Option<String>,
+    pub batch: Option<String>,
     pub user: Option<String>,
     pub machine: Option<String>,
 }
@@ -240,6 +245,7 @@ impl Origin {
         Self {
             trigger: Trigger::Manual,
             trigger_name: None,
+            batch: None,
             user: env(&["USER", "USERNAME", "LOGNAME"]),
             machine: env(&["HOSTNAME", "COMPUTERNAME"]),
         }
@@ -267,6 +273,7 @@ impl Run {
             pongate_version: env!("CARGO_PKG_VERSION").to_owned(),
             trigger: origin.trigger,
             trigger_name: origin.trigger_name,
+            batch: origin.batch,
             user: origin.user,
             machine: origin.machine,
             script,

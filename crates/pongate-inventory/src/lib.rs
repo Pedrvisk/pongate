@@ -15,11 +15,13 @@
 mod error;
 mod kinds;
 mod model;
+mod selector;
 mod store;
 mod vault;
 
 pub use error::{InventoryError, Result};
 pub use kinds::{DeviceKind, KindSource, builtin_kinds};
 pub use model::{CredentialInfo, DeviceEntry, Group, ImportSummary, InventoryFile, Resolved};
+pub use selector::{Selector, glob};
 pub use store::Inventory;
 pub use vault::{MasterKey, Vault};

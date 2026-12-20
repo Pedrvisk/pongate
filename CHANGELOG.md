@@ -5,6 +5,31 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-20
+
+### Adicionado
+
+- Agendamentos: `pongate schedule add|edit|list|show|enable|disable|remove|run-now|daemon`.
+  Um agendamento junta um script, um seletor de equipamentos e um cron; a
+  cada disparo os equipamentos são escolhidos de novo no inventário.
+- Seletor de equipamentos por `--kind` (tipo efetivo, com herança do
+  grupo), `--platform`, `--group`, `--tag`, `--device` ou `--all`, com `*`
+  nos valores (`huawei*`). Tipo, grupo e equipamento inexistentes são
+  recusados no cadastro.
+- Paralelismo limitado por agendamento (`--max-parallel`, padrão 3, até
+  64): quando um equipamento termina, o próximo entra; falha num
+  equipamento não para os outros.
+- Cron de 5 ou 6 campos e `@daily`/`@hourly`, com `--timezone` opcional.
+- `pongate schedule daemon`: dispara no horário, relê os agendamentos
+  sozinho, pula o disparo se a rodada anterior ainda roda, não deixa dois
+  agendamentos no mesmo equipamento ao mesmo tempo e espera as rodadas em
+  andamento no Ctrl+C.
+- Histórico: execuções agendadas com origem `schedule`, nome do
+  agendamento e id da rodada (`batch`); resumo da última rodada no
+  agendamento.
+- Crate `pongate-schedule`; `Inventory::select` e
+  `Inventory::effective_devices` (herança aplicada lendo os grupos uma vez).
+
 ## [0.10.0] - 2026-12-20
 
 ### Adicionado
