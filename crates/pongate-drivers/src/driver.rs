@@ -63,6 +63,8 @@ struct DriverSpec {
     #[serde(default)]
     config_exit: Vec<String>,
     #[serde(default)]
+    config_abort: Vec<String>,
+    #[serde(default)]
     errors: Vec<String>,
     #[serde(default)]
     enable: Option<EnableSpec>,
@@ -115,6 +117,11 @@ pub struct Driver {
     pub disable_paging: Vec<String>,
     pub config_enter: Vec<String>,
     pub config_exit: Vec<String>,
+    /// Comandos que descartam a configuração pendente e saem do modo de
+    /// configuração quando um comando (ou o `commit` de `config_exit`)
+    /// falha, nos equipamentos com commit (`abort` no DmOS). Vazio: usa
+    /// `config_exit`.
+    pub config_abort: Vec<String>,
     pub errors: Vec<Regex>,
     pub enable: Option<Enable>,
     pub newline: String,
@@ -181,6 +188,7 @@ impl Driver {
             disable_paging: spec.disable_paging,
             config_enter: spec.config_enter,
             config_exit: spec.config_exit,
+            config_abort: spec.config_abort,
             errors,
             enable,
             newline: spec.newline,

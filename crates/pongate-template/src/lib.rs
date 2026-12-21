@@ -230,6 +230,16 @@ impl Templates {
         Self { env, secrets }
     }
 
+    /// Guarda um valor para mascarar (ex.: `<vars>` com nome de senha).
+    pub fn remember_secret(&self, value: &str) {
+        if !value.is_empty() {
+            self.secrets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(value.to_owned());
+        }
+    }
+
     /// Valores marcados com `| secret` até agora, para mascarar no
     /// histórico.
     pub fn secrets(&self) -> Vec<String> {

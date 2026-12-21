@@ -12,7 +12,7 @@ use std::time::Duration;
 use pongate_adapter_host::{AdapterError, Adapters, Limits, Registry, TagTransport};
 use pongate_core::{BlockRequest, Credential, CredentialKind, Error, Secret, Target, Vars};
 
-const VERSION: &str = "0.15.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn example() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/examples/texto")

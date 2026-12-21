@@ -953,3 +953,65 @@ async fn variables_cannot_inject_commands_or_xml() {
     // `| safe` libera de propósito.
     assert_eq!(calls[1].body, "10\nreload");
 }
+
+/// Senha escrita no script (em `<secrets>`, em `<vars>` com nome de senha,
+/// em atributo `password`/`community`, em `<set>`) vai para o equipamento
+/// como está e fica guardada para ser mascarada em todo lugar.
+#[tokio::test]
+async fn passwords_written_in_the_script_are_remembered() {
+    let log = new_log();
+    let source = r#"<secrets>
+  api = Tok3n-API-1
+</secrets>
+<vars>
+  snmp_community = C0mmunity-RW
+  vlan = 120
+</vars>
+<set var="enable_pass" value="En4ble-{{ vlan }}"/>
+<ssh as="out" password="Login-P4ss">snmp-server community {{ snmp_community }} RO
+token {{ api }} {{ enable_pass }}</ssh>
+"#;
+    let script = pongate_script::parse(source).unwrap();
+    let static_secrets = pongate_engine::script_secrets(&script);
+    assert_eq!(
+        static_secrets,
+        ["C0mmunity-RW", "Login-P4ss", "Tok3n-API-1"],
+        "valores com {{{{ }}}} ficam para a execução"
+    );
+
+    let engine = engine(&[echo(&log, "ssh")]);
+    let (result, _) = run_with(&engine, source, &input(Vars::new())).await;
+    result.unwrap();
+    // O equipamento recebeu os valores de verdade.
+    let log = log.lock().unwrap();
+    assert_eq!(
+        log.calls()[0].body,
+        "snmp-server community C0mmunity-RW RO\ntoken Tok3n-API-1 En4ble-120"
+    );
+    let secrets = engine.secrets();
+    for value in ["Tok3n-API-1", "C0mmunity-RW", "En4ble-120", "Login-P4ss"] {
+        assert!(secrets.iter().any(|s| s == value), "{value} em {secrets:?}");
+    }
+    assert!(!secrets.iter().any(|s| s == "120"), "vlan não é segredo");
+}
+
+#[test]
+fn secret_names() {
+    use pongate_core::is_secret_name;
+    for name in [
+        "password",
+        "senha",
+        "senha_admin",
+        "snmpCommunity",
+        "api_token",
+        "enable_pass",
+        "pass",
+        "db-password",
+        "private_key",
+    ] {
+        assert!(is_secret_name(name), "{name}");
+    }
+    for name in ["vlan", "passo", "compass_id", "host", "description", "keys"] {
+        assert!(!is_secret_name(name), "{name}");
+    }
+}

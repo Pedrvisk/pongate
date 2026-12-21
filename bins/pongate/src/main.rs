@@ -2,6 +2,7 @@
 
 mod adapter;
 mod apikey;
+mod catalog;
 mod context;
 mod history;
 mod inventory;

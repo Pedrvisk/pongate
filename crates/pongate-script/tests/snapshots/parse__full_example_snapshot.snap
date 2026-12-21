@@ -16,6 +16,7 @@ Script {
                     "CUSTOMER_{{ device.name | upper }}",
                 ),
             ],
+            secret: false,
         },
         Block(
             Block {

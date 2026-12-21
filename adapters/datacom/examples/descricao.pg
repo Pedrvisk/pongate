@@ -1,0 +1,31 @@
+<!--
+  Muda a descrição de uma interface com commit. Se o commit for recusado,
+  o driver manda "abort" (nada fica pela metade) e a transação desfaz o
+  que já tinha sido aplicado. Rode com --backup para guardar a
+  configuração antes.
+
+  pongate run descricao.pg --device olt-centro --backup \
+    --var interface="gigabit-ethernet 1/1/1" --var descricao=CLIENTE-X
+-->
+<vars>
+  interface = gigabit-ethernet 1/1/1
+  descricao = GERENCIADO-PONGATE
+</vars>
+
+<transaction>
+  <ssh mode="config">
+    interface {{ interface }}
+    description {{ descricao }}
+  </ssh>
+  <rollback>
+    <ssh mode="config">
+      interface {{ interface }}
+      no description
+    </ssh>
+  </rollback>
+  <verify>
+    <ssh as="cfg">show running-config</ssh>
+  </verify>
+</transaction>
+
+<log>{{ device.name }}: {{ interface }} com a descrição {{ descricao }}: {{ ("description " ~ descricao) in cfg.raw }}</log>

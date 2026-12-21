@@ -184,11 +184,26 @@ where
         }
 
         if mode == Mode::Config && self.driver.is_config(&self.prompt) {
-            for command in self.driver.config_exit.clone() {
-                if let Err(err) = self.command(&command, timeout, None).await
-                    && result.is_ok()
-                {
-                    result = Err(err);
+            let abort = self.driver.config_abort.clone();
+            if result.is_ok() || abort.is_empty() {
+                for command in self.driver.config_exit.clone() {
+                    if let Err(err) = self.command(&command, timeout, None).await {
+                        if result.is_ok() {
+                            result = Err(err);
+                        }
+                        // Commit recusado: descarta o resto em vez de
+                        // seguir para a saída (que perguntaria se grava).
+                        if !abort.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+            if result.is_err() && !abort.is_empty() && self.driver.is_config(&self.prompt) {
+                for command in abort {
+                    if let Err(err) = self.command(&command, timeout, None).await {
+                        tracing::warn!(%command, %err, "não consegui descartar a configuração");
+                    }
                 }
             }
         }

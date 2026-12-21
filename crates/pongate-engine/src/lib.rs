@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use pongate_core::{
     BlockRequest, Credential, Device, Output, OutputStatus, Target, Transport, TxOptions, Vars,
+    is_secret_name,
 };
 use pongate_drivers::Drivers;
 use pongate_script::{Block, BlockKind, Node, Script, SetNode, TransactionNode, WaitNode};
@@ -235,6 +236,14 @@ impl Engine {
         F: FnMut(Event) + Send,
     {
         self.check(script)?;
+        for value in script_secrets(script) {
+            self.templates.remember_secret(&value);
+        }
+        for (name, value) in &input.vars {
+            if is_secret_name(name) {
+                remember_value(&self.templates, value);
+            }
+        }
 
         let mut run = Run::new(self, input);
         let result = async {
@@ -431,7 +440,7 @@ fn check_nodes(
                     })?;
                 }
             }
-            Node::Vars { line, vars } => {
+            Node::Vars { line, vars, .. } => {
                 for (name, _) in vars {
                     check_var_name(*line, name)?;
                 }
@@ -613,6 +622,79 @@ fn parse_seconds(line: usize, name: &str, value: &str) -> Result<f64, EngineErro
 
 /// Texto de uma variável para comparar: a própria string ou o `raw` de uma
 /// saída de bloco.
+/// Guarda para mascarar o texto de um valor (as folhas, em listas e
+/// objetos).
+fn remember_value(templates: &Templates, value: &Value) {
+    match value {
+        Value::Null => {}
+        Value::String(s) => templates.remember_secret(s),
+        Value::Array(items) => items.iter().for_each(|v| remember_value(templates, v)),
+        Value::Object(map) => map.values().for_each(|v| remember_value(templates, v)),
+        other => templates.remember_secret(&other.to_string()),
+    }
+}
+
+/// Senhas escritas no próprio script, sem rodar nada: valores de
+/// `<secrets>`, de entradas de `<vars>` e de atributos com nome de senha
+/// (`password`, `senha`, `community`, `token`...). Valores com `{{ }}`
+/// ficam de fora (o engine guarda o valor final quando renderiza). Serve
+/// para mascarar o script e o histórico antes da execução começar.
+pub fn script_secrets(script: &Script) -> Vec<String> {
+    fn literal(value: &str, out: &mut Vec<String>) {
+        let value = value.trim();
+        if !value.is_empty() && !value.contains("{{") {
+            out.push(value.to_owned());
+        }
+    }
+    fn attrs(attrs: &pongate_script::Attrs, out: &mut Vec<String>) {
+        for (k, v) in attrs {
+            if is_secret_name(k) {
+                literal(v, out);
+            }
+        }
+    }
+    fn walk(nodes: &[Node], out: &mut Vec<String>) {
+        for node in nodes {
+            match node {
+                Node::Block(b) => attrs(&b.attrs, out),
+                Node::Vars { vars, secret, .. } => {
+                    for (name, value) in vars {
+                        if *secret || is_secret_name(name) {
+                            literal(value, out);
+                        }
+                    }
+                }
+                Node::Set(s) => {
+                    if is_secret_name(&s.var)
+                        && let Some(v) = s.attrs.get("value")
+                    {
+                        literal(v, out);
+                    }
+                }
+                Node::If(n) => {
+                    walk(&n.then, out);
+                    walk(&n.otherwise, out);
+                }
+                Node::For(n) => walk(&n.body, out),
+                Node::Wait(n) => walk(&n.body, out),
+                Node::Transaction(n) => {
+                    for step in &n.steps {
+                        walk(std::slice::from_ref(&step.node), out);
+                        walk(&step.rollback, out);
+                    }
+                    walk(&n.verify, out);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&script.nodes, &mut out);
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn value_text(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -736,7 +818,9 @@ impl Run<'_> {
     {
         for node in nodes {
             match node {
-                Node::Vars { line, vars } => self.define_vars(*line, vars, on_event)?,
+                Node::Vars { line, vars, secret } => {
+                    self.define_vars(*line, vars, *secret, on_event)?
+                }
                 Node::Block(block) => self.block(block, on_event).await?,
                 Node::Set(set) => self.set(set, on_event)?,
                 Node::Wait(wait) => Box::pin(self.wait(wait, on_event)).await?,
@@ -772,6 +856,11 @@ impl Run<'_> {
     where
         F: FnMut(Event) + Send,
     {
+        // Nome de senha (`senha`, `snmp_community`, `api_token`...): o valor
+        // é guardado antes do evento, para sair mascarado em todo lugar.
+        if is_secret_name(name) {
+            remember_value(&self.engine.templates, &value);
+        }
         self.set_var(name, value.clone());
         on_event(Event::VarSet {
             line,
@@ -784,6 +873,7 @@ impl Run<'_> {
         &mut self,
         line: usize,
         vars: &[(String, String)],
+        secret: bool,
         on_event: &mut F,
     ) -> Result<(), EngineError>
     where
@@ -791,10 +881,16 @@ impl Run<'_> {
     {
         for (name, raw) in vars {
             // Variável passada de fora vence o valor padrão do script.
-            if self.input.vars.contains_key(name) {
+            if let Some(value) = self.input.vars.get(name) {
+                if secret {
+                    remember_value(&self.engine.templates, value);
+                }
                 continue;
             }
             let value = parse_scalar(&self.render(line, raw)?);
+            if secret {
+                remember_value(&self.engine.templates, &value);
+            }
             self.script_vars.insert(name.clone(), value.clone());
             let mut all = self.input.vars.clone();
             all.extend(self.script_vars.clone());
@@ -1233,8 +1329,11 @@ impl Run<'_> {
 
         // Valor com quebra de linha não vira comando a mais na CLI, e no
         // NETCONF o valor é escapado para não mudar o XML.
+        // Adapter recebe o texto como está (ex.: a saída de outro bloco com
+        // várias linhas, para tratar); ele não é uma CLI.
         let escape = match block.kind {
             BlockKind::Netconf => Escape::Xml,
+            BlockKind::Adapter(_) => Escape::None,
             _ => Escape::Cli,
         };
         let body = self
@@ -1247,7 +1346,11 @@ impl Run<'_> {
             })?;
         let mut attrs = BTreeMap::new();
         for (k, v) in &block.attrs {
-            attrs.insert(k.clone(), self.render(block.line, v)?);
+            let value = self.render(block.line, v)?;
+            if is_secret_name(k) {
+                self.engine.templates.remember_secret(&value);
+            }
+            attrs.insert(k.clone(), value);
         }
         let request = BlockRequest { body, attrs };
 

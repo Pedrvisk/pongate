@@ -115,7 +115,7 @@ fn install_configure_and_use_in_script() {
         "{stderr}"
     );
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(report["vars"]["e"]["raw"], "token SEGREDO-123");
+    assert_eq!(report["vars"]["e"]["raw"], "token ***");
     let id = report["history_id"].as_str().unwrap().to_owned();
 
     // No histórico o valor do segredo vira *** (fora o texto do script,

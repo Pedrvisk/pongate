@@ -1,0 +1,28 @@
+# Datacom DmOS (DM4610, DM4615, DM4170, DM4370...): CLI estilo commit.
+name = "datacom_dmos"
+description = "Datacom DmOS (OLTs e switches)"
+
+# OLT#, OLT(config)#, OLT(config-gpon-onu-1/1/1/0)# ...
+prompt = '^(?P<host>[\w.\-@/:+]{1,63})(?:\([\w.\-@/:+ ]{1,80}\))?#\s*$'
+privileged_prompt = '#\s*$'
+config_prompt = '\(config[^)]*\)#\s*$'
+
+# Paginação "--More--"; "paginate false" desliga só nesta sessão.
+pager = '-+\s*More\s*-+'
+pager_continue = " "
+disable_paging = ["paginate false"]
+
+# As mudanças ficam pendentes até o commit. Se um comando ou o commit
+# falhar, "abort" descarta tudo e volta ao modo normal.
+config_enter = ["config"]
+config_exit = ["commit", "end"]
+config_abort = ["abort"]
+
+backup_command = "show running-config"
+
+errors = [
+  '^\s*syntax error\b',
+  '^\s*Error:',
+  '^\s*Aborted:',
+  '^\s*% ?(?:Invalid input|Incomplete command|Unknown command)',
+]

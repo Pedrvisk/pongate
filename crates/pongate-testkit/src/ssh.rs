@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::netconf::{FakeNetconf, NetconfState};
-use crate::{CiscoOptions, FakeCisco, NetconfOptions};
+use crate::{CiscoOptions, DmosOptions, FakeCisco, FakeDmos, NetconfOptions};
 
 /// Opções do servidor SSH falso.
 #[derive(Debug, Clone)]
@@ -21,6 +21,8 @@ pub struct SshServerOptions {
     /// Chave pública aceita para login por chave.
     pub authorized_key: Option<PublicKey>,
     pub cisco: CiscoOptions,
+    /// Atende como um Datacom DmOS no lugar do Cisco.
+    pub dmos: Option<DmosOptions>,
     /// Atende o subsistema `netconf`. `None` recusa o subsistema.
     pub netconf: Option<NetconfOptions>,
 }
@@ -33,6 +35,7 @@ impl Default for SshServerOptions {
             keyboard_interactive_only: false,
             authorized_key: None,
             cisco: CiscoOptions::default(),
+            dmos: None,
             netconf: Some(NetconfOptions::default()),
         }
     }
@@ -120,9 +123,38 @@ impl Drop for FakeSshServer {
     }
 }
 
+/// O equipamento atrás do shell SSH.
+enum Shell {
+    Cisco(FakeCisco),
+    Dmos(FakeDmos),
+}
+
+impl Shell {
+    fn greeting(&self) -> Vec<u8> {
+        match self {
+            Shell::Cisco(d) => d.greeting(),
+            Shell::Dmos(d) => d.greeting(),
+        }
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        match self {
+            Shell::Cisco(d) => d.feed(data),
+            Shell::Dmos(d) => d.feed(data),
+        }
+    }
+
+    fn log(&self) -> Arc<Mutex<Vec<String>>> {
+        match self {
+            Shell::Cisco(d) => d.log(),
+            Shell::Dmos(d) => d.log(),
+        }
+    }
+}
+
 struct Handler {
     opts: Arc<SshServerOptions>,
-    device: Option<FakeCisco>,
+    device: Option<Shell>,
     commands: Arc<Mutex<Vec<String>>>,
     netconf_state: Option<Arc<Mutex<NetconfState>>>,
     netconf: Option<FakeNetconf>,
@@ -256,7 +288,10 @@ impl russh::server::Handler for Handler {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)?;
-        let device = FakeCisco::new(self.opts.cisco.clone());
+        let device = match &self.opts.dmos {
+            Some(opts) => Shell::Dmos(FakeDmos::new(opts.clone())),
+            None => Shell::Cisco(FakeCisco::new(self.opts.cisco.clone())),
+        };
         session.data(channel, device.greeting())?;
         self.device = Some(device);
         Ok(())

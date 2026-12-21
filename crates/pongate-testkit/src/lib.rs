@@ -12,6 +12,7 @@
 //!   e confere o contrato do `Transport` (para testar o engine).
 
 mod cisco;
+mod dmos;
 mod mock;
 mod netconf;
 mod snmp;
@@ -19,6 +20,7 @@ mod ssh;
 mod telnet;
 
 pub use cisco::{CiscoOptions, FakeCisco};
+pub use dmos::{DmosOptions, FakeDmos};
 pub use mock::{Call, MockEvent, MockLog, MockProtocol, Reply};
 pub use netconf::NetconfOptions;
 pub use snmp::{FakeSnmpAgent, SnmpAgentOptions};

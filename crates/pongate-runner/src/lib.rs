@@ -21,7 +21,7 @@ use pongate_adapter_host::{AdapterError, Adapters, Limits, Registry};
 use pongate_core::Vars;
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
-use pongate_history::{History, Origin, Run, ScriptInfo, Trigger, time};
+use pongate_history::{History, Masker, Origin, Run, ScriptInfo, Trigger, time};
 use pongate_inventory::{Inventory, Vault};
 use pongate_netconf::NetconfConfig;
 use pongate_schedule::{LastRun, Schedule, Schedules, due};
@@ -194,7 +194,8 @@ pub struct Services {
 pub trait Observer: Send + Sync {
     fn batch_started(&self, _batch: &str, _name: &str, _devices: usize, _max_parallel: u32) {}
     fn device_started(&self, _device: &str) {}
-    fn event(&self, _device: &str, _event: &Event) {}
+    /// `masker` esconde os segredos da execução no que for mostrado.
+    fn event(&self, _device: &str, _event: &Event, _masker: &Masker) {}
     fn device_finished(&self, _result: &DeviceResult) {}
     fn batch_finished(&self, _report: &BatchReport) {}
     /// Problema que não para nada (ex.: histórico indisponível).
@@ -484,6 +485,8 @@ impl DeviceCtx {
             self.job.origin.clone(),
         );
         run.hide_vars(self.job.secret_vars.iter().map(String::as_str));
+        run.add_secrets(pongate_engine::script_secrets(&self.job.script));
+        run.add_secrets(services.adapters.secret_values());
         if let Some(history) = &services.history
             && let Err(err) = history.begin(&run).await
         {
@@ -492,7 +495,8 @@ impl DeviceCtx {
         }
         self.observer.device_started(&name);
         let work = self.engine.run(&self.job.script, &input, |event| {
-            self.observer.event(&name, &event);
+            run.add_secrets(self.engine.secrets());
+            self.observer.event(&name, &event, &run.masker());
             run.record(&event);
         });
         let limit = self.job.device_timeout.filter(|s| *s > 0);

@@ -231,7 +231,7 @@ impl Parser<'_> {
                 attrs.remove("var");
                 Ok(Node::Set(SetNode { var, attrs, line }))
             }
-            "vars" => {
+            "vars" | "secrets" => {
                 // Usa o texto sem dedent para o número da linha bater no erro.
                 let text = self.raw_text(&tag)?;
                 let vars = parse_vars(text).map_err(|(offset, msg)| {
@@ -240,7 +240,11 @@ impl Parser<'_> {
                     err.column = 1;
                     err
                 })?;
-                Ok(Node::Vars { line, vars })
+                Ok(Node::Vars {
+                    line,
+                    vars,
+                    secret: tag.name == "secrets",
+                })
             }
             "log" => Ok(Node::Log {
                 line,

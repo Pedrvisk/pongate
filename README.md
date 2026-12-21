@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.15. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.16. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -26,7 +26,10 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > fica no histórico para voltar depois com `pongate rollback`.
 > [Adapters](#adapters) em WebAssembly trazem tags de script e drivers
 > novos sem recompilar o pongate, isolados e só com a rede e os segredos
-> liberados na instalação. Veja o [roadmap](#roadmap).
+> liberados na instalação; o [adapter Datacom](#adapter-datacom-dmos) já
+> vem no catálogo. Senhas podem ir escritas no script e nunca aparecem em
+> logs, histórico ou erros ([senhas no script](#senhas-no-script)). Veja o
+> [roadmap](#roadmap).
 
 ## Por que
 
@@ -929,6 +932,9 @@ Regras que valem em qualquer script:
   espera) e um valor nulo sai vazio (`{% if x is none %}` testa).
 - **Saída do equipamento não vira template:** um `{{ }}` que veio dentro
   de `x.raw` é inserido como texto no bloco seguinte.
+- **Tags de adapter recebem o texto como está:** um valor com várias
+  linhas (a saída de outro bloco) entra inteiro no corpo, porque o adapter
+  não é uma CLI.
 - **Variável não vira comando:** em `<ssh>`, `<telnet>` e `<snmp>` cada
   linha é um comando, então um valor com quebra de linha (ou outro
   caractere de controle) é recusado antes de qualquer envio. Sem isso, a
@@ -941,7 +947,8 @@ Regras que valem em qualquer script:
   não mudar o RPC. Para inserir um pedaço de XML pronto, use `| safe`.
 - **Segredo fora do histórico:** `{{ community | secret }}` manda o valor
   como está e troca ele por `***` no histórico (veja
-  [Histórico de execuções](#histórico-de-execuções)).
+  [Histórico de execuções](#histórico-de-execuções) e
+  [senhas no script](#senhas-no-script)).
 - **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`,
   `<transaction>`) uma
   dentro da outra; um template que entra em laço gigante ou gera mais de
@@ -953,6 +960,44 @@ Regras que valem em qualquer script:
 > com `<if>`, `<for>`, `<rhai>`, tags de adapter ainda não instalados ou
 > `device`/`group` são recusados com a linha exata antes de qualquer
 > conexão.
+
+### Senhas no script
+
+Qualquer senha pode ir escrita no próprio script: ela vai para o
+equipamento como está, mas sai como `***` no terminal, no relatório
+`--json`, no histórico (inclusive no texto do script guardado), nos erros e
+nas respostas da API. Vale para todas as tags (`<ssh>`, `<telnet>`,
+`<netconf>`, `<snmp>` e adapters). O pongate reconhece a senha de três
+jeitos:
+
+| Como | Exemplo |
+| --- | --- |
+| Bloco `<secrets>` (igual ao `<vars>`, tudo secreto) | `<secrets>`<br>`  api = Tok3n-abc`<br>`</secrets>` |
+| Nome de senha em `<vars>`, `<set>`, `--var` ou atributo de bloco | `senha`, `password`, `snmp_community`, `api_token`, `enable_pass`, `passphrase`, `private_key`... |
+| Filtro `| secret` | `{{ valor | secret }}` |
+
+```xml
+<secrets>
+  radius_key = Ch4ve-Radius
+</secrets>
+<vars>
+  snmp_community = C0mmunity-RW
+  vlan = 120
+</vars>
+
+<ssh mode="config">
+  snmp-server community {{ snmp_community }} RW
+  radius-server key {{ radius_key }}
+</ssh>
+<log>community {{ snmp_community }}</log>   <!-- aparece: community *** -->
+```
+
+O cofre (`pongate credential add`) continua sendo o lugar mais seguro: a
+senha não fica no arquivo do script, no Git ou em backups. A senha de login
+dos equipamentos vem sempre do cofre (ou de `-u` + `PONGATE_PASSWORD`);
+senhas no script são para o que o script configura ou usa. Valores com
+menos de 3 caracteres só são mascarados pelo nome da variável, não dentro
+dos textos.
 
 ### Telnet: `<telnet>`
 
@@ -1319,6 +1364,9 @@ pager = '-+\s*More\s*-+'
 disable_paging = ["terminal length 0", "terminal width 511"]
 config_enter = ["configure terminal"]
 config_exit = ["end"]
+# Só em equipamentos com commit: descarta tudo se um comando ou o commit
+# falhar (ex.: ["abort"] no DmOS). Vazio: usa config_exit.
+config_abort = []
 errors = ['^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command)']
 # Comando do backup da configuração (--backup, <transaction backup="true">)
 backup_command = "show running-config"
@@ -1412,6 +1460,92 @@ O adapter recebe o corpo (já com os templates aplicados), os atributos e
 as variáveis do script em JSON. Os atributos comuns (`as`, `timeout`,
 `on_error`) valem como em qualquer bloco. Os drivers do adapter aparecem
 em `pongate drivers` e servem de `platform` no cadastro.
+
+### Catálogo: adapters oficiais
+
+Alguns adapters vêm junto com o pongate e são instalados pelo nome, sem
+baixar nada:
+
+```bash
+pongate adapter available          # nome, versão, se já está instalado
+pongate adapter install datacom
+```
+
+```powershell
+pongate adapter available --json | ConvertFrom-Json | Format-Table name, version, installed, description
+pongate adapter install datacom
+```
+
+| Adapter | O que traz |
+| --- | --- |
+| [`datacom`](adapters/datacom) | Driver `datacom_dmos` (CLI com commit) e a tag `<datacom>`, que lê as saídas do DmOS (ONUs, alarmes, RSSI, tabelas) em JSON |
+
+### Adapter Datacom (DmOS)
+
+Para OLTs e switches Datacom com DmOS (DM4610, DM4615, DM4170...). Os
+comandos vão pelo `<ssh>`/`<telnet>` com o driver `datacom_dmos`, ou pelo
+`<netconf>`; a tag `<datacom>` transforma a saída em JSON.
+
+```bash
+pongate adapter install datacom
+pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos \
+  --kind olt --credential noc
+pongate run adapters/datacom/examples/onus.pg --device olt-centro --var porta=1/1/1
+# --- [15] olt-centro 1/1/1: 3 ONU(s): 2 up, 1 fora
+# --- [16] fora: ONU 1 DACM00001A02 (cliente maria) motivo Dying gasp
+```
+
+```powershell
+pongate adapter install datacom
+pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos `
+  --kind olt --credential noc
+pongate run adapters\datacom\examples\onus.pg --device olt-centro --var porta=1/1/1
+```
+
+O driver entra em configuração com `config`, grava com `commit` e sai com
+`end`. Se um comando ou o `commit` for recusado (`syntax error`,
+`Error:`, `Aborted:`), ele manda `abort`: nada fica pela metade, e numa
+`<transaction>` os `<rollback>` desfazem os passos anteriores. A
+paginação sai com `paginate false`, e `--backup` guarda o
+`show running-config`.
+
+| `op` de `<datacom>` | Lê | `structured` |
+| --- | --- | --- |
+| `onus` | `show interface gpon <porta> onu` | `total`, `up`, `down`, `onus` e `down_onus` (id, serial, estado, motivo da queda, potências, nome) |
+| `onu` | `show interface gpon <porta> onu <id>` | os campos `chave : valor` (sem o `Password` da ONU) |
+| `rssi` | `show interface gpon <porta> onu <id> rssi` | `rssi_dbm` (RX na OLT) |
+| `alarms` | `show alarm` | `total`, `critical` e `alarms` |
+| `table` | qualquer tabela com linha de traços (`show platform`, `show firmware`...) | lista de linhas, com as colunas em `snake_case` |
+| `kv` | qualquer saída `chave : valor` | objeto |
+
+O texto vem de `from="variavel"` (a saída de um bloco anterior) ou do
+corpo da tag. `N/A` vira nulo e números viram número.
+
+```xml
+<ssh as="tabela">show interface gpon {{ porta }} onu</ssh>
+<datacom op="onus" from="tabela" as="pon"/>
+<log>{{ pon.structured.down }} ONU(s) fora em {{ porta }}</log>
+```
+
+Receitas prontas em [`adapters/datacom/examples`](adapters/datacom/examples):
+
+| Receita | O que faz |
+| --- | --- |
+| `onus.pg` | ONUs de uma porta: total, quantas estão fora e quem |
+| `onu.pg` | Detalhe de uma ONU (modelo, distância, firmware, sinal) e o RX na OLT |
+| `saude.pg` | Firmware ativo, placas e alarmes ativos |
+| `descricao.pg` | Muda a descrição de uma interface com commit, rollback e `--backup` |
+| `netconf.pg` | Configuração completa por NETCONF, em JSON |
+
+> **O que foi validado:** os nomes dos comandos (`paginate false`,
+> `show interface gpon ... onu`, `show alarm`, `show platform`,
+> `show firmware`, `... rssi`) seguem a CLI do DmOS 12.6 de uma DM4610
+> real. Os testes rodam contra um DmOS falso (`pongate-testkit`), cujas
+> tabelas imitam o formato do DmOS mas não são cópia de um equipamento.
+> Antes de usar em produção, confira num equipamento: o formato exato das
+> tabelas da sua versão (a leitura usa a linha de traços, então colunas a
+> mais ou a menos não quebram), as mensagens de erro do commit e os
+> caminhos YANG se for filtrar o NETCONF.
 
 ### Escrever um adapter
 
@@ -1509,7 +1643,7 @@ O desenho completo está no [PLAN.md](PLAN.md).
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática
-15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅
+15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅; catálogo e adapter Datacom (v0.16) ✅
 16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
@@ -1557,7 +1691,7 @@ cargo publish --workspace --dry-run
 ```
 
 A versão das dependências internas fica no `Cargo.toml` da raiz
-(`pongate-core = { version = "0.15.0", path = ... }`) e sobe junto com a
+(`pongate-core = { version = "0.16.0", path = ... }`) e sobe junto com a
 versão do workspace; o workflow confere isso antes de publicar. Uma versão
 publicada não pode ser trocada, só retirada (`cargo yank`).
 

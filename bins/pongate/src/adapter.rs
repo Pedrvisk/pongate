@@ -10,15 +10,23 @@ use clap::Subcommand;
 use pongate_runner::pongate_adapter_host::{self as host, Installed, Limits, Manifest, Registry};
 use serde_json::json;
 
+use crate::catalog;
 use crate::context::StoreArgs;
 
 #[derive(Subcommand)]
 pub enum AdapterCommand {
-    /// Instala (ou atualiza) um adapter a partir da pasta com o
-    /// pongate-adapter.toml. Mostra as permissões pedidas e pede
-    /// confirmação
+    /// Adapters oficiais que vêm com o pongate (instale pelo nome)
+    Available {
+        /// Saída em JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Instala (ou atualiza) um adapter: o nome de um oficial (veja
+    /// `available`) ou a pasta com o pongate-adapter.toml. Mostra as
+    /// permissões pedidas e pede confirmação
     Install {
-        /// Pasta do adapter (ou o caminho do pongate-adapter.toml)
+        /// Nome do catálogo ou pasta do adapter (ou o caminho do
+        /// pongate-adapter.toml)
         source: PathBuf,
         /// Libera as permissões sem perguntar (obrigatório fora de um
         /// terminal quando o adapter pede rede ou segredos)
@@ -141,7 +149,23 @@ fn ask(question: &str) -> anyhow::Result<bool> {
 pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let registry = store.registry()?;
     match command {
-        AdapterCommand::Install { source, yes } => install(&registry, &source, yes),
+        AdapterCommand::Available { json } => available(&registry, json),
+        AdapterCommand::Install { source, yes } => {
+            // Nome sem barra que não é uma pasta: adapter do catálogo.
+            let name = source.to_string_lossy().into_owned();
+            match catalog::find(&name).filter(|_| !source.exists()) {
+                Some(entry) => {
+                    std::fs::create_dir_all(registry.dir()).with_context(|| {
+                        format!("não consegui criar {}", registry.dir().display())
+                    })?;
+                    let dir = entry.extract(registry.dir())?;
+                    let result = install(&registry, &dir, yes);
+                    let _ = std::fs::remove_dir_all(&dir);
+                    result
+                }
+                None => install(&registry, &source, yes),
+            }
+        }
         AdapterCommand::List { json } => {
             let adapters = registry.list()?;
             if json {
@@ -224,6 +248,50 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
+    let mut items = Vec::new();
+    for entry in catalog::CATALOG {
+        let manifest = entry.manifest()?;
+        let installed = registry.get(entry.name).ok();
+        items.push((manifest, installed));
+    }
+    if json {
+        let list: Vec<_> = items
+            .iter()
+            .map(|(m, installed)| {
+                json!({
+                    "name": m.adapter.name,
+                    "version": m.adapter.version,
+                    "description": m.adapter.description,
+                    "pongate": m.adapter.pongate,
+                    "tags": m.provides.tags,
+                    "drivers": m.provides.drivers,
+                    "permissions": {
+                        "net": m.permissions.net,
+                        "secrets": m.permissions.secrets,
+                    },
+                    "installed": installed.as_ref().map(|i| i.manifest.adapter.version.clone()),
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&list)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    for (m, installed) in &items {
+        let status = match installed {
+            Some(i) if i.manifest.adapter.version == m.adapter.version => "instalado".to_owned(),
+            Some(i) => format!("instalado {} (atualize)", i.manifest.adapter.version),
+            None => "disponível".to_owned(),
+        };
+        println!(
+            "{:<12} {:<8} {:<24} {}",
+            m.adapter.name, m.adapter.version, status, m.adapter.description
+        );
+    }
+    eprintln!("instale com: pongate adapter install <nome>");
+    Ok(ExitCode::SUCCESS)
 }
 
 fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::Result<ExitCode> {

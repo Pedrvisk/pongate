@@ -188,6 +188,7 @@ fn leaf() -> impl Strategy<Value = Node> {
             Node::Vars {
                 line: 0,
                 vars: vars.into_iter().map(|(k, v)| (k, v.trim().to_owned())).collect(),
+                secret: false,
             }
         }),
         1 => (ident(), attrs(&["var"])).prop_map(|(var, attrs)| {
@@ -347,12 +348,13 @@ fn write_nodes(out: &mut String, nodes: &[Node], style: &Style, depth: usize) {
                 write_body(out, &b.body, &format!("{pad}{}", style.indent));
                 out.push_str(&format!("{pad}</{tag}>\n"));
             }
-            Node::Vars { vars, .. } => {
-                out.push_str("<vars>\n");
+            Node::Vars { vars, secret, .. } => {
+                let tag = if *secret { "secrets" } else { "vars" };
+                out.push_str(&format!("<{tag}>\n"));
                 for (k, v) in vars {
                     out.push_str(&format!("{pad}{}{k} = {v}\n", style.indent));
                 }
-                out.push_str(&format!("{pad}</vars>\n"));
+                out.push_str(&format!("{pad}</{tag}>\n"));
             }
             Node::Set(set) => {
                 out.push_str("<set var=");

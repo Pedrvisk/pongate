@@ -379,6 +379,17 @@ tipo do equipamento NÃO vem de adapter: fica no cadastro (seção 4).
 - Exemplo em `adapters/examples/texto` (Rust + wit-bindgen, alvo
   `wasm32-wasip2`), com o `.wasm` no repositório para os testes.
 
+### 8.1.1 Feito na v0.16
+
+- Catálogo embutido no binário (`bins/pongate/catalog`, copiado de
+  `adapters/<nome>` por `adapters/build-catalog.sh`; um teste confere que
+  as cópias batem): `pongate adapter available` e `install <nome>`.
+- Adapter oficial `datacom`: driver `datacom_dmos` (com `config_abort`) e
+  tag `<datacom>` que lê saídas do DmOS (tabelas pela linha de traços,
+  `chave : valor`, RSSI) em JSON. O adapter não fala com o equipamento
+  (WASM sem sockets): os comandos vão pelo `<ssh>`/`<netconf>` e o adapter
+  trata o texto (`from="var"`).
+
 ### 8.2 Próximos pontos de extensão
 
 | Ponto de extensão | Exemplo |

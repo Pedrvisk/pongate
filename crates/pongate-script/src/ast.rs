@@ -47,10 +47,13 @@ impl Script {
 pub enum Node {
     /// Bloco de protocolo: `<ssh>`, `<netconf>`, `<zabbix:ack>` ...
     Block(Block),
-    /// `<vars>` com linhas `chave = valor`.
+    /// `<vars>` com linhas `chave = valor`. Em `<secrets>` (`secret`), os
+    /// valores são mascarados no histórico, nos logs e nos erros.
     Vars {
         line: usize,
         vars: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret: bool,
     },
     /// `<set var="x" from="y" regex="..."/>`
     Set(SetNode),

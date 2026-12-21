@@ -9,7 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use chrono::Utc;
 use clap::{Args, Subcommand};
-use pongate_history::History;
+use pongate_history::{History, Masker};
 use pongate_inventory::{Inventory, Selector};
 use pongate_runner::{
     BatchReport, DeviceLocks, DeviceResult, Observer, Services, run_schedule, schedule_origin,
@@ -559,10 +559,10 @@ impl Observer for CliObserver {
         eprintln!("[{device}] começou");
     }
 
-    fn event(&self, device: &str, event: &pongate_engine::Event) {
+    fn event(&self, device: &str, event: &pongate_engine::Event, masker: &Masker) {
         if self.progress {
             let mut err = std::io::stderr().lock();
-            write_event(&mut err, event, &format!("[{device}] "));
+            write_event(&mut err, event, &format!("[{device}] "), masker);
             let _ = err.flush();
         }
     }

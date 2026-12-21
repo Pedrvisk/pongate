@@ -210,6 +210,23 @@ jobs:
       - name: Check (todas as features, todos os targets)
         run: cargo check --workspace --all-targets --all-features --locked
 
+  adapters:
+    name: Adapters oficiais (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Testes dos adapters
+        run: |
+          for dir in adapters/datacom adapters/examples/texto; do
+            (cd "$dir" && cargo test --locked && cargo build --release --locked --target wasm32-wasip2)
+          done
+
   audit:
     name: Auditoria de segurança
     runs-on: ubuntu-latest

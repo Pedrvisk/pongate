@@ -10,7 +10,7 @@ use clap::{Args, ValueEnum};
 use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Event, RunInput};
-use pongate_history::{History, Origin, Run, ScriptInfo, Trigger};
+use pongate_history::{History, Masker, Origin, Run, ScriptInfo, Trigger};
 use pongate_runner::pongate_adapter_host::Adapters;
 use pongate_ssh::HostKeyPolicy;
 
@@ -425,11 +425,33 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         &adapters,
     );
 
+    // Tudo o que não pode aparecer: senhas da credencial, variáveis
+    // secretas, senhas escritas no script e segredos dos adapters.
+    let mut known: Vec<String> = std::iter::once(&input.credential)
+        .chain(input.credentials.values())
+        .flat_map(|c| c.kind.secret_values())
+        .map(str::to_owned)
+        .collect();
+    for name in &secret_names {
+        if let Some(value) = input.vars.get(name) {
+            known.push(
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string()),
+            );
+        }
+    }
+    known.extend(pongate_engine::script_secrets(&script));
+    known.extend(adapters.secret_values());
+    let masker = || Masker::new(known.iter().cloned().chain(engine.secrets()));
+
     let json = args.json;
-    let (history, mut run) = start_history(&args, store, &source, &input, &secret_names).await;
+    let (history, mut run) =
+        start_history(&args, store, &source, &input, &secret_names, &known).await;
     let result = engine
         .run(&script, &input, |event| {
-            print_event(&event, json);
+            print_event(&event, json, &masker());
             if let Some(run) = run.as_mut() {
                 run.record(&event);
             }
@@ -440,11 +462,13 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         run.add_secrets(adapters.secret_values());
     }
     let run_id = finish_history(history.as_ref(), run.as_mut(), &result).await;
+    let masker = masker();
 
     match result {
         Ok(report) => {
             if json {
                 let mut value = serde_json::to_value(&report)?;
+                masker.mask_json(&mut value);
                 if let (Some(id), Some(map)) = (run_id, value.as_object_mut()) {
                     map.insert("history_id".to_owned(), id.into());
                 }
@@ -457,7 +481,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
             })
         }
         Err(err) => {
-            eprintln!("erro: {err}");
+            eprintln!("erro: {}", masker.mask(&err.to_string()));
             Ok(ExitCode::FAILURE)
         }
     }
@@ -471,6 +495,7 @@ async fn start_history(
     source: &str,
     input: &RunInput,
     secret_vars: &[String],
+    secrets: &[String],
 ) -> (Option<History>, Option<Run>) {
     if args.no_history {
         return (None, None);
@@ -503,6 +528,7 @@ async fn start_history(
     };
     let mut run = Run::start(script, input, origin);
     run.hide_vars(secret_vars.iter().map(String::as_str));
+    run.add_secrets(secrets.iter().cloned());
     if let Err(err) = history.begin(&run).await {
         eprintln!("aviso: execução não será gravada no histórico: {err}");
         return (None, None);
@@ -532,18 +558,26 @@ async fn finish_history(
 
 /// Andamento legível. Com `--json` vai para o stderr, para o stdout ficar
 /// só com o relatório.
-fn print_event(event: &Event, json: bool) {
+fn print_event(event: &Event, json: bool, masker: &Masker) {
     let mut out: Box<dyn Write> = if json {
         Box::new(std::io::stderr().lock())
     } else {
         Box::new(std::io::stdout().lock())
     };
-    write_event(&mut *out, event, "");
+    write_event(&mut *out, event, "", masker);
 }
 
 /// Escreve o andamento de um evento; `prefix` vai no começo de cada linha
-/// (o nome do equipamento nas rodadas com vários).
-pub fn write_event(out: &mut dyn Write, event: &Event, prefix: &str) {
+/// (o nome do equipamento nas rodadas com vários). Os segredos de `masker`
+/// saem como `***`.
+pub fn write_event(out: &mut dyn Write, event: &Event, prefix: &str, masker: &Masker) {
+    let mut text = Vec::new();
+    format_event(&mut text, event, prefix);
+    let text = String::from_utf8_lossy(&text);
+    let _ = out.write_all(masker.mask(&text).as_bytes());
+}
+
+fn format_event(out: &mut dyn Write, event: &Event, prefix: &str) {
     let _ = match event {
         Event::BlockStarted { line, tag, var, .. } => match var {
             Some(var) => writeln!(out, "{prefix}==> [{line}] <{tag} as=\"{var}\">"),

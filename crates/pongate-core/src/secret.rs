@@ -2,6 +2,32 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// Pedaços de nome que indicam valor sensível. Variável, atributo ou
+/// entrada de `<vars>` com um desses no nome tem o valor mascarado no
+/// histórico, nos logs e nos erros.
+const SECRET_WORDS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "pwd",
+    "senha",
+    "secret",
+    "segredo",
+    "token",
+    "community",
+    "apikey",
+    "api_key",
+    "private_key",
+    "chave_privada",
+];
+
+/// `true` para nomes como `password`, `senha_admin`, `snmpCommunity`,
+/// `api_token` ou `pass` (sozinho ou no fim: `enable_pass`).
+pub fn is_secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase().replace('-', "_");
+    SECRET_WORDS.iter().any(|w| lower.contains(w)) || lower == "pass" || lower.ends_with("_pass")
+}
+
 /// Valor sensível (senha, community, chave).
 ///
 /// `Debug` e `Display` nunca mostram o conteúdo, assim um segredo não vaza

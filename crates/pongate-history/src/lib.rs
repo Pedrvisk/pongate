@@ -46,6 +46,49 @@ pub const MASK: &str = "***";
 /// dentro dos textos (`"1"` apagaria todos os números da saída).
 const MIN_SECRET_LEN: usize = 3;
 
+/// Troca valores secretos por [`MASK`] em textos e JSON. Serve para o que
+/// sai fora do histórico (terminal, logs, respostas da API).
+#[derive(Debug, Clone, Default)]
+pub struct Masker(Vec<String>);
+
+impl Masker {
+    /// Valores a esconder; os curtos demais (menos de 3 caracteres) ficam
+    /// de fora, e o maior vem primeiro (um segredo que contém outro some
+    /// inteiro).
+    pub fn new(values: impl IntoIterator<Item = String>) -> Self {
+        let mut list: Vec<String> = values
+            .into_iter()
+            .filter(|s| s.len() >= MIN_SECRET_LEN)
+            .collect();
+        list.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        list.dedup();
+        Self(list)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn mask(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        self.mask_in_place(&mut out);
+        out
+    }
+
+    pub fn mask_in_place(&self, text: &mut String) {
+        for secret in &self.0 {
+            if text.contains(secret.as_str()) {
+                *text = text.replace(secret.as_str(), MASK);
+            }
+        }
+    }
+
+    /// Mascara todos os textos de um JSON (chaves ficam).
+    pub fn mask_json(&self, value: &mut Value) {
+        mask_json(value, &|text: &mut String| self.mask_in_place(text));
+    }
+}
+
 /// Erro do histórico.
 #[derive(Debug, thiserror::Error)]
 pub enum HistoryError {
@@ -437,30 +480,16 @@ impl Run {
             .extend(values.into_iter().filter(|v| !v.is_empty()));
     }
 
-    /// Segredos que entram na troca por texto, o maior primeiro (um segredo
-    /// que contém outro some inteiro).
-    fn secret_list(&self) -> Vec<&str> {
-        let mut secrets: Vec<&str> = self
-            .secrets
-            .0
-            .iter()
-            .map(String::as_str)
-            .filter(|s| s.len() >= MIN_SECRET_LEN)
-            .collect();
-        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        secrets
+    /// Os segredos desta execução, para mascarar o que sai fora do
+    /// histórico (terminal, logs).
+    pub fn masker(&self) -> Masker {
+        Masker::new(self.secrets.0.iter().cloned())
     }
 
     /// `text` com os segredos desta execução mascarados (para mensagens
     /// que saem fora do histórico, como o erro na resposta da API).
     pub fn mask_text(&self, text: &str) -> String {
-        let mut out = text.to_owned();
-        for secret in self.secret_list() {
-            if out.contains(secret) {
-                out = out.replace(secret, MASK);
-            }
-        }
-        out
+        self.masker().mask(text)
     }
 
     /// Cópia com os segredos mascarados, como vai para o banco.
@@ -473,17 +502,13 @@ impl Run {
                 }
             }
         }
-        let secrets = self.secret_list();
-        if secrets.is_empty() {
+        let masker = self.masker();
+        if masker.is_empty() {
             return out;
         }
-        let mask = |text: &mut String| {
-            for secret in &secrets {
-                if text.contains(secret) {
-                    *text = text.replace(secret, MASK);
-                }
-            }
-        };
+        let mask = |text: &mut String| masker.mask_in_place(text);
+        // Senha escrita no próprio script também some do texto guardado.
+        mask(&mut out.script.source);
         let mask_value = |value: &mut Value| mask_json(value, &mask);
         if let Some(error) = &mut out.error {
             mask(error);

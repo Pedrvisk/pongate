@@ -147,7 +147,7 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
     }
     let result = engine
         .restore_config(&input, protocol, &backup.config, |event| {
-            write_event(&mut std::io::stdout().lock(), &event, "");
+            write_event(&mut std::io::stdout().lock(), &event, "", &run.masker());
             run.record(&event);
         })
         .await;

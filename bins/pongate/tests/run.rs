@@ -304,3 +304,91 @@ async fn snmp_only_script_with_community_from_env() {
         "{stderr}"
     );
 }
+
+/// Senha escrita no script: vai para o equipamento, mas nunca aparece no
+/// terminal, no relatório JSON, no histórico (nem no texto do script
+/// guardado) ou nos erros.
+#[tokio::test(flavor = "multi_thread")]
+async fn passwords_in_the_script_never_show_up() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let port = server.port.to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("senhas.pg");
+    std::fs::write(
+        &script,
+        r#"<secrets>
+  api = Tok3n-API-1
+</secrets>
+<vars>
+  snmp_community = C0mmunity-RW
+</vars>
+<ssh as="ver" password="Login-P4ss">show version</ssh>
+<log>community {{ snmp_community }} token {{ api }}</log>
+<set var="eco" value="{{ api }}"/>
+<ssh>show {{ snmp_community }}</ssh>
+"#,
+    )
+    .unwrap();
+    let script = script.to_string_lossy().into_owned();
+    let db = dir.path().join("h.db");
+
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_pongate"))
+            .args([
+                "run",
+                &script,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &port,
+                "--name",
+                "sw01",
+                "--platform",
+                "cisco_ios",
+                "-u",
+                "admin",
+                "--host-key",
+                "accept-any",
+                "--json",
+            ])
+            .env("PONGATE_DB", &db)
+            .env("PONGATE_ADAPTERS_DIR", db.with_file_name("adapters"))
+            .env("PONGATE_PASSWORD", "cisco")
+            .env("PONGATE_ENABLE_PASSWORD", "enable123")
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        stderr.contains("community *** token ***"),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let id = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("histórico: execução "))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    let show = Command::new(env!("CARGO_BIN_EXE_pongate"))
+        .args(["history", "show", &id, "--json"])
+        .env("PONGATE_DB", dir.path().join("h.db"))
+        .output()
+        .unwrap();
+    let history = String::from_utf8_lossy(&show.stdout).into_owned();
+    assert!(history.contains("community *** token ***"), "{history}");
+    // A senha de login do servidor falso ("cisco") aparece no `show version`
+    // como nome do fabricante, então fica de fora da conferência.
+    for secret in ["Tok3n-API-1", "C0mmunity-RW", "Login-P4ss", "enable123"] {
+        assert!(!stdout.contains(secret), "{secret} no stdout:\n{stdout}");
+        assert!(!stderr.contains(secret), "{secret} no stderr:\n{stderr}");
+        assert!(
+            !history.contains(secret),
+            "{secret} no histórico:\n{history}"
+        );
+    }
+}

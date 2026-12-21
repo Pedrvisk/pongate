@@ -277,7 +277,7 @@ fn vars_block_details() {
         "<vars>\n  # comentário\n  a=1\n  b = x = y\n  c =\n  d = {{ a }}-{{ b | upper }}\n  e = # não é comentário\n</vars>",
     )
     .unwrap();
-    let Node::Vars { vars, line } = &script.nodes[0] else {
+    let Node::Vars { vars, line, .. } = &script.nodes[0] else {
         panic!()
     };
     assert_eq!(*line, 1);

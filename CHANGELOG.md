@@ -5,6 +5,34 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-21
+
+### Adicionado
+
+- Senhas escritas no script: o bloco `<secrets>` (igual ao `<vars>`), e
+  variáveis, entradas de `<vars>`, `<set>`, `--var` e atributos com nome
+  de senha (`senha`, `password`, `snmp_community`, `api_token`,
+  `enable_pass`...) vão para o equipamento como estão e saem como `***` no
+  terminal, no relatório `--json`, no histórico (inclusive no texto do
+  script guardado), nos erros e no andamento das rodadas.
+- Catálogo de adapters oficiais embutido no binário:
+  `pongate adapter available` e `pongate adapter install <nome>`.
+- Adapter oficial `datacom` (DmOS): driver `datacom_dmos` e a tag
+  `<datacom op="onus|onu|rssi|alarms|table|kv">`, que lê as saídas do
+  DmOS em JSON (sem o `Password` das ONUs), com receitas em
+  `adapters/datacom/examples`.
+- Drivers: `config_abort`, para equipamentos com commit: se um comando ou
+  o commit falhar, descarta a configuração pendente (`abort` no DmOS) em
+  vez de sair perguntando se grava.
+- `pongate-testkit`: DmOS falso (`SshServerOptions.dmos`).
+- CI: job que testa e compila os adapters para `wasm32-wasip2`.
+
+### Alterado
+
+- Corpo das tags de adapter não passa mais pela regra da CLI: um valor
+  com várias linhas (a saída de outro bloco) entra inteiro.
+- `Observer::event` recebe um `Masker` com os segredos da execução.
+
 ## [0.15.0] - 2026-12-21
 
 ### Adicionado
