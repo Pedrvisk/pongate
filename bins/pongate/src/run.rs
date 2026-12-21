@@ -127,6 +127,11 @@ pub struct RunArgs {
     #[arg(long)]
     json: bool,
 
+    /// Guarda a configuração em uso no histórico antes do primeiro bloco
+    /// (volta com `pongate rollback <execução>`)
+    #[arg(long)]
+    backup: bool,
+
     /// Não grava esta execução no histórico
     #[arg(long)]
     no_history: bool,
@@ -145,7 +150,7 @@ pub struct RunArgs {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum HostKeyMode {
+pub(crate) enum HostKeyMode {
     /// Grava chaves novas no known_hosts e recusa chaves que mudaram
     AcceptNew,
     /// Só aceita hosts que já estão no known_hosts
@@ -159,6 +164,20 @@ pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
 }
 
 pub use pongate_runner::build_engine;
+
+/// Política de chave do host a partir das opções da linha de comando.
+pub(crate) fn host_key_policy(
+    fingerprint: Option<String>,
+    mode: HostKeyMode,
+    known_hosts: Option<PathBuf>,
+) -> HostKeyPolicy {
+    match (fingerprint, mode) {
+        (Some(fp), _) => HostKeyPolicy::Fingerprint(fp),
+        (None, HostKeyMode::AcceptNew) => HostKeyPolicy::AcceptNew { known_hosts },
+        (None, HostKeyMode::Strict) => HostKeyPolicy::Strict { known_hosts },
+        (None, HostKeyMode::AcceptAny) => HostKeyPolicy::AcceptAny,
+    }
+}
 
 /// `--secret-var`: `NOME=VALOR`, ou só `NOME` (valor de
 /// `PONGATE_SECRET_<NOME>` ou perguntado no terminal).
@@ -373,16 +392,11 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         );
     }
 
-    let host_key = match (&args.host_key_fingerprint, args.host_key) {
-        (Some(fp), _) => HostKeyPolicy::Fingerprint(fp.clone()),
-        (None, HostKeyMode::AcceptNew) => HostKeyPolicy::AcceptNew {
-            known_hosts: args.known_hosts.clone(),
-        },
-        (None, HostKeyMode::Strict) => HostKeyPolicy::Strict {
-            known_hosts: args.known_hosts.clone(),
-        },
-        (None, HostKeyMode::AcceptAny) => HostKeyPolicy::AcceptAny,
-    };
+    let host_key = host_key_policy(
+        args.host_key_fingerprint.clone(),
+        args.host_key,
+        args.known_hosts.clone(),
+    );
 
     let mut vars = parse_vars(&args.vars)?;
     let secret_vars = secret_vars(&args.secret_vars)?;
@@ -391,7 +405,11 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     }
     let secret_names: Vec<String> = secret_vars.keys().cloned().collect();
     vars.extend(secret_vars);
+    if args.backup && args.no_history {
+        bail!("--backup guarda a configuração no histórico; não combina com --no-history");
+    }
     let input = RunInput {
+        backup: args.backup,
         device,
         credential,
         credentials,
@@ -551,6 +569,16 @@ pub fn write_event(out: &mut dyn Write, event: &Event, prefix: &str) {
         }
         Event::Log { line, message } => writeln!(out, "{prefix}--- [{line}] {message}"),
         Event::Wait { line, message } => writeln!(out, "{prefix}... [{line}] <wait> {message}"),
+        Event::Transaction { line, message } => {
+            writeln!(out, "{prefix}*** [{line}] <transaction> {message}")
+        }
+        Event::Backup {
+            protocol, config, ..
+        } => writeln!(
+            out,
+            "{prefix}*** backup da configuração via {protocol} ({} bytes)",
+            config.len()
+        ),
     };
 }
 

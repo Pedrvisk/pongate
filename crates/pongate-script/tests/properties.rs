@@ -11,7 +11,10 @@
 
 use std::collections::BTreeMap;
 
-use pongate_script::{Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, WaitNode, parse};
+use pongate_script::{
+    Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, TransactionNode, TxStep, WaitNode,
+    parse,
+};
 use proptest::prelude::*;
 
 fn config() -> ProptestConfig {
@@ -244,6 +247,45 @@ fn node() -> impl Strategy<Value = Node> {
     })
 }
 
+/// `<transaction>` (só no nível de cima: não pode haver uma dentro de
+/// outra), com passos, `<rollback>` opcional e `<verify>` opcional.
+fn transaction() -> impl Strategy<Value = Node> {
+    (
+        prop::collection::vec(
+            (
+                node(),
+                prop::option::of(prop::collection::vec(node(), 1..3)),
+            ),
+            1..4,
+        ),
+        prop::collection::vec(node(), 0..3),
+        prop::option::of(Just("120".to_owned())),
+    )
+        .prop_map(|(steps, verify, confirm)| {
+            let mut attrs = BTreeMap::new();
+            if let Some(value) = confirm {
+                attrs.insert("confirm_timeout".to_owned(), value);
+            }
+            Node::Transaction(TransactionNode {
+                attrs,
+                steps: steps
+                    .into_iter()
+                    .map(|(node, rollback)| TxStep {
+                        node,
+                        rollback_line: rollback.as_ref().map(|_| 0),
+                        rollback: rollback.unwrap_or_default(),
+                    })
+                    .collect(),
+                verify,
+                line: 0,
+            })
+        })
+}
+
+fn top_node() -> impl Strategy<Value = Node> {
+    prop_oneof![6 => node(), 1 => transaction()]
+}
+
 /// Como o texto vai ser escrito.
 #[derive(Debug, Clone)]
 struct Style {
@@ -348,6 +390,25 @@ fn write_nodes(out: &mut String, nodes: &[Node], style: &Style, depth: usize) {
                 write_nodes(out, &n.body, style, depth + 1);
                 out.push_str(&format!("{pad}</wait>\n"));
             }
+            Node::Transaction(n) => {
+                out.push_str("<transaction");
+                write_attrs(out, &n.attrs);
+                out.push_str(">\n");
+                for step in &n.steps {
+                    write_nodes(out, std::slice::from_ref(&step.node), style, depth + 1);
+                    if step.rollback_line.is_some() {
+                        out.push_str(&format!("{pad}{}<rollback>\n", style.indent));
+                        write_nodes(out, &step.rollback, style, depth + 2);
+                        out.push_str(&format!("{pad}{}</rollback>\n", style.indent));
+                    }
+                }
+                if !n.verify.is_empty() {
+                    out.push_str(&format!("{pad}{}<verify>\n", style.indent));
+                    write_nodes(out, &n.verify, style, depth + 2);
+                    out.push_str(&format!("{pad}{}</verify>\n", style.indent));
+                }
+                out.push_str(&format!("{pad}</transaction>\n"));
+            }
             Node::Rhai { code, .. } => {
                 out.push_str("<rhai>");
                 write_body(out, code, &style.indent);
@@ -411,6 +472,19 @@ fn strip_lines(nodes: &mut [Node], source_lines: &[&str]) {
                 n.line = 0;
                 strip_lines(&mut n.body, source_lines);
             }
+            Node::Transaction(n) => {
+                at(n.line, "transaction");
+                n.line = 0;
+                for step in &mut n.steps {
+                    strip_lines(std::slice::from_mut(&mut step.node), source_lines);
+                    if let Some(line) = step.rollback_line {
+                        at(line, "rollback");
+                        step.rollback_line = Some(0);
+                    }
+                    strip_lines(&mut step.rollback, source_lines);
+                }
+                strip_lines(&mut n.verify, source_lines);
+            }
         }
     }
 }
@@ -419,7 +493,7 @@ proptest! {
     #![proptest_config(config())]
 
     #[test]
-    fn roundtrip(nodes in prop::collection::vec(node(), 0..8), style in style()) {
+    fn roundtrip(nodes in prop::collection::vec(top_node(), 0..8), style in style()) {
         let script = Script { nodes };
         let source = render(&script, &style);
         let mut parsed = match parse(&source) {

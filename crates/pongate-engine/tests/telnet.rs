@@ -41,6 +41,7 @@ fn input(ssh_port: Option<u16>, telnet_port: u16) -> RunInput {
         device.ports.insert("ssh".to_owned(), port);
     }
     RunInput {
+        backup: false,
         device,
         credential: Credential {
             name: "lab".to_owned(),

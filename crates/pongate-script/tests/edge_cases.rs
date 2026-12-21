@@ -302,3 +302,84 @@ fn adapter_and_qualified_tags() {
     let tags: Vec<&str> = script.blocks().iter().map(|b| b.kind.tag()).collect();
     assert_eq!(tags, ["zabbix:ack", "my-adapter_2"]);
 }
+
+#[test]
+fn transaction_structure() {
+    let script = parse(
+        r#"<ssh>antes</ssh>
+<transaction backup="true">
+  <!-- passo 1 -->
+  <ssh mode="config">vlan 10</ssh>
+  <rollback>
+    <ssh mode="config">no vlan 10</ssh>
+  </rollback>
+  <log>sem desfazer</log>
+  <verify>
+    <ssh>show vlan 10</ssh>
+  </verify>
+</transaction>"#,
+    )
+    .unwrap();
+    let Node::Transaction(tx) = &script.nodes[1] else {
+        panic!("esperava transaction: {:?}", script.nodes[1]);
+    };
+    assert_eq!(tx.line, 2);
+    assert_eq!(tx.attrs["backup"], "true");
+    assert_eq!(tx.steps.len(), 2);
+    assert_eq!(tx.steps[0].rollback_line, Some(5));
+    assert_eq!(tx.steps[0].rollback.len(), 1);
+    assert!(tx.steps[1].rollback.is_empty());
+    assert_eq!(tx.verify.len(), 1);
+    // blocks() enxerga passos, rollback e verify.
+    let bodies: Vec<&str> = script.blocks().iter().map(|b| b.body.as_str()).collect();
+    assert_eq!(bodies, ["antes", "vlan 10", "no vlan 10", "show vlan 10"]);
+}
+
+#[test]
+fn transaction_errors() {
+    for (source, expected) in [
+        (
+            "<rollback><ssh>x</ssh></rollback>",
+            "só pode aparecer direto dentro de <transaction>",
+        ),
+        (
+            "<verify><ssh>x</ssh></verify>",
+            "só pode aparecer direto dentro de <transaction>",
+        ),
+        (
+            "<transaction><rollback><ssh>x</ssh></rollback></transaction>",
+            "logo depois do passo",
+        ),
+        (
+            "<transaction><ssh>a</ssh><rollback><ssh>x</ssh></rollback><rollback><ssh>y</ssh></rollback></transaction>",
+            "dois <rollback> seguidos",
+        ),
+        (
+            "<transaction><ssh>a</ssh><rollback></rollback></transaction>",
+            "<rollback> vazio",
+        ),
+        (
+            "<transaction><ssh>a</ssh><verify><ssh>b</ssh></verify><ssh>c</ssh></transaction>",
+            "<verify> tem que ser o último",
+        ),
+        (
+            "<transaction><transaction><ssh>a</ssh></transaction></transaction>",
+            "<transaction> dentro de outra",
+        ),
+        (
+            "<transaction><ssh>a</ssh><rollback><transaction><ssh>b</ssh></transaction></rollback></transaction>",
+            "<transaction> dentro de outra",
+        ),
+        ("<transaction></transaction>", "sem nenhum passo"),
+        ("<transaction/>", "precisa de conteúdo"),
+        ("<transaction><ssh>a</ssh>", "faltou fechar <transaction>"),
+        ("<transaction><ssh>a</ssh></if>", "esperava </transaction>"),
+        (
+            "<if cond=\"x\"><ssh>a</ssh><rollback><ssh>b</ssh></rollback></if>",
+            "só pode aparecer direto dentro de <transaction>",
+        ),
+    ] {
+        let err = error(source);
+        assert!(err.contains(expected), "{source}: {err}");
+    }
+}

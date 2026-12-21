@@ -32,6 +32,7 @@ fn input(server: &FakeSshServer, vars: Vars) -> RunInput {
     let mut device = Device::new("sw01", "127.0.0.1", "cisco_ios");
     device.ports.insert("ssh".to_owned(), server.port);
     RunInput {
+        backup: false,
         device,
         credential: Credential {
             name: "lab".to_owned(),

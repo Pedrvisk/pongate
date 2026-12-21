@@ -15,6 +15,9 @@ disable_paging = ["terminal length 0", "terminal width 511"]
 config_enter = ["configure terminal"]
 config_exit = ["end"]
 
+# Configuração em uso, guardada no backup antes das mudanças.
+backup_command = "show running-config"
+
 # Linhas de erro que fazem o bloco falhar.
 errors = [
   '^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command|Unknown command|Bad mask|Access denied|Error)',

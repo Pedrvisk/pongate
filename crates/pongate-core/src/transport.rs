@@ -68,6 +68,65 @@ pub trait Transport: Send {
     async fn execute(&mut self, request: &BlockRequest, vars: &Vars) -> Result<Output>;
 
     async fn close(&mut self) -> Result<()>;
+
+    /// Começa uma transação nativa (ex.: NETCONF na `candidate`). Devolve
+    /// `true` quando o transporte cuida da transação sozinho: as mudanças
+    /// ficam pendentes até [`tx_prepare`](Transport::tx_prepare) e
+    /// [`tx_commit`](Transport::tx_commit), e [`tx_abort`](Transport::tx_abort)
+    /// as descarta. O padrão (`false`) aplica cada bloco na hora, e quem
+    /// desfaz são os `<rollback>` do script.
+    async fn tx_begin(&mut self, _options: &TxOptions) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Aplica as mudanças pendentes ainda com volta (NETCONF:
+    /// `commit confirmed`), antes dos passos de verificação.
+    async fn tx_prepare(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Confirma a transação.
+    async fn tx_commit(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Desfaz a transação. Devolve `true` se o equipamento voltou ao estado
+    /// de antes; `false` quando já não dá para desfazer pelo protocolo (aí
+    /// o engine roda os `<rollback>` do script).
+    async fn tx_abort(&mut self) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Configuração em uso no equipamento, para guardar como backup no
+    /// histórico. `None` = este transporte não sabe fazer backup.
+    async fn backup(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Devolve o equipamento a uma configuração guardada por
+    /// [`backup`](Transport::backup).
+    async fn restore(&mut self, _config: &str) -> Result<Output> {
+        Err(Error::Other(format!(
+            "o transporte {} não sabe restaurar configuração",
+            self.name()
+        )))
+    }
+}
+
+/// Opções de uma transação nativa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxOptions {
+    /// Prazo para confirmar a mudança antes de o equipamento voltar sozinho
+    /// (NETCONF `confirm-timeout`).
+    pub confirm_timeout: Duration,
+}
+
+impl Default for TxOptions {
+    fn default() -> Self {
+        Self {
+            confirm_timeout: Duration::from_secs(120),
+        }
+    }
 }
 
 #[cfg(test)]

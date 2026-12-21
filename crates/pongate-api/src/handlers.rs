@@ -636,6 +636,10 @@ pub struct RunRequest {
     /// segundos.
     #[serde(default)]
     device_timeout: Option<u64>,
+    /// Guarda a configuração em uso de cada equipamento no histórico antes
+    /// do primeiro bloco.
+    #[serde(default)]
+    backup: bool,
     /// `true` espera terminar e devolve o relatório; `false` (padrão)
     /// devolve 202 na hora e o andamento fica em `GET /runs/{batch}`.
     #[serde(default)]
@@ -831,6 +835,7 @@ pub async fn create_run(
         state.services().known_hosts.as_deref(),
     );
     job.device_timeout = req.device_timeout;
+    job.backup = req.backup;
     launch(&state, job, &caller.name, req.wait, false).await
 }
 

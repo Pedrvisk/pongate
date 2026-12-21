@@ -26,6 +26,7 @@ fn input() -> RunInput {
     let mut vars = Vars::new();
     vars.insert("vlan".to_owned(), json!(120));
     RunInput {
+        backup: false,
         device: Device::new("sw01", "10.0.0.1", "cisco_ios"),
         credential: Credential {
             name: "noc".to_owned(),
@@ -394,4 +395,63 @@ async fn secrets_are_masked() {
     );
     // A execução na memória continua com os valores (só o banco é mascarado).
     assert!(run.input_vars["community"] == json!("c0mmun1ty"));
+}
+
+#[tokio::test]
+async fn rolled_back_transactions_and_backups() {
+    let history = History::connect("sqlite::memory:").await.unwrap();
+    let mut run = Run::start(script(), &input(), origin(Trigger::Manual));
+    run.record(&Event::Backup {
+        line: 2,
+        protocol: "ssh".to_owned(),
+        config: "hostname R1\nsnmp-server community comunidade-secreta RO\n".to_owned(),
+    });
+    run.record(&Event::Transaction {
+        line: 2,
+        message: "início da transação".to_owned(),
+    });
+    let cause = pongate_engine::EngineError::Attr {
+        line: 5,
+        message: "falhou".to_owned(),
+    };
+    run.finish(&Err(pongate_engine::EngineError::RolledBack {
+        line: 2,
+        cause: Box::new(cause),
+        failures: Vec::new(),
+    }));
+    assert_eq!(run.status, RunStatus::RolledBack);
+    history.begin(&run).await.unwrap();
+    history.save(&run).await.unwrap();
+
+    let saved = history.get(&run.id).await.unwrap();
+    assert_eq!(saved.status, RunStatus::RolledBack);
+    assert_eq!(saved.backups.len(), 1);
+    assert_eq!(saved.backups[0].protocol, "ssh");
+    assert!(saved.backups[0].config.starts_with("hostname R1"));
+    // O backup também passa pela máscara de segredos.
+    assert!(
+        saved.backups[0]
+            .config
+            .contains("snmp-server community *** RO")
+    );
+    assert_eq!(saved.steps[0].kind, "backup");
+    assert_eq!(saved.steps[1].kind, "transaction");
+    let filter = RunFilter {
+        status: Some("rolled_back".to_owned()),
+        ..RunFilter::default()
+    };
+    assert_eq!(history.list(&filter).await.unwrap().len(), 1);
+
+    // Com falha ao desfazer, fica `failed`.
+    let mut run = Run::start(script(), &input(), origin(Trigger::Manual));
+    run.finish(&Err(pongate_engine::EngineError::RolledBack {
+        line: 2,
+        cause: Box::new(pongate_engine::EngineError::Attr {
+            line: 5,
+            message: "falhou".to_owned(),
+        }),
+        failures: vec!["<rollback> da linha 7: caiu".to_owned()],
+    }));
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(run.error.as_deref().unwrap().contains("mas com falhas"));
 }

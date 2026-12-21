@@ -15,6 +15,9 @@ mod ast;
 mod error;
 mod parser;
 
-pub use ast::{Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, WaitNode};
+pub use ast::{
+    Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, TransactionNode, TxStep,
+    WaitNode,
+};
 pub use error::ParseError;
 pub use parser::{MAX_DEPTH, parse};

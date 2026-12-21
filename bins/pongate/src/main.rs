@@ -4,6 +4,7 @@ mod apikey;
 mod context;
 mod history;
 mod inventory;
+mod rollback;
 mod run;
 mod schedule;
 
@@ -68,6 +69,9 @@ enum Command {
     /// Histórico de execuções gravado no banco
     #[command(subcommand)]
     History(history::HistoryCommand),
+    /// Devolve um equipamento à configuração guardada no backup de uma
+    /// execução (mostra o diff antes)
+    Rollback(Box<rollback::RollbackArgs>),
     /// Bancos de dados compilados neste binário
     Databases,
     /// Lista os drivers de fabricante disponíveis
@@ -103,6 +107,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Schedule(c) => block_on(schedule::schedule(c, &cli.store)),
         Command::Apikey(c) => block_on(apikey::apikey(c, &cli.store)),
         Command::History(c) => block_on(history::history(c, &cli.store)),
+        Command::Rollback(args) => block_on(rollback::rollback(*args, &cli.store)),
         Command::Databases => {
             for name in pongate_store::backends() {
                 println!("{name}");

@@ -163,6 +163,10 @@ pub struct ScheduleAdd {
     /// blocos), em segundos. Padrão: sem limite
     #[arg(long, value_name = "SEGUNDOS")]
     device_timeout: Option<u64>,
+    /// Guarda a configuração em uso de cada equipamento no histórico antes
+    /// do primeiro bloco
+    #[arg(long)]
+    backup: bool,
 }
 
 #[derive(Args)]
@@ -198,6 +202,9 @@ pub struct ScheduleEdit {
     /// Tempo máximo de cada equipamento, em segundos (0 tira o limite)
     #[arg(long, value_name = "SEGUNDOS")]
     device_timeout: Option<u64>,
+    /// Liga (true) ou desliga (false) o backup antes do primeiro bloco
+    #[arg(long, value_name = "true|false")]
+    backup: Option<bool>,
 }
 
 /// Caminho absoluto de um script que existe e é válido.
@@ -282,6 +289,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             schedule.connect_timeout = args.connect_timeout;
             schedule.host_key = args.host_key;
             schedule.device_timeout = args.device_timeout.filter(|s| *s > 0);
+            schedule.backup = args.backup;
             schedules.add(&schedule).await?;
             let matched = inventory.select(&schedule.targets).await?;
             println!(
@@ -333,6 +341,9 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             }
             if let Some(secs) = args.device_timeout {
                 schedule.device_timeout = Some(secs).filter(|s| *s > 0);
+            }
+            if let Some(backup) = args.backup {
+                schedule.backup = backup;
             }
             schedules.save(&schedule).await?;
             println!("agendamento {} alterado", schedule.name);
@@ -453,6 +464,9 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                 );
                 println!("alvos:         {}", schedule.targets);
                 println!("paralelo:      {}", schedule.max_parallel);
+                if schedule.backup {
+                    println!("backup:        sim (configuração guardada antes do primeiro bloco)");
+                }
                 if !schedule.vars.is_empty() {
                     let vars: Vec<String> = schedule
                         .vars

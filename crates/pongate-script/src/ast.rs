@@ -25,6 +25,13 @@ impl Script {
                     }
                     Node::For(n) => walk(&n.body, out),
                     Node::Wait(n) => walk(&n.body, out),
+                    Node::Transaction(n) => {
+                        for step in &n.steps {
+                            walk(std::slice::from_ref(&step.node), out);
+                            walk(&step.rollback, out);
+                        }
+                        walk(&n.verify, out);
+                    }
                     _ => {}
                 }
             }
@@ -55,6 +62,9 @@ pub enum Node {
     /// fixa e/ou repete o corpo até ele responder (e a saída conter o
     /// texto ou casar com a regex).
     Wait(WaitNode),
+    /// `<transaction>`: passos com `<rollback>` opcional e um `<verify>`
+    /// opcional no fim. Se algo falha, o que já foi feito é desfeito.
+    Transaction(TransactionNode),
     /// `<log>texto com {{ variaveis }}</log>`
     Log { line: usize, message: String },
     /// `<rhai>codigo</rhai>` executado no interpretador Rhai.
@@ -143,4 +153,26 @@ pub struct WaitNode {
     /// Blocos repetidos até a condição valer. Vazio = só pausa.
     pub body: Vec<Node>,
     pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TransactionNode {
+    /// `backup`, `confirm_timeout`.
+    pub attrs: Attrs,
+    /// Passos na ordem, cada um com o seu desfazer.
+    pub steps: Vec<TxStep>,
+    /// Passos de verificação, rodados depois das mudanças aplicadas (no
+    /// NETCONF, com o `commit confirmed` ainda pendente).
+    pub verify: Vec<Node>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TxStep {
+    pub node: Node,
+    /// Conteúdo do `<rollback>` logo depois do passo (vazio = sem desfazer).
+    pub rollback: Vec<Node>,
+    /// Linha do `<rollback>`, quando há.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollback_line: Option<usize>,
 }

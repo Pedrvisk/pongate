@@ -39,6 +39,7 @@ fn input(server: &FakeSshServer) -> RunInput {
     device.ports.insert("ssh".to_owned(), server.port);
     device.ports.insert("netconf".to_owned(), server.port);
     RunInput {
+        backup: false,
         device,
         credential: Credential {
             name: "lab".to_owned(),

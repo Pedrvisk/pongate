@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.13. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.14. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -20,7 +20,11 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > cron em todos os equipamentos de um tipo, plataforma, grupo ou tag, no
 > máximo N por vez. A [API REST](#api-rest-e-pongated) do `pongated` faz
 > tudo isso por HTTP, com chaves por escopo (`read`, `run`, `admin`), e
-> roda o agendador no mesmo processo. Veja o [roadmap](#roadmap).
+> roda o agendador no mesmo processo. Mudanças podem ir numa
+> [transação](#transações-e-rollback-transaction) que se desfaz sozinha se
+> algo falhar, e um [backup](#backup-e-pongate-rollback) da configuração
+> fica no histórico para voltar depois com `pongate rollback`. Veja o
+> [roadmap](#roadmap).
 
 ## Por que
 
@@ -218,6 +222,7 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--timeout`, `--connect-timeout` | Limites em segundos por comando ou RPC (30) e para conectar e fazer login (15), no SSH, Telnet e NETCONF |
 | `--drivers-dir` | Diretório com drivers próprios em TOML |
 | `--json` | Relatório completo em JSON no stdout (com o `history_id` da execução) |
+| `--backup` | Guarda a configuração em uso no histórico antes do primeiro bloco (volta com [`pongate rollback`](#backup-e-pongate-rollback)) |
 | `--no-history` | Não grava esta execução no [histórico](#histórico-de-execuções) |
 | `--trigger`, `--trigger-name` | Origem gravada no histórico: `manual` (padrão), `schedule` ou `api`, e o nome do agendamento ou cliente |
 | `--user` | Usuário gravado no histórico (padrão: o do sistema) |
@@ -449,8 +454,8 @@ com o segundo na frente, e atalhos como `@daily` e `@hourly`. Exemplos:
 
 | Comando | Para quê |
 | --- | --- |
-| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--device-timeout` (tempo máximo de cada equipamento, conexão e todos os blocos), `--host-key`, `--description`, `--disabled` |
-| `pongate schedule edit NOME ...` | Altera; alvos informados substituem os anteriores |
+| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--device-timeout` (tempo máximo de cada equipamento, conexão e todos os blocos), `--backup` (guarda a configuração de cada equipamento no histórico antes do primeiro bloco), `--host-key`, `--description`, `--disabled` |
+| `pongate schedule edit NOME ...` | Altera; alvos informados substituem os anteriores (`--backup true\|false` liga ou desliga o backup) |
 | `pongate schedule list` / `show NOME` | Próximo disparo, última rodada (ok/total), próximos 5 horários e os equipamentos que entrariam agora |
 | `pongate schedule enable\|disable NOME` | Liga ou desliga sem apagar |
 | `pongate schedule run-now NOME` | Roda na hora (`--dry-run` só lista; `--progress` mostra cada bloco; `--json` dá o relatório) |
@@ -680,7 +685,9 @@ $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
   `vars`, `secret_vars` (vão para o script como `vars`, mas aparecem como
   `***` no histórico), `max_parallel` (padrão 3), `timeout`,
   `connect_timeout`, `device_timeout` (tempo máximo de cada equipamento),
-  `host_key` e `wait`. Com escopo `run`, só `script` (um arquivo da pasta,
+  `backup` (guarda a configuração de cada equipamento no histórico antes do
+  primeiro bloco), `host_key` e `wait`. Cada equipamento volta com status
+  `ok`, `failed` ou `rolled_back` (transação desfeita). Com escopo `run`, só `script` (um arquivo da pasta,
   que o admin revisou) e sem `host_key: accept-any`; `source` e
   `accept-any` pedem `admin`. Em `devices`, nome com `*` é curinga
   (`["*"]` = todos, `["olt-*"]`); nome exato tem que existir. As últimas
@@ -705,12 +712,15 @@ execução interrompida aparece. Fica guardado:
   máquina;
 - **o quê:** script (nome, caminho e o conteúdo exato na hora), equipamento,
   nome das credenciais usadas e variáveis de entrada;
-- **quando e como terminou:** início, fim, duração, status (`ok`, `failed`
-  ou `running`) e o erro, se houve;
+- **quando e como terminou:** início, fim, duração, status (`ok`, `failed`,
+  `rolled_back` quando uma [transação](#transações-e-rollback-transaction)
+  foi desfeita por completo, ou `running`) e o erro, se houve;
 - **cada passo:** em cada bloco, o que foi enviado (já com as variáveis
   aplicadas), atributos, saída bruta e estruturada (JSON do NETCONF e do
   SNMP), erro, tentativas que falharam e duração; também as variáveis
-  definidas, os `<log>` e o andamento dos `<wait>`.
+  definidas, os `<log>` e o andamento dos `<wait>` e das `<transaction>`;
+- **backup:** a configuração em uso antes das mudanças, quando pedida
+  (`--backup` ou `<transaction backup="true">`).
 
 Senhas, chaves e comunidades nunca entram no histórico: as credenciais
 aparecem só pelo nome. Se o equipamento devolver um segredo do cofre (a
@@ -796,6 +806,7 @@ pongate run teste.pg --host 10.0.0.9 -u admin --no-history
 | --- | --- |
 | `pongate history list` | Lista da mais recente para a mais antiga. Filtros `--device`, `--script` (nome do arquivo), `--status`, `--trigger`, `--since`, `--until`; `--limit` (20, `0` = todas), `--offset`, `--json` |
 | `pongate history show [ID]` | Uma execução com todos os passos. Aceita o id, o começo dele (basta ser único) ou `last` (padrão). `--full` mostra as saídas inteiras e o script; `--json` dá o registro completo |
+| `pongate history backup [ID]` | Imprime a configuração guardada no backup da execução (`--index N` quando há mais de um) |
 | `pongate history prune --older-than QUANDO` | Apaga execuções que começaram antes disso |
 
 Datas em `--since`, `--until` e `--older-than` aceitam duração para trás
@@ -811,6 +822,71 @@ O filtro `--device`/`--script` diferencia maiúsculas e acentos em todos
 os bancos (`R1` e `r1` são equipamentos diferentes). Bancos MySQL criados
 até a v0.12.0 são convertidos sozinhos na primeira conexão.
 
+## Backup e `pongate rollback`
+
+Com `--backup` no `pongate run` (ou `backup="true"` no `<transaction>`,
+`--backup` no agendamento, `"backup": true` na API), a configuração em uso
+fica guardada no histórico **antes do primeiro bloco**. Ela é lida por
+NETCONF (`get-config` da `running`) quando o script usa `<netconf>`, senão
+pelo SSH ou Telnet com o comando do driver (`show running-config` no
+`cisco_ios`). Segredos do cofre que aparecem na configuração viram `***`,
+como no resto do histórico.
+
+`pongate rollback EXECUÇÃO` compara o backup com a configuração atual,
+mostra a diferença e, depois da confirmação, devolve o equipamento ao
+backup. A restauração vira uma execução nova no histórico, ligada à
+original, e guarda antes a configuração do momento (dá para desfazer o
+rollback também).
+
+**Linux / macOS (bash, zsh):**
+
+```bash
+# Muda com backup antes
+pongate run mudanca.pg --device r1 --backup
+# histórico: execução 01a2944f7c1e-3b9d07aa (ok)
+
+# O que foi guardado
+pongate history backup 01a2944f7c1e-3b9d
+
+# Só a diferença entre o backup e o equipamento agora
+pongate rollback 01a2944f7c1e-3b9d --diff
+
+# Volta (pergunta antes; --yes para scripts e pipelines)
+pongate rollback 01a2944f7c1e-3b9d
+pongate rollback 01a2944f7c1e-3b9d --yes
+
+# Transações desfeitas nos últimos 7 dias
+pongate history list --status rolled_back --since 7d
+```
+
+**Windows (PowerShell):**
+
+```powershell
+pongate run mudanca.pg --device r1 --backup
+
+pongate history backup 01a2944f7c1e-3b9d | Out-File backup-r1.xml
+pongate rollback 01a2944f7c1e-3b9d --diff
+pongate rollback 01a2944f7c1e-3b9d --yes
+
+# Backup diário de todas as OLTs, sem mudar nada (o script só lê)
+pongate schedule add backup-olts --script C:\pongate\show-version.pg --cron "0 2 * * *" --kind olt --backup
+```
+
+| Opção do `rollback` | Para quê |
+| --- | --- |
+| `--diff` | Só mostra o que mudou (`-` atual, `+` backup), sem mexer no equipamento |
+| `--yes`, `-y` | Aplica sem perguntar (obrigatório fora de um terminal) |
+| `--index N` | Qual backup da execução, quando há mais de um (padrão 1, o de antes de tudo) |
+| `--host-key`, `--known-hosts`, `--timeout`, `--connect-timeout`, `--drivers-dir` | Como no `pongate run` |
+
+O equipamento precisa estar no inventário (a credencial vem de lá). A
+restauração automática usa NETCONF (`edit-config` com
+`default-operation=replace`, pela `candidate` com commit quando o
+equipamento tem). Para backups feitos por SSH/Telnet, o `rollback` mostra
+o diff e para: a troca da configuração inteira pela CLI depende do
+fabricante e ainda não é automática. Um backup que tenha segredo
+mascarado (`***`) ou que tenha passado de 4 MiB não é aplicado.
+
 ## Linguagem dos scripts
 
 | Tag | O que faz |
@@ -823,6 +899,7 @@ até a v0.12.0 são convertidos sozinhos na primeira conexão.
 | `<if cond>` / `<else/>` | Condicional |
 | `<for item in>` | Repete o corpo para cada item de uma lista |
 | `<wait>` | Pausa (`seconds`) ou repete os blocos de dentro até responderem, opcionalmente até a saída conter um texto (`until`) ou casar com uma regex (`regex`) |
+| `<transaction>` | Mudanças que valem juntas: cada passo com seu `<rollback>`, `<verify>` no fim; se algo falha, desfaz tudo em ordem reversa ([detalhes](#transações-e-rollback-transaction)) |
 | `<log>` | Mensagem no histórico da execução |
 | `<rhai>` | Lógica livre na linguagem [Rhai](https://rhai.rs) |
 | `<adapter:tag>` | Qualquer outra tag é resolvida pelos adapters instalados |
@@ -864,12 +941,14 @@ Regras que valem em qualquer script:
 - **Segredo fora do histórico:** `{{ community | secret }}` manda o valor
   como está e troca ele por `***` no histórico (veja
   [Histórico de execuções](#histórico-de-execuções)).
-- **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`) uma
+- **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`,
+  `<transaction>`) uma
   dentro da outra; um template que entra em laço gigante ou gera mais de
   16 MiB para com erro, em vez de travar a execução.
 
 > Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`,
-> `<snmp>`, `<set/>`, `<wait>` e `<log>` em um equipamento por vez. Scripts
+> `<snmp>`, `<set/>`, `<wait>`, `<transaction>` e `<log>` em um equipamento
+> por vez. Scripts
 > com `<if>`, `<for>`, `<rhai>`, tags de adapter ainda não instalados ou
 > `device`/`group` são recusados com a linha exata antes de qualquer
 > conexão.
@@ -1145,6 +1224,84 @@ estraga a tentativa, a não ser que seja o último (é a saída dele que o
 `<wait>` confere). Todos os tempos aceitam fração e template
 (`timeout="{{ vars.limite }}"`).
 
+### Transações e rollback: `<transaction>`
+
+Um `<transaction>` agrupa mudanças que valem juntas. Cada passo pode ter
+um `<rollback>` logo depois, com o que o desfaz. Se qualquer passo falhar
+(comando recusado, queda, timeout, `<wait>` esgotado), o pongate roda os
+`<rollback>` dos passos que já tinham dado certo, **do último para o
+primeiro**, e a execução fica com status `rolled_back` no histórico.
+
+```xml
+<vars>
+vlan = 120
+porta = Gi1/0/10
+</vars>
+
+<transaction backup="true">
+  <ssh mode="config">vlan {{ vlan }}
+ name CLIENTE_{{ vlan }}</ssh>
+  <rollback><ssh mode="config">no vlan {{ vlan }}</ssh></rollback>
+
+  <ssh mode="config">interface {{ porta }}
+ switchport access vlan {{ vlan }}</ssh>
+  <rollback><ssh mode="config">default interface {{ porta }}</ssh></rollback>
+
+  <!-- Roda depois das mudanças; se falhar, tudo volta -->
+  <verify>
+    <wait until="active" timeout="60">
+      <ssh>show vlan id {{ vlan }}</ssh>
+    </wait>
+  </verify>
+</transaction>
+```
+
+- `<rollback>` vem logo depois do passo que ele desfaz; passo sem
+  `<rollback>` não tem desfazer. O `<rollback>` do passo que falhou não
+  roda (ele não aplicou), nem o de um passo com `on_error="continue"` que
+  falhou.
+- `<verify>` (opcional, sempre no fim) confere o resultado com as mudanças
+  já aplicadas. Se ele falhar, a transação volta.
+- Um `<rollback>` que falha não para os outros: todos são tentados, e a
+  execução fica `failed` com a lista do que não voltou.
+- `backup="true"` guarda a configuração em uso no histórico antes do
+  primeiro passo (veja [Backup e `pongate rollback`](#backup-e-pongate-rollback)).
+- Não pode haver `<transaction>` dentro de outra nem dentro de `<wait>`.
+
+**NETCONF na candidate.** Num equipamento com `:candidate`, os
+`<netconf op="edit-config">` da transação (sem `target`) vão para a
+`candidate` e não precisam de `<rollback>`: o pongate trava `running` e
+`candidate`, aplica com `commit confirmed` antes do `<verify>` e só
+confirma no fim. Se algo falhar, ele descarta (`discard-changes`) ou
+cancela o commit (`cancel-commit`). Se o pongate cair no meio, o próprio
+equipamento volta sozinho quando o prazo vence.
+
+```xml
+<transaction confirm_timeout="120">
+  <netconf op="edit-config">
+    <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+      <interface>
+        <name>GigabitEthernet2</name>
+        <description>{{ descricao }}</description>
+      </interface>
+    </interfaces>
+  </netconf>
+  <verify>
+    <netconf op="get-config" as="cfg"/>
+  </verify>
+</transaction>
+```
+
+| Atributo | Padrão | Para quê |
+| --- | --- | --- |
+| `backup` | `false` | `true` guarda a configuração em uso no histórico antes do primeiro passo |
+| `confirm_timeout` | 120 | Segundos que o equipamento NETCONF espera a confirmação antes de voltar sozinho (1 a 86400) |
+
+Sem `:confirmed-commit`, o commit acontece antes do `<verify>` e, se ele
+falhar, valem os `<rollback>` escritos para os passos NETCONF. Dentro da
+transação, `op="commit"`, `discard-changes`, `cancel-commit`, `lock` e
+`unlock` são recusados (a transação cuida deles).
+
 ## Drivers de fabricante
 
 O driver diz como conversar com a CLI de cada fabricante. Os embutidos são
@@ -1162,6 +1319,8 @@ disable_paging = ["terminal length 0", "terminal width 511"]
 config_enter = ["configure terminal"]
 config_exit = ["end"]
 errors = ['^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command)']
+# Comando do backup da configuração (--backup, <transaction backup="true">)
+backup_command = "show running-config"
 
 [enable]
 command = "enable"
@@ -1212,7 +1371,7 @@ Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo e
 8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
 9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, com tipos personalizados (v0.10) ✅
 10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11) ✅
-11. **Rollback**: `<transaction>`/`<rollback>`, NETCONF com confirmed-commit e `pongate rollback`
+11. **Rollback**: `<transaction>`/`<rollback>`/`<verify>`, NETCONF na candidate com confirmed-commit, backup no histórico e `pongate rollback` (v0.14) ✅
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática

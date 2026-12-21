@@ -117,6 +117,10 @@ pub struct Schedule {
     /// todos os blocos). Sem valor, não há limite total.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_timeout: Option<u64>,
+    /// Guarda a configuração em uso de cada equipamento no histórico antes
+    /// do primeiro bloco.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub backup: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<LastRun>,
 }
@@ -146,6 +150,7 @@ impl Schedule {
             connect_timeout: None,
             host_key: None,
             device_timeout: None,
+            backup: false,
             last_run: None,
         }
     }

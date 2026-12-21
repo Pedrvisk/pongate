@@ -23,8 +23,8 @@ pub enum HistoryCommand {
         /// Só deste script (nome do arquivo, ex.: backup.pg)
         #[arg(long)]
         script: Option<String>,
-        /// Só com este status: running, ok ou failed
-        #[arg(long, value_parser = ["running", "ok", "failed"])]
+        /// Só com este status: running, ok, failed ou rolled_back
+        #[arg(long, value_parser = ["running", "ok", "failed", "rolled_back"])]
         status: Option<String>,
         /// Só desta origem: manual, schedule ou api
         #[arg(long)]
@@ -57,6 +57,15 @@ pub enum HistoryCommand {
         /// Saída em JSON
         #[arg(long)]
         json: bool,
+    },
+    /// Mostra a configuração guardada no backup de uma execução
+    Backup {
+        /// Id da execução, o começo dele ou `last`
+        #[arg(default_value = "last")]
+        id: String,
+        /// Qual backup, quando há mais de um (1 = o primeiro)
+        #[arg(long, default_value_t = 1)]
+        index: usize,
     },
     /// Apaga execuções antigas
     Prune {
@@ -125,6 +134,14 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
                 print_run(&run, full);
             }
         }
+        HistoryCommand::Backup { id, index } => {
+            let run = history.get(&id).await?;
+            let backup = pick_backup(&run, index)?;
+            print!("{}", backup.config);
+            if !backup.config.ends_with('\n') {
+                println!();
+            }
+        }
         HistoryCommand::Prune { older_than } => {
             let before = instant(&older_than, now, "--older-than")?;
             let removed = history.prune(before).await?;
@@ -135,6 +152,25 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Backup número `index` (a partir de 1) da execução.
+pub fn pick_backup(run: &Run, index: usize) -> anyhow::Result<&pongate_history::Backup> {
+    if run.backups.is_empty() {
+        bail!(
+            "a execução {} não tem backup (use `pongate run --backup` ou <transaction backup=\"true\">)",
+            run.id
+        );
+    }
+    match index.checked_sub(1).and_then(|i| run.backups.get(i)) {
+        Some(backup) => Ok(backup),
+        None => bail!(
+            "a execução {} tem {} backup(s); --index vai de 1 a {}",
+            run.id,
+            run.backups.len(),
+            run.backups.len()
+        ),
+    }
 }
 
 fn instant(text: &str, now: i64, flag: &str) -> anyhow::Result<i64> {
@@ -151,6 +187,7 @@ fn status_label(status: RunStatus) -> &'static str {
         RunStatus::Running => "rodando",
         RunStatus::Ok => "ok",
         RunStatus::Failed => "falhou",
+        RunStatus::RolledBack => "desfeita",
     }
 }
 
@@ -264,6 +301,20 @@ fn print_run(run: &Run, full: bool) {
     if !run.input_vars.is_empty() {
         println!("entrada    {}", inline_vars(&run.input_vars));
     }
+    if let Some(original) = &run.rollback_of {
+        println!("rollback   da execução {original}");
+    }
+    for (i, backup) in run.backups.iter().enumerate() {
+        println!(
+            "backup {}   via {}, {} bytes{} (pongate history backup {} --index {})",
+            i + 1,
+            backup.protocol,
+            backup.config.len(),
+            if backup.truncated { ", cortado" } else { "" },
+            short_id(&run.id),
+            i + 1
+        );
+    }
 
     println!("\npassos");
     for step in &run.steps {
@@ -357,6 +408,18 @@ fn print_step(step: &Step, full: bool) {
             "{n:>3}. [linha {line}] <wait> {}",
             step.value.as_ref().and_then(Value::as_str).unwrap_or("")
         ),
+        "transaction" => println!(
+            "{n:>3}. [linha {line}] <transaction> {}",
+            step.value.as_ref().and_then(Value::as_str).unwrap_or("")
+        ),
+        "backup" => {
+            let value = step.value.clone().unwrap_or(Value::Null);
+            println!(
+                "{n:>3}. [linha {line}] backup via {} ({} bytes)",
+                step.tag.as_deref().unwrap_or("?"),
+                value.get("bytes").and_then(Value::as_u64).unwrap_or(0)
+            );
+        }
         _ => println!(
             "{n:>3}. [linha {line}] {}",
             step.value.as_ref().and_then(Value::as_str).unwrap_or("")

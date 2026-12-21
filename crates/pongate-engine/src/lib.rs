@@ -6,8 +6,8 @@
 //! na variável dada em `as`.
 //!
 //! Nesta versão o engine roda um equipamento por vez e entende `<vars>`,
-//! `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>` e
-//! `<log>`, além das tags com transporte registrado por
+//! `<ssh>`, `<telnet>`, `<netconf>`, `<snmp>`, `<set/>`, `<wait>`,
+//! `<transaction>` (com `<rollback>` e `<verify>`) e `<log>`, além das tags com transporte registrado por
 //! [`Engine::register_transport`]. `<if>`, `<for>` e `<rhai>` chegam nas
 //! próximas fases do roadmap; scripts que usam esses recursos são recusados
 //! antes de qualquer conexão.
@@ -15,15 +15,15 @@
 mod error;
 mod value;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pongate_core::{
-    BlockRequest, Credential, Device, Output, OutputStatus, Target, Transport, Vars,
+    BlockRequest, Credential, Device, Output, OutputStatus, Target, Transport, TxOptions, Vars,
 };
 use pongate_drivers::Drivers;
-use pongate_script::{Block, BlockKind, Node, Script, SetNode, WaitNode};
+use pongate_script::{Block, BlockKind, Node, Script, SetNode, TransactionNode, WaitNode};
 use pongate_template::{Context, Escape, Templates};
 use serde_json::Value;
 
@@ -57,6 +57,8 @@ pub struct RunInput {
     /// Variáveis passadas de fora (CLI, API). Têm prioridade sobre as do
     /// bloco `<vars>`.
     pub vars: Vars,
+    /// Guarda a configuração em uso antes do primeiro bloco (`--backup`).
+    pub backup: bool,
 }
 
 /// Acontecimentos de uma execução, na ordem, para mostrar ao vivo.
@@ -98,6 +100,17 @@ pub enum Event {
     Wait {
         line: usize,
         message: String,
+    },
+    /// Andamento de um `<transaction>`: início, commit, desfazer.
+    Transaction {
+        line: usize,
+        message: String,
+    },
+    /// Configuração em uso guardada antes das mudanças.
+    Backup {
+        line: usize,
+        protocol: String,
+        config: String,
     },
 }
 
@@ -203,9 +216,11 @@ impl Engine {
     /// Confere se o script só usa o que este engine sabe executar, sem
     /// abrir conexão nenhuma.
     pub fn check(&self, script: &Script) -> Result<(), EngineError> {
-        check_nodes(&script.nodes, &|kind| {
-            self.custom.contains_key(kind.tag()) || supported(kind)
-        })
+        check_nodes(
+            &script.nodes,
+            &|kind| self.custom.contains_key(kind.tag()) || supported(kind),
+            false,
+        )
     }
 
     /// Roda o script no equipamento. `on_event` recebe cada acontecimento
@@ -221,21 +236,114 @@ impl Engine {
     {
         self.check(script)?;
 
-        let vars = initial_vars(input);
-        let mut run = Run {
-            engine: self,
-            input,
-            ctx: Context::from_vars(&vars),
-            vars,
-            script_vars: serde_json::Map::new(),
-            sessions: BTreeMap::new(),
-            blocks: Vec::new(),
-            waiting: 0,
-        };
-        let result = run.nodes(&script.nodes, &mut on_event).await;
+        let mut run = Run::new(self, input);
+        let result = async {
+            if input.backup {
+                let blocks = script.blocks();
+                run.backup(&blocks, 0, &mut on_event).await?;
+            }
+            run.nodes(&script.nodes, &mut on_event).await
+        }
+        .await;
         run.close_all().await;
         result?;
 
+        Ok(RunReport {
+            device: input.device.name.clone(),
+            blocks: run.blocks,
+            vars: run.vars,
+        })
+    }
+
+    /// Configuração em uso no equipamento, lida por `protocol`
+    /// (`netconf`, `ssh`, `telnet` ...).
+    pub async fn fetch_config(
+        &self,
+        input: &RunInput,
+        protocol: &str,
+    ) -> Result<String, EngineError> {
+        let mut run = Run::new(self, input);
+        let kind = BlockKind::from_tag(protocol);
+        let mut config = None;
+        let result = run
+            .backup(&[&probe_block(kind)], 0, &mut |event| {
+                if let Event::Backup { config: c, .. } = event {
+                    config = Some(c);
+                }
+            })
+            .await;
+        run.close_all().await;
+        result?;
+        config.ok_or_else(|| EngineError::Backup {
+            line: 0,
+            message: format!("o transporte {protocol} não devolveu a configuração"),
+        })
+    }
+
+    /// Devolve o equipamento a uma configuração guardada (`pongate
+    /// rollback`). Antes, guarda a configuração atual (evento
+    /// [`Event::Backup`]), para a restauração também poder ser desfeita.
+    pub async fn restore_config<F>(
+        &self,
+        input: &RunInput,
+        protocol: &str,
+        config: &str,
+        mut on_event: F,
+    ) -> Result<RunReport, EngineError>
+    where
+        F: FnMut(Event) + Send,
+    {
+        let mut run = Run::new(self, input);
+        let kind = BlockKind::from_tag(protocol);
+        let result = async {
+            run.backup(&[&probe_block(kind.clone())], 0, &mut on_event)
+                .await?;
+            let body = format!("(configuração guardada, {} bytes)", config.len());
+            on_event(Event::BlockStarted {
+                line: 0,
+                tag: protocol.to_owned(),
+                var: None,
+                body,
+                attrs: BTreeMap::from([("op".to_owned(), "restore".to_owned())]),
+            });
+            let restored = match run.sessions.get_mut(protocol) {
+                Some(transport) => transport.restore(config).await,
+                None => Err(pongate_core::Error::Other("sessão perdida".to_owned())),
+            };
+            match restored {
+                Ok(output) => {
+                    on_event(Event::BlockFinished {
+                        line: 0,
+                        tag: protocol.to_owned(),
+                        var: None,
+                        output: output.clone(),
+                    });
+                    run.blocks.push(BlockResult {
+                        line: 0,
+                        tag: protocol.to_owned(),
+                        var: None,
+                        output,
+                    });
+                    Ok(())
+                }
+                Err(source) => {
+                    on_event(Event::BlockFailed {
+                        line: 0,
+                        tag: protocol.to_owned(),
+                        error: source.to_string(),
+                        next: "fail",
+                    });
+                    Err(EngineError::Block {
+                        line: 0,
+                        tag: protocol.to_owned(),
+                        source,
+                    })
+                }
+            }
+        }
+        .await;
+        run.close_all().await;
+        result?;
         Ok(RunReport {
             device: input.device.name.clone(),
             blocks: run.blocks,
@@ -283,7 +391,11 @@ fn supported(kind: &BlockKind) -> bool {
     }
 }
 
-fn check_nodes(nodes: &[Node], known: &dyn Fn(&BlockKind) -> bool) -> Result<(), EngineError> {
+fn check_nodes(
+    nodes: &[Node],
+    known: &dyn Fn(&BlockKind) -> bool,
+    in_wait: bool,
+) -> Result<(), EngineError> {
     let unsupported = |line: usize, what: String| Err(EngineError::Unsupported { line, what });
     for node in nodes {
         match node {
@@ -327,7 +439,18 @@ fn check_nodes(nodes: &[Node], known: &dyn Fn(&BlockKind) -> bool) -> Result<(),
             Node::Log { .. } => {}
             Node::Wait(wait) => {
                 check_wait(wait)?;
-                check_nodes(&wait.body, known)?;
+                check_nodes(&wait.body, known, true)?;
+            }
+            Node::Transaction(tx) => {
+                if in_wait {
+                    return unsupported(tx.line, "<transaction> dentro de <wait>".to_owned());
+                }
+                check_transaction(tx)?;
+                for step in &tx.steps {
+                    check_nodes(std::slice::from_ref(&step.node), known, false)?;
+                    check_nodes(&step.rollback, known, false)?;
+                }
+                check_nodes(&tx.verify, known, false)?;
             }
             Node::If(n) => return unsupported(n.line, "<if>".to_owned()),
             Node::For(n) => return unsupported(n.line, "<for>".to_owned()),
@@ -335,6 +458,98 @@ fn check_nodes(nodes: &[Node], known: &dyn Fn(&BlockKind) -> bool) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// Atributos aceitos pelo `<transaction>`.
+const TX_ATTRS: &[&str] = &["backup", "confirm_timeout"];
+/// Prazo padrão do `commit confirmed` no NETCONF.
+const TX_DEFAULT_CONFIRM: f64 = 120.0;
+
+fn check_transaction(tx: &TransactionNode) -> Result<(), EngineError> {
+    let attr_error = |message: String| EngineError::Attr {
+        line: tx.line,
+        message,
+    };
+    for name in tx.attrs.keys() {
+        if !TX_ATTRS.contains(&name.as_str()) {
+            return Err(attr_error(format!(
+                "<transaction> não conhece o atributo `{name}` (use {})",
+                TX_ATTRS.join(", ")
+            )));
+        }
+    }
+    let fixed = |name: &str| tx.attrs.get(name).filter(|v| !v.contains("{{"));
+    if let Some(value) = fixed("confirm_timeout") {
+        parse_confirm(tx.line, value)?;
+    }
+    if let Some(value) = fixed("backup") {
+        parse_bool(tx.line, "backup", value)?;
+    }
+    Ok(())
+}
+
+/// `confirm_timeout`: segundos inteiros de 1 a 86400.
+fn parse_confirm(line: usize, value: &str) -> Result<Duration, EngineError> {
+    value
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|s| (1..=86_400).contains(s))
+        .map(Duration::from_secs)
+        .ok_or_else(|| EngineError::Attr {
+            line,
+            message: format!("confirm_timeout=\"{value}\" inválido (segundos de 1 a 86400)"),
+        })
+}
+
+fn parse_bool(line: usize, name: &str, value: &str) -> Result<bool, EngineError> {
+    match value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        other => Err(EngineError::Attr {
+            line,
+            message: format!("{name}=\"{other}\" inválido (use true ou false)"),
+        }),
+    }
+}
+
+/// Protocolo usado para o backup: NETCONF quando o script usa (a
+/// restauração funciona), senão o primeiro bloco que não é SNMP.
+fn backup_protocol<'b>(blocks: &[&'b Block]) -> Option<&'b BlockKind> {
+    blocks
+        .iter()
+        .map(|b| &b.kind)
+        .find(|k| matches!(k, BlockKind::Netconf))
+        .or_else(|| {
+            blocks
+                .iter()
+                .map(|b| &b.kind)
+                .find(|k| !matches!(k, BlockKind::Snmp))
+        })
+}
+
+#[derive(Debug, Clone, Copy)]
+enum NativeStep {
+    Prepare,
+    Commit,
+}
+
+/// Um `<rollback>` registrado por um passo que deu certo.
+struct Undo<'s> {
+    /// Linha do `<rollback>`.
+    line: usize,
+    /// Protocolo do passo, quando ele é um bloco.
+    protocol: Option<String>,
+    nodes: &'s [Node],
+}
+
+/// Transação aberta.
+struct TxState {
+    options: TxOptions,
+    /// Protocolos já avisados do começo da transação.
+    begun: BTreeSet<String>,
+    /// Protocolos em que o próprio transporte segura e desfaz as mudanças.
+    native: BTreeSet<String>,
 }
 
 /// Atributos aceitos pelo `<wait>`.
@@ -480,6 +695,38 @@ struct Run<'a> {
     /// Quantos `<wait>` estão abertos: lá dentro uma falha de bloco não
     /// para o script, vira nova tentativa.
     waiting: usize,
+    /// `<transaction>` em andamento.
+    tx: Option<TxState>,
+    /// Avisos da transação gerados ao conectar, mostrados pelo bloco.
+    notes: Vec<String>,
+}
+
+/// Bloco vazio só para escolher o protocolo do backup.
+fn probe_block(kind: BlockKind) -> Block {
+    Block {
+        kind,
+        attrs: BTreeMap::new(),
+        body: String::new(),
+        line: 0,
+    }
+}
+
+impl<'a> Run<'a> {
+    fn new(engine: &'a Engine, input: &'a RunInput) -> Self {
+        let vars = initial_vars(input);
+        Self {
+            engine,
+            input,
+            ctx: Context::from_vars(&vars),
+            vars,
+            script_vars: serde_json::Map::new(),
+            sessions: BTreeMap::new(),
+            blocks: Vec::new(),
+            waiting: 0,
+            tx: None,
+            notes: Vec::new(),
+        }
+    }
 }
 
 impl Run<'_> {
@@ -493,6 +740,7 @@ impl Run<'_> {
                 Node::Block(block) => self.block(block, on_event).await?,
                 Node::Set(set) => self.set(set, on_event)?,
                 Node::Wait(wait) => Box::pin(self.wait(wait, on_event)).await?,
+                Node::Transaction(tx) => Box::pin(self.transaction(tx, on_event)).await?,
                 Node::Log { line, message } => {
                     let message = self.render(*line, message)?;
                     tracing::info!(line, %message, "log");
@@ -766,6 +1014,215 @@ impl Run<'_> {
         }
     }
 
+    /// Guarda a configuração em uso pelo protocolo certo para os blocos
+    /// dados.
+    async fn backup<F>(
+        &mut self,
+        blocks: &[&Block],
+        line: usize,
+        on_event: &mut F,
+    ) -> Result<(), EngineError>
+    where
+        F: FnMut(Event) + Send,
+    {
+        let error = |message: String| EngineError::Backup { line, message };
+        let Some(kind) = backup_protocol(blocks) else {
+            return Err(error(
+                "nenhum bloco de ssh, telnet ou netconf para fazer o backup".to_owned(),
+            ));
+        };
+        let tag = kind.tag().to_owned();
+        let config = async {
+            self.connect(kind).await?;
+            match self.sessions.get_mut(&tag) {
+                Some(transport) => transport.backup().await,
+                None => Err(pongate_core::Error::Other("sessão perdida".to_owned())),
+            }
+        }
+        .await
+        .map_err(|e| error(format!("backup por {tag} falhou: {e}")))?;
+        let Some(config) = config else {
+            return Err(error(format!("o transporte {tag} não sabe fazer backup")));
+        };
+        on_event(Event::Backup {
+            line,
+            protocol: tag,
+            config,
+        });
+        Ok(())
+    }
+
+    async fn transaction<F>(
+        &mut self,
+        tx: &TransactionNode,
+        on_event: &mut F,
+    ) -> Result<(), EngineError>
+    where
+        F: FnMut(Event) + Send,
+    {
+        let line = tx.line;
+        let confirm_timeout = match tx.attrs.get("confirm_timeout") {
+            Some(raw) => parse_confirm(line, &self.render(line, raw)?)?,
+            None => Duration::from_secs_f64(TX_DEFAULT_CONFIRM),
+        };
+        let backup = match tx.attrs.get("backup") {
+            Some(raw) => parse_bool(line, "backup", &self.render(line, raw)?)?,
+            None => false,
+        };
+        let note = |message: &str| Event::Transaction {
+            line,
+            message: message.to_owned(),
+        };
+
+        if backup {
+            let mut blocks = Vec::new();
+            for step in &tx.steps {
+                let script = Script {
+                    nodes: vec![step.node.clone()],
+                };
+                blocks.extend(script.blocks().into_iter().cloned());
+            }
+            let refs: Vec<&Block> = blocks.iter().collect();
+            self.backup(&refs, line, on_event).await?;
+        }
+
+        on_event(note("início da transação"));
+        self.tx = Some(TxState {
+            options: TxOptions { confirm_timeout },
+            begun: BTreeSet::new(),
+            native: BTreeSet::new(),
+        });
+        let mut undo: Vec<Undo<'_>> = Vec::new();
+        let result: Result<(), EngineError> = async {
+            for step in &tx.steps {
+                let before = self.blocks.len();
+                self.nodes(std::slice::from_ref(&step.node), on_event)
+                    .await?;
+                let Some(rollback_line) = step.rollback_line else {
+                    continue;
+                };
+                // Passo com on_error="continue" que falhou não mudou nada.
+                let failed = self.blocks[before..]
+                    .last()
+                    .is_some_and(|b| b.output.status == OutputStatus::Failed);
+                if !failed {
+                    let protocol = match &step.node {
+                        Node::Block(b) => Some(b.kind.tag().to_owned()),
+                        _ => None,
+                    };
+                    undo.push(Undo {
+                        line: rollback_line,
+                        protocol,
+                        nodes: &step.rollback,
+                    });
+                }
+            }
+            for tag in self.native_protocols() {
+                self.native_call(line, &tag, NativeStep::Prepare).await?;
+                on_event(note(&format!(
+                    "{tag}: mudanças aplicadas, confirmação pendente"
+                )));
+            }
+            if !tx.verify.is_empty() {
+                on_event(note("verificando"));
+                self.nodes(&tx.verify, on_event).await?;
+            }
+            for tag in self.native_protocols() {
+                self.native_call(line, &tag, NativeStep::Commit).await?;
+            }
+            Ok(())
+        }
+        .await;
+
+        let state = self.tx.take();
+        let cause = match result {
+            Ok(()) => {
+                on_event(note("transação confirmada"));
+                return Ok(());
+            }
+            Err(cause) => cause,
+        };
+        on_event(note(&format!("falhou, desfazendo: {cause}")));
+
+        let mut failures = Vec::new();
+        let mut undone = BTreeSet::new();
+        for tag in state.map(|s| s.native).unwrap_or_default() {
+            let Some(transport) = self.sessions.get_mut(&tag) else {
+                // A sessão caiu: sem commit, o equipamento descarta o que
+                // estava pendente (e volta sozinho de um commit confirmado).
+                undone.insert(tag.clone());
+                on_event(note(&format!(
+                    "{tag}: sessão encerrada, mudanças pendentes descartadas"
+                )));
+                continue;
+            };
+            match transport.tx_abort().await {
+                Ok(true) => {
+                    on_event(note(&format!("{tag}: mudanças descartadas")));
+                    undone.insert(tag);
+                }
+                Ok(false) => on_event(note(&format!(
+                    "{tag}: já confirmado, desfazendo pelos <rollback>"
+                ))),
+                Err(err) => {
+                    let message = format!("{tag}: falha ao descartar as mudanças: {err}");
+                    on_event(note(&message));
+                    failures.push(message);
+                }
+            }
+        }
+        for item in undo.iter().rev() {
+            if item.protocol.as_ref().is_some_and(|p| undone.contains(p)) {
+                continue;
+            }
+            on_event(Event::Transaction {
+                line: item.line,
+                message: "rodando <rollback>".to_owned(),
+            });
+            if let Err(err) = self.nodes(item.nodes, on_event).await {
+                let message = format!("<rollback> da linha {}: {err}", item.line);
+                on_event(note(&message));
+                failures.push(message);
+            }
+        }
+        on_event(note(if failures.is_empty() {
+            "transação desfeita"
+        } else {
+            "transação desfeita com falhas"
+        }));
+        Err(EngineError::RolledBack {
+            line,
+            cause: Box::new(cause),
+            failures,
+        })
+    }
+
+    fn native_protocols(&self) -> Vec<String> {
+        self.tx
+            .as_ref()
+            .map(|t| t.native.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    async fn native_call(
+        &mut self,
+        line: usize,
+        tag: &str,
+        step: NativeStep,
+    ) -> Result<(), EngineError> {
+        let error = |message: String| EngineError::Transaction { line, message };
+        let Some(transport) = self.sessions.get_mut(tag) else {
+            return Err(error(format!(
+                "a sessão {tag} caiu no meio da transação; as mudanças pendentes foram perdidas"
+            )));
+        };
+        let (what, result) = match step {
+            NativeStep::Prepare => ("aplicar", transport.tx_prepare().await),
+            NativeStep::Commit => ("confirmar", transport.tx_commit().await),
+        };
+        result.map_err(|e| error(format!("{tag}: falha ao {what} a transação: {e}")))
+    }
+
     async fn block<F>(&mut self, block: &Block, on_event: &mut F) -> Result<(), EngineError>
     where
         F: FnMut(Event) + Send,
@@ -808,7 +1265,14 @@ impl Run<'_> {
         };
         let mut attempt = 1;
         let output = loop {
-            match self.execute(block, &request).await {
+            let executed = self.execute(block, &request).await;
+            for message in std::mem::take(&mut self.notes) {
+                on_event(Event::Transaction {
+                    line: block.line,
+                    message,
+                });
+            }
+            match executed {
                 Ok(output) => break output,
                 Err(err) => {
                     let message = err.to_string();
@@ -876,21 +1340,8 @@ impl Run<'_> {
         request: &BlockRequest,
     ) -> Result<Output, pongate_core::Error> {
         let tag = block.kind.tag().to_owned();
-        if !self.sessions.contains_key(&tag) {
-            let mut transport = self
-                .engine
-                .transport(&block.kind)
-                .ok_or_else(|| pongate_core::Error::Unsupported(tag.clone()))?;
-            let port = self.input.device.port(&tag, transport.default_port());
-            let target = Target::from_device(&self.input.device, port);
-            let credential = self
-                .input
-                .credentials
-                .get(&tag)
-                .unwrap_or(&self.input.credential);
-            transport.connect(&target, credential).await?;
-            self.sessions.insert(tag.clone(), transport);
-        }
+        self.connect(&block.kind).await?;
+        self.begin_tx(&tag).await?;
         let Some(transport) = self.sessions.get_mut(&tag) else {
             return Err(pongate_core::Error::Other("sessão perdida".to_owned()));
         };
@@ -905,6 +1356,55 @@ impl Run<'_> {
             }
         }
         result
+    }
+
+    /// Abre a sessão do protocolo, se ainda não existe.
+    async fn connect(&mut self, kind: &BlockKind) -> Result<(), pongate_core::Error> {
+        let tag = kind.tag().to_owned();
+        if self.sessions.contains_key(&tag) {
+            return Ok(());
+        }
+        if self.tx.as_ref().is_some_and(|t| t.native.contains(&tag)) {
+            return Err(pongate_core::Error::Other(format!(
+                "a sessão {tag} caiu no meio da transação; as mudanças pendentes foram perdidas"
+            )));
+        }
+        let mut transport = self
+            .engine
+            .transport(kind)
+            .ok_or_else(|| pongate_core::Error::Unsupported(tag.clone()))?;
+        let port = self.input.device.port(&tag, transport.default_port());
+        let target = Target::from_device(&self.input.device, port);
+        let credential = self
+            .input
+            .credentials
+            .get(&tag)
+            .unwrap_or(&self.input.credential);
+        transport.connect(&target, credential).await?;
+        self.sessions.insert(tag, transport);
+        Ok(())
+    }
+
+    /// Avisa o transporte do começo da transação, uma vez por protocolo.
+    async fn begin_tx(&mut self, tag: &str) -> Result<(), pongate_core::Error> {
+        let Some(tx) = self.tx.as_mut() else {
+            return Ok(());
+        };
+        if tx.begun.contains(tag) {
+            return Ok(());
+        }
+        let Some(transport) = self.sessions.get_mut(tag) else {
+            return Ok(());
+        };
+        // Se falhar, tenta de novo na próxima tentativa do bloco.
+        let native = transport.tx_begin(&tx.options).await?;
+        tx.begun.insert(tag.to_owned());
+        if native {
+            tx.native.insert(tag.to_owned());
+            self.notes
+                .push(format!("{tag}: mudanças vão para a candidate até o commit"));
+        }
+        Ok(())
     }
 
     async fn close_all(&mut self) {

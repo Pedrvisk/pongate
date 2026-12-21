@@ -14,4 +14,4 @@ pub use device::{Credential, CredentialKind, Device, SnmpV3Auth, Target};
 pub use error::{Error, Result};
 pub use output::{Output, OutputStatus};
 pub use secret::Secret;
-pub use transport::{BlockRequest, Transport, Vars, parse_duration};
+pub use transport::{BlockRequest, Transport, TxOptions, Vars, parse_duration};

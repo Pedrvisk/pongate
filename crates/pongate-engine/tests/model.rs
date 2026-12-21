@@ -151,6 +151,7 @@ fn script(plans: &[BlockPlan]) -> String {
 
 fn input() -> RunInput {
     RunInput {
+        backup: false,
         device: Device::new("r1", "192.0.2.1", "generic"),
         credential: Credential {
             name: "c".to_owned(),

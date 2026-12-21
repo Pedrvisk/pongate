@@ -111,6 +111,9 @@ pub enum RunStatus {
     Ok,
     /// O script parou com erro ou algum bloco falhou.
     Failed,
+    /// Um passo de `<transaction>` falhou e tudo o que ela já tinha feito
+    /// foi desfeito.
+    RolledBack,
 }
 
 impl RunStatus {
@@ -119,6 +122,7 @@ impl RunStatus {
             RunStatus::Running => "running",
             RunStatus::Ok => "ok",
             RunStatus::Failed => "failed",
+            RunStatus::RolledBack => "rolled_back",
         }
     }
 }
@@ -242,9 +246,34 @@ pub struct Run {
     /// Nomes das variáveis secretas (o valor vira [`MASK`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secret_vars: Vec<String>,
+    /// Configurações guardadas antes das mudanças (`--backup`,
+    /// `<transaction backup="true">`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backups: Vec<Backup>,
+    /// Execução cuja configuração esta restaurou (`pongate rollback`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_of: Option<String>,
     /// Valores a mascarar; nunca gravado.
     #[serde(skip)]
     secrets: Secrets,
+}
+
+/// Maior configuração guardada inteira num backup; acima disso ela é
+/// cortada e não serve para restaurar.
+pub const MAX_BACKUP_BYTES: usize = 4 * 1024 * 1024;
+
+/// Configuração em uso guardada antes das mudanças.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Backup {
+    /// Linha do script (0 = `--backup`, antes do primeiro bloco).
+    pub line: usize,
+    /// Protocolo usado (`netconf`, `ssh`, `telnet` ...).
+    pub protocol: String,
+    pub at: String,
+    pub config: String,
+    /// A configuração passou de [`MAX_BACKUP_BYTES`] e foi cortada.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
 }
 
 /// Valores a mascarar de uma execução. Fica fora da comparação (o que vem
@@ -374,6 +403,8 @@ impl Run {
             steps: Vec::new(),
             vars: Vars::new(),
             secret_vars: Vec::new(),
+            backups: Vec::new(),
+            rollback_of: None,
             // Senhas e communities das credenciais usadas: se o equipamento
             // devolver uma delas (`show running-config`), ela vira `***`.
             secrets: Secrets(
@@ -473,6 +504,9 @@ impl Run {
             for value in step.output.iter_mut().chain(step.value.iter_mut()) {
                 mask_value(value);
             }
+        }
+        for backup in &mut out.backups {
+            mask(&mut backup.config);
         }
         out
     }
@@ -577,6 +611,33 @@ impl Run {
                 s.value = Some(Value::String(message.clone()));
                 self.steps.push(s);
             }
+            Event::Transaction { line, message } => {
+                let mut s = step(*line, "transaction");
+                s.value = Some(Value::String(message.clone()));
+                self.steps.push(s);
+            }
+            Event::Backup {
+                line,
+                protocol,
+                config,
+            } => {
+                let (config, truncated) = truncate_to(config, MAX_BACKUP_BYTES);
+                let mut s = step(*line, "backup");
+                s.tag = Some(protocol.clone());
+                s.value = Some(json!({
+                    "protocol": protocol,
+                    "bytes": config.len(),
+                    "truncated": truncated,
+                }));
+                self.steps.push(s);
+                self.backups.push(Backup {
+                    line: *line,
+                    protocol: protocol.clone(),
+                    at: time::rfc3339(now),
+                    config,
+                    truncated,
+                });
+            }
         }
     }
 
@@ -637,7 +698,11 @@ impl Run {
                     .collect();
             }
             Err(err) => {
-                self.status = RunStatus::Failed;
+                self.status = if err.rolled_back() == Some(true) {
+                    RunStatus::RolledBack
+                } else {
+                    RunStatus::Failed
+                };
                 self.error = Some(err.to_string());
             }
         }

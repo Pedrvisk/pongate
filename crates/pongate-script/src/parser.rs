@@ -1,4 +1,7 @@
-use crate::ast::{Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, WaitNode};
+use crate::ast::{
+    Attrs, Block, BlockKind, ForNode, IfNode, Node, Script, SetNode, TransactionNode, TxStep,
+    WaitNode,
+};
 use crate::error::ParseError;
 
 /// Quantos `<if>`, `<for>` e `<wait>` podem ficar um dentro do outro. Bem
@@ -22,6 +25,7 @@ pub fn parse(source: &str) -> Result<Script, ParseError> {
         depth: 0,
         line_starts,
         bom,
+        in_transaction: false,
     };
     let (nodes, end) = parser.nodes(None)?;
     debug_assert!(matches!(end, End::Eof));
@@ -55,6 +59,8 @@ struct Parser<'a> {
     line_starts: Vec<usize>,
     /// O arquivo começava com BOM (já removido de `src`).
     bom: bool,
+    /// Dentro de um `<transaction>` (não pode haver outro dentro).
+    in_transaction: bool,
 }
 
 impl Parser<'_> {
@@ -105,6 +111,15 @@ impl Parser<'_> {
                     return Err(self.error_at(tag.start, "<else/> só pode aparecer dentro de <if>"));
                 }
                 return Ok((nodes, End::Else));
+            }
+            if matches!(tag.name.as_str(), "rollback" | "verify") {
+                return Err(self.error_at(
+                    tag.start,
+                    format!(
+                        "<{}> só pode aparecer direto dentro de <transaction>",
+                        tag.name
+                    ),
+                ));
             }
             nodes.push(self.node(tag)?);
         }
@@ -203,6 +218,7 @@ impl Parser<'_> {
                     line,
                 }))
             }
+            "transaction" => self.transaction(tag, line),
             "set" => {
                 let var = self.required(&tag, "var")?;
                 if !tag.self_closing {
@@ -242,6 +258,119 @@ impl Parser<'_> {
                     body,
                     line,
                 }))
+            }
+        }
+    }
+
+    /// Conteúdo de um `<transaction>`: passos, cada um com um `<rollback>`
+    /// opcional logo depois, e um `<verify>` opcional no fim.
+    fn transaction(&mut self, tag: OpenTag, line: usize) -> Result<Node, ParseError> {
+        if self.in_transaction {
+            return Err(self.error_at(tag.start, "<transaction> dentro de outra <transaction>"));
+        }
+        self.require_children(&tag)?;
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error_at(
+                tag.start,
+                format!("tags de controle aninhadas demais (máximo {MAX_DEPTH})"),
+            ));
+        }
+        self.depth += 1;
+        self.in_transaction = true;
+        let result = self.transaction_body();
+        self.in_transaction = false;
+        self.depth -= 1;
+        let (steps, verify) = result?;
+        if steps.is_empty() {
+            return Err(self.error_at(tag.start, "<transaction> sem nenhum passo"));
+        }
+        Ok(Node::Transaction(TransactionNode {
+            attrs: tag.attrs,
+            steps,
+            verify,
+            line,
+        }))
+    }
+
+    fn transaction_body(&mut self) -> Result<(Vec<TxStep>, Vec<Node>), ParseError> {
+        let mut steps: Vec<TxStep> = Vec::new();
+        let mut verify: Option<Vec<Node>> = None;
+        loop {
+            self.skip_ws();
+            let rest = self.rest();
+            if rest.is_empty() {
+                return Err(self.error_at(self.pos, "faltou fechar <transaction>"));
+            }
+            if rest.starts_with("<!--") {
+                self.skip_comment()?;
+                continue;
+            }
+            if rest.starts_with("</") {
+                let start = self.pos;
+                self.pos += 2;
+                let name = self.ident()?;
+                self.skip_ws();
+                self.expect('>')?;
+                if name != "transaction" {
+                    return Err(self.error_at(
+                        start,
+                        format!("esperava </transaction>, encontrou </{name}>"),
+                    ));
+                }
+                return Ok((steps, verify.unwrap_or_default()));
+            }
+            if !rest.starts_with('<') {
+                return Err(self.error_at(
+                    self.pos,
+                    "texto solto fora de uma tag; coloque comandos dentro de <ssh>, <telnet> ...",
+                ));
+            }
+            let tag = self.open_tag()?;
+            if verify.is_some() {
+                return Err(self.error_at(
+                    tag.start,
+                    "<verify> tem que ser o último item da <transaction>",
+                ));
+            }
+            match tag.name.as_str() {
+                "rollback" => {
+                    self.require_children(&tag)?;
+                    let line = self.line_of(tag.start);
+                    let (body, _) = self.children(&tag)?;
+                    let Some(step) = steps.last_mut() else {
+                        return Err(self.error_at(
+                            tag.start,
+                            "<rollback> precisa vir logo depois do passo que ele desfaz",
+                        ));
+                    };
+                    if step.rollback_line.is_some() {
+                        return Err(self.error_at(
+                            tag.start,
+                            "dois <rollback> seguidos: cada passo tem um só",
+                        ));
+                    }
+                    if body.is_empty() {
+                        return Err(self.error_at(tag.start, "<rollback> vazio"));
+                    }
+                    step.rollback = body;
+                    step.rollback_line = Some(line);
+                }
+                "verify" => {
+                    self.require_children(&tag)?;
+                    let (body, _) = self.children(&tag)?;
+                    verify = Some(body);
+                }
+                "else" => {
+                    return Err(self.error_at(tag.start, "<else/> só pode aparecer dentro de <if>"));
+                }
+                _ => {
+                    let node = self.node(tag)?;
+                    steps.push(TxStep {
+                        node,
+                        rollback: Vec::new(),
+                        rollback_line: None,
+                    });
+                }
             }
         }
     }

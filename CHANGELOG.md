@@ -5,6 +5,34 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-21
+
+### Adicionado
+
+- `<transaction>` nos scripts: cada passo pode ter um `<rollback>` logo
+  depois, e um `<verify>` opcional confere o resultado no fim. Se um passo
+  ou o `<verify>` falha, os `<rollback>` dos passos que deram certo rodam
+  do último para o primeiro, e a execução fica com o status novo
+  `rolled_back` no histórico (`failed` se algum `<rollback>` falhar).
+- NETCONF na candidate dentro de transações: trava `running` e
+  `candidate`, manda os `edit-config` para a `candidate`, aplica com
+  `commit confirmed` (`confirm_timeout`, padrão 120 s) antes do `<verify>`
+  e confirma no fim; em falha, `discard-changes` ou `cancel-commit`.
+- Backup da configuração no histórico antes das mudanças:
+  `pongate run --backup`, `<transaction backup="true">`,
+  `pongate schedule add|edit --backup` e `"backup": true` em
+  `POST /api/v1/runs`. Lido por NETCONF (`get-config`) ou pelo comando
+  `backup_command` do driver (`show running-config` no `cisco_ios`).
+- `pongate history backup ID` imprime a configuração guardada.
+- `pongate rollback ID`: mostra o diff entre o backup e o equipamento
+  (`--diff` só mostra) e, confirmado (`--yes` fora de terminal), volta à
+  configuração do backup por NETCONF. A restauração vira execução nova
+  ligada à original, com backup do momento antes.
+- `pongate history list --status rolled_back`; resultados da API e dos
+  agendamentos com status `rolled_back` por equipamento.
+- Trait `Transport`: `tx_begin`, `tx_prepare`, `tx_commit`, `tx_abort`,
+  `backup` e `restore`, com padrão que não muda os transportes existentes.
+
 ## [0.13.0] - 2026-12-21
 
 ### Segurança

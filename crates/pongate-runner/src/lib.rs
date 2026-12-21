@@ -266,6 +266,9 @@ pub struct Job {
     /// Variáveis secretas: o valor vai para o script, mas aparece como
     /// `***` no histórico.
     pub secret_vars: BTreeSet<String>,
+    /// Guarda a configuração em uso de cada equipamento no histórico antes
+    /// do primeiro bloco.
+    pub backup: bool,
     /// Id da rodada; vazio gera um.
     pub batch: String,
 }
@@ -287,6 +290,7 @@ impl Job {
             host_key: host_key_policy(None, None),
             device_timeout: None,
             secret_vars: BTreeSet::new(),
+            backup: false,
             batch: String::new(),
         }
     }
@@ -414,6 +418,7 @@ impl DeviceCtx {
             );
         }
         let input = RunInput {
+            backup: self.job.backup,
             device: resolved.device,
             credential: resolved.credential,
             credentials: resolved.protocol_credentials,
@@ -476,7 +481,14 @@ impl DeviceCtx {
                 Some("um ou mais blocos falharam".to_owned()),
                 history_id,
             ),
-            Ok(Err(err)) => finish("failed", Some(run.mask_text(&err.to_string())), history_id),
+            Ok(Err(err)) => {
+                let status = if err.rolled_back() == Some(true) {
+                    "rolled_back"
+                } else {
+                    "failed"
+                };
+                finish(status, Some(run.mask_text(&err.to_string())), history_id)
+            }
             Err(reason) => finish("failed", Some(reason), history_id),
         }
     }
@@ -498,6 +510,7 @@ pub async fn schedule_job(services: &Services, schedule: &Schedule, origin: Orig
         services.known_hosts.as_deref(),
     );
     job.device_timeout = schedule.device_timeout;
+    job.backup = schedule.backup;
     Ok(job)
 }
 

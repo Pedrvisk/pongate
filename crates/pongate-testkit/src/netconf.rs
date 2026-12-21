@@ -15,6 +15,9 @@ pub struct NetconfOptions {
     pub base_11: bool,
     /// Tem datastore `candidate` (e aceita `commit`/`discard-changes`).
     pub candidate: bool,
+    /// Anuncia `:confirmed-commit:1.1` (aceita `commit confirmed` e
+    /// `cancel-commit`).
+    pub confirmed_commit: bool,
     pub hostname: String,
     /// Interfaces iniciais: nome e descrição.
     pub interfaces: Vec<(String, String)>,
@@ -25,6 +28,7 @@ impl Default for NetconfOptions {
         Self {
             base_11: true,
             candidate: true,
+            confirmed_commit: true,
             hostname: "R1".to_owned(),
             interfaces: vec![
                 ("GigabitEthernet1".to_owned(), "uplink".to_owned()),
@@ -47,6 +51,9 @@ pub(crate) struct NetconfState {
     running: Config,
     candidate: Config,
     locks: BTreeMap<String, u32>,
+    /// `commit confirmed` esperando confirmação: sessão e a configuração
+    /// de antes, para voltar.
+    pending_confirm: Option<(u32, Config)>,
     next_session: AtomicU32,
     /// Operações recebidas, na ordem (`get-config`, `edit-config` ...).
     pub(crate) rpcs: Vec<String>,
@@ -63,6 +70,7 @@ impl NetconfState {
             running: config.clone(),
             candidate: config,
             locks: BTreeMap::new(),
+            pending_confirm: None,
             next_session: AtomicU32::new(1),
             rpcs: Vec::new(),
         }
@@ -113,6 +121,11 @@ impl FakeNetconf {
     pub(crate) fn hello(&self) -> Vec<u8> {
         let base11 = self.state.lock().map(|s| s.opts.base_11).unwrap_or(false);
         let candidate = self.state.lock().map(|s| s.opts.candidate).unwrap_or(false);
+        let confirmed = self
+            .state
+            .lock()
+            .map(|s| s.opts.candidate && s.opts.confirmed_commit)
+            .unwrap_or(false);
         let mut caps = String::from("<capability>urn:ietf:params:netconf:base:1.0</capability>\n");
         if base11 {
             caps.push_str(&format!("<capability>{BASE_11}</capability>\n"));
@@ -120,6 +133,11 @@ impl FakeNetconf {
         if candidate {
             caps.push_str(
                 "<capability>urn:ietf:params:netconf:capability:candidate:1.0</capability>\n",
+            );
+        }
+        if confirmed {
+            caps.push_str(
+                "<capability>urn:ietf:params:netconf:capability:confirmed-commit:1.1</capability>\n",
             );
         }
         caps.push_str(
@@ -297,6 +315,9 @@ impl FakeNetconf {
                 } else {
                     state.candidate.clone()
                 };
+                if message.contains("<default-operation>replace</default-operation>") {
+                    config.interfaces.clear();
+                }
                 if let Some(c) = re(r"<hostname>([^<]*)</hostname>").captures(message) {
                     config.hostname = unescape(&c[1]);
                 }
@@ -326,9 +347,29 @@ impl FakeNetconf {
                 reply("<ok/>")
             }
             "commit" if state.opts.candidate => {
+                let confirmed = message.contains("<confirmed");
+                if confirmed && !state.opts.confirmed_commit {
+                    return error("operation-not-supported", "sem confirmed-commit");
+                }
+                if confirmed {
+                    if state.pending_confirm.is_none() {
+                        let before = state.running.clone();
+                        state.pending_confirm = Some((session, before));
+                    }
+                } else {
+                    state.pending_confirm = None;
+                }
                 state.running = state.candidate.clone();
                 reply("<ok/>")
             }
+            "cancel-commit" if state.opts.confirmed_commit => match state.pending_confirm.take() {
+                Some((_, before)) => {
+                    state.running = before.clone();
+                    state.candidate = before;
+                    reply("<ok/>")
+                }
+                None => error("operation-failed", "nenhum commit confirmado pendente"),
+            },
             "discard-changes" if state.opts.candidate => {
                 state.candidate = state.running.clone();
                 reply("<ok/>")
@@ -374,6 +415,16 @@ impl Drop for FakeNetconf {
         if let Ok(mut state) = self.state.lock() {
             let session = self.session_id;
             state.locks.retain(|_, owner| *owner != session);
+            // Sessão do commit confirmado caiu antes de confirmar: volta.
+            if state
+                .pending_confirm
+                .as_ref()
+                .is_some_and(|(s, _)| *s == session)
+                && let Some((_, before)) = state.pending_confirm.take()
+            {
+                state.running = before.clone();
+                state.candidate = before;
+            }
         }
     }
 }

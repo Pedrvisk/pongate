@@ -23,6 +23,13 @@
 //! | `rpc` (padrão) | a operação em XML, como vai dentro de `<rpc>` | - |
 //!
 //! `timeout` (`30s`, `2m` ...) vale para qualquer operação.
+//!
+//! Dentro de um `<transaction>` do script, num equipamento com
+//! `:candidate`, o transporte trava `running` e `candidate`, manda os
+//! `edit-config` sem `target` para a `candidate`, aplica com
+//! `commit confirmed` (quando há `:confirmed-commit`) antes dos passos de
+//! verificação e só confirma no fim. Se algo falha, descarta
+//! (`discard-changes` ou `cancel-commit`).
 
 mod framing;
 mod xml;
@@ -40,6 +47,17 @@ use framing::Framer;
 const BASE_NS: &str = "urn:ietf:params:xml:ns:netconf:base:1.0";
 const CAP_BASE_10: &str = "urn:ietf:params:netconf:base:1.0";
 const CAP_BASE_11: &str = "urn:ietf:params:netconf:base:1.1";
+const CAP_CANDIDATE: &str = "urn:ietf:params:netconf:capability:candidate:1.0";
+const CAP_CONFIRMED_10: &str = "urn:ietf:params:netconf:capability:confirmed-commit:1.0";
+const CAP_CONFIRMED_11: &str = "urn:ietf:params:netconf:capability:confirmed-commit:1.1";
+/// Operações que a transação faz sozinha.
+const TX_OPS: &[&str] = &[
+    "commit",
+    "discard-changes",
+    "cancel-commit",
+    "lock",
+    "unlock",
+];
 
 /// Atributos que o `<netconf>` entende (além dos comuns `as` e `on_error`).
 const ATTRS: &[&str] = &[
@@ -86,11 +104,22 @@ struct Session {
     capabilities: Vec<String>,
 }
 
+/// Transação aberta na sessão.
+#[derive(Debug, Clone)]
+struct Tx {
+    confirm_timeout: u64,
+    /// Já mandou o commit (confirmado ou não).
+    prepared: bool,
+    /// O commit foi `confirmed` e ainda espera a confirmação.
+    pending_confirm: bool,
+}
+
 /// Transporte `<netconf>`.
 pub struct NetconfTransport {
     config: NetconfConfig,
     session: Option<Session>,
     next_id: AtomicU64,
+    tx: Option<Tx>,
 }
 
 impl NetconfTransport {
@@ -99,6 +128,45 @@ impl NetconfTransport {
             config,
             session: None,
             next_id: AtomicU64::new(1),
+            tx: None,
+        }
+    }
+
+    /// O equipamento anunciou a capability (ignora parâmetros `?...`).
+    fn has_capability(&self, capability: &str) -> bool {
+        self.capabilities()
+            .iter()
+            .any(|c| c.split('?').next() == Some(capability))
+    }
+
+    /// Manda uma operação e falha se o equipamento responder com erro.
+    async fn call(&mut self, operation: &str) -> Result<String> {
+        let timeout = self.config.rpc_timeout;
+        let (raw, reply) = match self.rpc(operation, timeout).await {
+            Ok(result) => result,
+            Err(err) => {
+                self.drop_session().await;
+                return Err(err);
+            }
+        };
+        let errors = rpc_errors(&reply);
+        if errors.is_empty() {
+            Ok(raw)
+        } else {
+            Err(Error::Device(errors.join("; ")))
+        }
+    }
+
+    /// Solta as travas da transação, sem falhar (a sessão pode ter caído).
+    async fn unlock_all(&mut self) {
+        for target in ["candidate", "running"] {
+            if self.session.is_some()
+                && let Err(err) = self
+                    .call(&format!("<unlock><target><{target}/></target></unlock>"))
+                    .await
+            {
+                tracing::debug!(%target, %err, "unlock falhou");
+            }
         }
     }
 
@@ -402,6 +470,33 @@ fn rpc_errors(reply: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Conteúdo de `<data>...</data>` de um `<rpc-reply>`, como texto (com ou
+/// sem prefixo de namespace). `<data/>` vira texto vazio.
+fn data_content(raw: &str) -> Option<&str> {
+    let mut search = 0;
+    while let Some(found) = raw[search..].find('<') {
+        let start = search + found;
+        let rest = &raw[start + 1..];
+        let name_len = rest
+            .find(|c: char| c.is_whitespace() || c == '>' || c == '/')
+            .unwrap_or(rest.len());
+        let name = &rest[..name_len];
+        let local = name.rsplit(':').next().unwrap_or(name);
+        let end = rest.find('>')?;
+        if local == "data" {
+            if rest[..end].ends_with('/') {
+                return Some("");
+            }
+            let content_start = start + 1 + end + 1;
+            let close = format!("</{name}>");
+            let close_at = raw.rfind(&close)?;
+            return raw.get(content_start..close_at);
+        }
+        search = start + 1 + end;
+    }
+    None
+}
+
 /// O que vai em `x.structured`.
 fn structured(reply: &Value) -> Value {
     if let Some(data) = reply.get("data") {
@@ -469,6 +564,23 @@ impl Transport for NetconfTransport {
             return Ok(output);
         }
 
+        let adjusted;
+        let request = match &self.tx {
+            Some(_) if TX_OPS.contains(&op) => {
+                return Err(Error::Other(format!(
+                    "<netconf op=\"{op}\"> não vale dentro de <transaction>: o commit e as travas são automáticos"
+                )));
+            }
+            Some(_) if op == "edit-config" && !request.attrs.contains_key("target") => {
+                let mut changed = request.clone();
+                changed
+                    .attrs
+                    .insert("target".to_owned(), "candidate".to_owned());
+                adjusted = changed;
+                &adjusted
+            }
+            _ => request,
+        };
         let operation = build_operation(op, request)?;
         let timeout = request.timeout(self.config.rpc_timeout)?;
         let (raw, reply) = match self.rpc(&operation, timeout).await {
@@ -488,7 +600,142 @@ impl Transport for NetconfTransport {
         Ok(output)
     }
 
+    async fn tx_begin(&mut self, options: &pongate_core::TxOptions) -> Result<bool> {
+        if !self.has_capability(CAP_CANDIDATE) {
+            return Ok(false);
+        }
+        self.call("<lock><target><running/></target></lock>")
+            .await?;
+        if let Err(err) = self
+            .call("<lock><target><candidate/></target></lock>")
+            .await
+        {
+            let _ = self
+                .call("<unlock><target><running/></target></unlock>")
+                .await;
+            return Err(err);
+        }
+        // Começa da configuração em uso, sem sobras de outra sessão.
+        if let Err(err) = self.call("<discard-changes/>").await {
+            self.unlock_all().await;
+            return Err(err);
+        }
+        self.tx = Some(Tx {
+            confirm_timeout: options.confirm_timeout.as_secs().max(1),
+            prepared: false,
+            pending_confirm: false,
+        });
+        Ok(true)
+    }
+
+    async fn tx_prepare(&mut self) -> Result<()> {
+        let Some(tx) = self.tx.clone() else {
+            return Ok(());
+        };
+        let confirmed =
+            self.has_capability(CAP_CONFIRMED_10) || self.has_capability(CAP_CONFIRMED_11);
+        let operation = if confirmed {
+            format!(
+                "<commit><confirmed/><confirm-timeout>{}</confirm-timeout></commit>",
+                tx.confirm_timeout
+            )
+        } else {
+            "<commit/>".to_owned()
+        };
+        self.call(&operation).await?;
+        self.tx = Some(Tx {
+            prepared: true,
+            pending_confirm: confirmed,
+            ..tx
+        });
+        Ok(())
+    }
+
+    async fn tx_commit(&mut self) -> Result<()> {
+        let Some(tx) = self.tx.clone() else {
+            return Ok(());
+        };
+        if !tx.prepared {
+            self.tx_prepare().await?;
+            return Box::pin(self.tx_commit()).await;
+        }
+        if tx.pending_confirm {
+            self.call("<commit/>").await?;
+        }
+        self.tx = None;
+        self.unlock_all().await;
+        Ok(())
+    }
+
+    async fn tx_abort(&mut self) -> Result<bool> {
+        let Some(tx) = self.tx.take() else {
+            return Ok(false);
+        };
+        let undone = if !tx.prepared {
+            self.call("<discard-changes/>").await?;
+            true
+        } else if tx.pending_confirm {
+            if self.has_capability(CAP_CONFIRMED_11) {
+                self.call("<cancel-commit/>").await?;
+            } else {
+                // Sem cancel-commit (1.0): fechar a sessão antes da
+                // confirmação faz o equipamento voltar sozinho.
+                self.drop_session().await;
+                return Ok(true);
+            }
+            true
+        } else {
+            false
+        };
+        self.unlock_all().await;
+        Ok(undone)
+    }
+
+    async fn backup(&mut self) -> Result<Option<String>> {
+        let raw = self
+            .call("<get-config><source><running/></source></get-config>")
+            .await?;
+        Ok(Some(data_content(&raw).unwrap_or_default().to_owned()))
+    }
+
+    async fn restore(&mut self, config: &str) -> Result<Output> {
+        let started = Instant::now();
+        let config = config.trim();
+        let edit = |target: &str| {
+            format!(
+                "<edit-config><target><{target}/></target>\
+                 <default-operation>replace</default-operation>\
+                 <config>{config}</config></edit-config>"
+            )
+        };
+        let raw = if self.has_capability(CAP_CANDIDATE) {
+            self.call("<lock><target><candidate/></target></lock>")
+                .await?;
+            let applied = async {
+                self.call("<discard-changes/>").await?;
+                self.call(&edit("candidate")).await?;
+                self.call("<commit/>").await
+            }
+            .await;
+            if applied.is_err() && self.session.is_some() {
+                let _ = self.call("<discard-changes/>").await;
+            }
+            if self.session.is_some() {
+                let _ = self
+                    .call("<unlock><target><candidate/></target></unlock>")
+                    .await;
+            }
+            applied?
+        } else {
+            self.call(&edit("running")).await?
+        };
+        let mut output = Output::ok(raw.trim().to_owned(), started.elapsed());
+        output.structured = Some(json!({ "ok": true }));
+        Ok(output)
+    }
+
     async fn close(&mut self) -> Result<()> {
+        self.tx = None;
         let Some(mut session) = self.session.take() else {
             return Ok(());
         };
@@ -549,6 +796,20 @@ mod tests {
         assert!(
             build_operation("edit-config", &request("<x/>", &[("test_option", "nope")])).is_err()
         );
+    }
+
+    #[test]
+    fn extracts_data_content() {
+        assert_eq!(
+            data_content("<rpc-reply message-id=\"1\"><data><a>1</a><b/></data></rpc-reply>"),
+            Some("<a>1</a><b/>")
+        );
+        assert_eq!(
+            data_content("<nc:rpc-reply><nc:data xmlns:nc=\"x\"><a/></nc:data></nc:rpc-reply>"),
+            Some("<a/>")
+        );
+        assert_eq!(data_content("<rpc-reply><data/></rpc-reply>"), Some(""));
+        assert_eq!(data_content("<rpc-reply><ok/></rpc-reply>"), None);
     }
 
     #[test]

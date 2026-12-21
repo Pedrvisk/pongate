@@ -219,6 +219,22 @@ impl Transport for TelnetTransport {
         Ok(())
     }
 
+    async fn backup(&mut self) -> Result<Option<String>> {
+        let Some(command) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.cli.driver().backup_command.clone())
+        else {
+            return Ok(None);
+        };
+        let request = BlockRequest {
+            body: command,
+            attrs: Default::default(),
+        };
+        let output = self.execute(&request, &Vars::new()).await?;
+        Ok(Some(output.raw))
+    }
+
     async fn execute(&mut self, request: &BlockRequest, _vars: &Vars) -> Result<Output> {
         let options = BlockOptions::from_request(request, self.config.command_timeout)?;
         let session = self

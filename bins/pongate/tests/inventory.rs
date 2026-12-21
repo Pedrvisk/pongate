@@ -416,3 +416,159 @@ fn device_kinds_from_cli() {
         "{exported}"
     );
 }
+
+/// Id gravado no histórico, da linha `histórico: execução <id> (...)`.
+fn history_id(stderr: &str) -> String {
+    stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("histórico: execução "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn transaction_backup_and_rollback() {
+    let server = FakeSshServer::start(SshServerOptions::default())
+        .await
+        .unwrap();
+    let port = server.port.to_string();
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().to_owned();
+    let change = d.join("change.pg");
+    std::fs::write(
+        &change,
+        r#"<transaction backup="true">
+  <netconf op="edit-config">
+    <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
+      <interface><name>GigabitEthernet2</name><description>{{ desc }}</description></interface>
+    </interfaces>
+  </netconf>
+  <verify>
+    <netconf op="get-config" as="now"/>
+    <ssh>show {{ check }}</ssh>
+  </verify>
+</transaction>
+"#,
+    )
+    .unwrap();
+    let read = d.join("read.pg");
+    std::fs::write(
+        &read,
+        r#"<netconf op="get-config" as="cfg"/>
+<log>{{ cfg.raw }}</log>"#,
+    )
+    .unwrap();
+
+    tokio::task::spawn_blocking(move || {
+        let d = d.as_path();
+        let change = change.to_str().unwrap();
+        let read = read.to_str().unwrap();
+        ok(d, &["vault", "init"], &[]);
+        ok(
+            d,
+            &["credential", "add", "noc", "-u", "admin"],
+            &[
+                ("PONGATE_PASSWORD", "cisco"),
+                ("PONGATE_ENABLE_PASSWORD", "enable123"),
+            ],
+        );
+        ok(
+            d,
+            &[
+                "device",
+                "add",
+                "r1",
+                "--host",
+                "127.0.0.1",
+                "--platform",
+                "cisco_ios",
+                "--port",
+                &format!("ssh={port}"),
+                "--port",
+                &format!("netconf={port}"),
+                "--credential",
+                "noc",
+            ],
+            &[],
+        );
+        let host_key = ["--host-key", "accept-any"];
+        let run = |vars: &[&str]| {
+            let mut args = vec!["run", change, "--device", "r1"];
+            args.extend(host_key);
+            for v in vars {
+                args.extend(["--var", v]);
+            }
+            pongate(d, &args, &[])
+        };
+
+        // A verificação falha: a transação volta e a execução fica desfeita.
+        let failed = run(&["desc=errada", "check=interfaces falha"]);
+        assert!(!failed.status.success());
+        let stdout = String::from_utf8_lossy(&failed.stdout);
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            stdout.contains("<transaction> falhou, desfazendo"),
+            "{stdout}\n{stderr}"
+        );
+        assert!(stderr.contains("(rolled_back)"), "{stderr}");
+        let listed = ok(d, &["history", "list", "--status", "rolled_back"], &[]);
+        assert!(listed.contains("desfeita"), "{listed}");
+
+        // Agora dá certo, com backup antes.
+        let applied = run(&["desc=uplink-novo", "check=clock"]);
+        let stderr = String::from_utf8_lossy(&applied.stderr).into_owned();
+        assert!(applied.status.success(), "{stderr}");
+        let id = history_id(&stderr);
+        let show = ok(d, &["history", "show", &id], &[]);
+        assert!(show.contains("backup 1   via netconf"), "{show}");
+        assert!(
+            show.contains("<transaction> transação confirmada"),
+            "{show}"
+        );
+        let backup = ok(d, &["history", "backup", &id], &[]);
+        assert!(backup.contains("<interfaces"), "{backup}");
+        assert!(!backup.contains("uplink-novo"), "{backup}");
+
+        let mut args = vec!["rollback", id.as_str(), "--diff"];
+        args.extend(host_key);
+        let diff = ok(d, &args, &[]);
+        assert!(diff.contains("uplink-novo"), "{diff}");
+        assert!(diff.contains("linha(s) diferente(s)"), "{diff}");
+
+        // Sem terminal e sem --yes, não mexe em nada.
+        let mut args = vec!["rollback", id.as_str()];
+        args.extend(host_key);
+        let refused = pongate(d, &args, &[]);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("--yes"));
+
+        args.push("--yes");
+        let restored = pongate(d, &args, &[]);
+        let stdout = String::from_utf8_lossy(&restored.stdout);
+        let stderr = String::from_utf8_lossy(&restored.stderr);
+        assert!(restored.status.success(), "{stdout}\n{stderr}");
+        assert!(
+            stdout.contains("voltou à configuração do backup"),
+            "{stdout}"
+        );
+        let rollback_id = history_id(&stderr);
+        let show = ok(d, &["history", "show", &rollback_id], &[]);
+        assert!(
+            show.contains(&format!("rollback   da execução {id}")),
+            "{show}"
+        );
+
+        let mut args = vec!["run", read, "--device", "r1"];
+        args.extend(host_key);
+        let now = ok(d, &args, &[]);
+        assert!(!now.contains("uplink-novo"), "{now}");
+
+        // Já igual ao backup: nada a fazer.
+        let mut args = vec!["rollback", id.as_str(), "--yes"];
+        args.extend(host_key);
+        assert!(ok(d, &args, &[]).contains("nada a fazer"));
+    })
+    .await
+    .unwrap();
+}

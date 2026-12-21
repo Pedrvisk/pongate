@@ -68,6 +68,8 @@ struct DriverSpec {
     enable: Option<EnableSpec>,
     #[serde(default = "default_newline")]
     newline: String,
+    #[serde(default)]
+    backup_command: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +118,9 @@ pub struct Driver {
     pub errors: Vec<Regex>,
     pub enable: Option<Enable>,
     pub newline: String,
+    /// Comando que mostra a configuração em uso (backup antes das
+    /// mudanças), ex.: `show running-config`.
+    pub backup_command: Option<String>,
 }
 
 impl Driver {
@@ -179,6 +184,7 @@ impl Driver {
             errors,
             enable,
             newline: spec.newline,
+            backup_command: spec.backup_command,
             name,
         })
     }

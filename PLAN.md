@@ -137,6 +137,9 @@ controle é erro, para uma variável não virar comando extra; no corpo de
 `<netconf>` o valor é escapado como XML. `| safe` libera de propósito.
 Atributos, `<log>` e `<set>` não mudam.
 
+Transação: `<transaction>` com passos, `<rollback>` logo depois de cada
+passo que se desfaz e `<verify>` opcional no fim (seção 12).
+
 Espera: `<wait seconds="N"/>` pausa; `<wait> blocos </wait>` repete os
 blocos até responderem sem erro e, se houver `until="texto"` ou
 `regex="..."`, até a saída (do último bloco ou da variável em `from`)
@@ -325,6 +328,9 @@ atualizada no fim, então uma execução interrompida continua visível.
   acima de 1 MiB são cortadas com aviso, e a execução inteira fica com no
   máximo 8 MiB (as maiores saídas são reduzidas), para caber no limite de
   16 MB do MongoDB (v0.12.1).
+- Status `rolled_back` (v0.14) quando uma `<transaction>` foi desfeita
+  por completo; `backups` com a configuração guardada antes das mudanças
+  e `rollback_of` na execução que restaurou um backup (seção 12).
 - Segredos fora do histórico (v0.13): senhas, enable, community e
   passphrases da credencial usada, valores de `--secret-var`/`secret_vars`
   e o que passar pelo filtro `| secret` viram `***` em comandos, saídas,
@@ -460,9 +466,9 @@ url = { type = "string", required = true }
     equipamentos (tipo, plataforma, grupo, tag) + cron, com no máximo N
     equipamentos ao mesmo tempo, `pongate schedule daemon` e histórico com
     origem `schedule`.
-11. **Rollback** (seção 12): `<transaction>`/`<rollback>`, candidate e
-    confirmed-commit no NETCONF, backup antes da mudança e `pongate
-    rollback`.
+11. ✅ **Rollback** (v0.14, seção 12): `<transaction>`/`<rollback>`/
+    `<verify>`, candidate e confirmed-commit no NETCONF, backup antes da
+    mudança e `pongate rollback`.
 12. **Engine**: `if/for`, `<inventory>`; mais drivers (Huawei, Juniper,
     MikroTik).
 13. ✅ **API + daemon** (v0.12, seção 6): API REST com chaves por escopo,
@@ -483,41 +489,70 @@ url = { type = "string", required = true }
 - `agents.md` é local e está no `.gitignore`.
 - `cargo fmt` e `cargo clippy -D warnings` limpos antes de commitar.
 
-## 12. Rollback (planejado)
+## 12. Rollback (v0.14)
 
-Desfazer uma mudança que deu errado, em três níveis:
+Desfazer uma mudança que deu errado, em três níveis.
 
-1. **`<transaction>` com `<rollback>`** no script. Cada passo pode ter o seu
-   desfazer; se um passo falha, o engine roda os `<rollback>` dos passos
-   que já tinham dado certo, em ordem inversa, e a execução termina como
-   `rolled_back` no histórico.
+1. **`<transaction>` com `<rollback>` e `<verify>`** no script. Cada passo
+   pode ter o seu desfazer logo depois; se um passo (ou o `<verify>` do
+   fim) falha, o engine roda os `<rollback>` dos passos que já tinham dado
+   certo, em ordem inversa, e a execução termina como `rolled_back` no
+   histórico (`failed` se algum `<rollback>` falhar; todos são tentados).
+   O `<rollback>` do passo que falhou e o de um passo `on_error="continue"`
+   que falhou não rodam. Sem transação dentro de transação nem dentro de
+   `<wait>` (lá falha vira tentativa). O AST tem `Node::Transaction` com
+   `steps: Vec<TxStep { node, rollback }>` e `verify`.
 
    ```xml
-   <transaction>
+   <transaction backup="true">
      <ssh mode="config">vlan {{ vlan }}</ssh>
      <rollback><ssh mode="config">no vlan {{ vlan }}</ssh></rollback>
 
      <ssh mode="config">interface Gi1/0/1
       switchport access vlan {{ vlan }}</ssh>
      <rollback><ssh mode="config">default interface Gi1/0/1</ssh></rollback>
+
+     <verify><ssh>show vlan id {{ vlan }}</ssh></verify>
    </transaction>
    ```
 
-2. **NETCONF nativo**: dentro de uma transação, `edit-config` vai para a
-   `candidate`; falha vira `discard-changes`, sucesso vira
-   `commit confirmed` com prazo (`confirm_timeout`) e um `commit` final só
-   depois dos passos de verificação. Se o pongate perder a conexão, o
-   próprio equipamento volta sozinho quando o prazo vence.
+2. **Transação nativa no transporte.** A trait `Transport` ganhou
+   `tx_begin`/`tx_prepare`/`tx_commit`/`tx_abort` (padrão: sem transação
+   nativa). O engine chama `tx_begin` na primeira vez que um protocolo é
+   usado dentro da transação. No NETCONF com `:candidate`: `lock` em
+   `running` e `candidate`, `discard-changes` para começar limpo,
+   `edit-config` sem `target` vai para a `candidate`; antes do `<verify>`,
+   `commit confirmed` com `confirm_timeout` (padrão 120 s) quando há
+   `:confirmed-commit`, senão `commit`; no fim, `commit` de confirmação e
+   `unlock`. Falha antes do commit = `discard-changes`; depois do commit
+   confirmado = `cancel-commit` (1.1) ou fechar a sessão (1.0, o
+   equipamento volta sozinho). Os `<rollback>` dos passos num protocolo
+   desfeito nativamente são pulados; se o protocolo não conseguiu desfazer
+   (commit sem confirmed), eles rodam. Dentro da transação, `op="commit"`,
+   `discard-changes`, `cancel-commit`, `lock` e `unlock` são recusados.
+   Sessão que cai no meio da transação nativa vira erro (as mudanças
+   pendentes se perderam) e a transação volta.
 
-3. **Backup e restauração**: `backup="true"` no script (ou `--backup`)
-   guarda a configuração em uso (`show running-config`, `get-config`) no
-   histórico antes da primeira mudança. `pongate rollback <execução>`
-   devolve o equipamento àquela configuração (config replace quando o
-   driver suporta, NETCONF `copy-config`, ou comandos inversos gerados por
-   diff), e grava a restauração como uma execução nova ligada à original.
+3. **Backup e restauração.** `Transport::backup` (NETCONF: `get-config`
+   da `running`, só o conteúdo de `<data>`; SSH/Telnet: `backup_command`
+   do driver, `show running-config` no `cisco_ios`) e
+   `Transport::restore` (NETCONF: `edit-config` com
+   `default-operation=replace`, pela `candidate` + `commit` quando existe;
+   os outros ainda não restauram). Pedido por `--backup` (CLI, agendamento,
+   `backup` na API: antes do primeiro bloco) ou `<transaction
+   backup="true">` (antes do primeiro passo); o protocolo é o NETCONF se o
+   script usa, senão o primeiro bloco que não é SNMP. Fica em
+   `Run.backups` (até 4 MiB cada, mascarado como o resto) com o evento
+   `Event::Backup`. `pongate rollback <execução>` lê o backup, busca a
+   configuração atual (`Engine::fetch_config`), mostra o diff e, com
+   confirmação (`--yes` fora de terminal), chama
+   `Engine::restore_config`, que guarda a configuração do momento antes e
+   grava a restauração como execução nova com `rollback_of` apontando
+   para a original. Backup cortado ou com `***` não é aplicado.
 
-Drivers ganham `rollback_strategy` (`config_replace`, `netconf`, `none`)
-para o engine saber o que cada equipamento aceita.
+Depois: restauração por CLI com `configure replace` por fabricante (o
+driver dizendo como), rollback pela API (`POST /history/{id}/rollback`) e
+diff semântico de XML.
 
 ## 13. Agents distribuídos (planejado)
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "pongate API",
-    "version": "0.13.0",
+    "version": "0.14.0",
     "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos e histórico. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
   },
   "servers": [
@@ -2537,7 +2537,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "running, ok ou failed"
+            "description": "running, ok, failed ou rolled_back (transação desfeita)"
           },
           {
             "name": "trigger",
@@ -3027,6 +3027,11 @@
             "type": "boolean",
             "default": false,
             "description": "Espera o fim e devolve o relatório. A rodada vai até o fim mesmo se o cliente desistir."
+          },
+          "backup": {
+            "type": "boolean",
+            "default": false,
+            "description": "Guarda a configuração em uso de cada equipamento no histórico antes do primeiro bloco (volta com `pongate rollback`)."
           }
         }
       },
@@ -3037,7 +3042,8 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "description": "ok, failed ou rolled_back (transação desfeita por completo)"
           },
           "error": {
             "type": "string"
@@ -3199,6 +3205,11 @@
               "type": "string"
             },
             "readOnly": true
+          },
+          "backup": {
+            "type": "boolean",
+            "default": false,
+            "description": "Guarda a configuração em uso de cada equipamento no histórico antes do primeiro bloco."
           }
         }
       },

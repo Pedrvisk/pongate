@@ -49,6 +49,7 @@ fn input(vars: Vars) -> RunInput {
     let mut device = Device::new("sw01", "10.0.0.1", "cisco_ios");
     device.vars.insert("site".to_owned(), json!("sp"));
     RunInput {
+        backup: false,
         device,
         credential: credential("geral"),
         credentials: BTreeMap::new(),

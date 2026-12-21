@@ -67,6 +67,7 @@ fn input(ssh: Option<&FakeSshServer>, agent: &FakeSnmpAgent, snmp: Option<Creden
         credentials.insert("snmp".to_owned(), snmp);
     }
     RunInput {
+        backup: false,
         device,
         credential: password(),
         credentials,
