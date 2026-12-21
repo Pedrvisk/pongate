@@ -42,6 +42,11 @@ struct Args {
     #[arg(long, value_name = "DIR")]
     drivers_dir: Option<PathBuf>,
 
+    /// Pasta dos adapters instalados (os ligados são carregados ao subir).
+    /// Padrão: a mesma da CLI
+    #[arg(long, env = "PONGATE_ADAPTERS_DIR", value_name = "DIR")]
+    adapters_dir: Option<PathBuf>,
+
     /// known_hosts usado nas conexões SSH/NETCONF das rodadas. Padrão: o
     /// ~/.ssh/known_hosts do usuário do serviço
     #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
@@ -157,6 +162,20 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     };
     std::fs::create_dir_all(&scripts_dir)
         .with_context(|| format!("não consegui criar {}", scripts_dir.display()))?;
+    let adapters_dir = match &args.adapters_dir {
+        Some(dir) => dir.clone(),
+        None => config::default_adapters_dir()
+            .context("não achei a pasta de dados; informe --adapters-dir")?,
+    };
+    let adapters = pongate_runner::load_adapters(&adapters_dir).with_context(|| {
+        format!(
+            "não consegui carregar os adapters de {}",
+            adapters_dir.display()
+        )
+    })?;
+    for (name, version) in adapters.names() {
+        tracing::info!("adapter {name} {version} carregado");
+    }
     let services = Arc::new(Services {
         inventory,
         vault,
@@ -164,6 +183,7 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         schedules,
         drivers_dir: args.drivers_dir,
         known_hosts: args.known_hosts,
+        adapters: Arc::new(adapters),
     });
     let locks = DeviceLocks::default();
     let state = AppState::new(services.clone(), keys, scripts_dir.clone(), locks.clone());

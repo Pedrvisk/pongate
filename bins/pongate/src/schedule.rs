@@ -618,6 +618,7 @@ pub async fn services(store: &StoreArgs, known_hosts: Option<PathBuf>) -> anyhow
         schedules: open_schedules(store).await?,
         drivers_dir: None,
         known_hosts,
+        adapters: Arc::new(store.adapters()?),
     })
 }
 

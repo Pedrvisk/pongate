@@ -1,0 +1,17 @@
+[adapter]
+name = "texto"
+version = "0.1.0"
+description = "Exemplo: transforma texto, conta linhas e chama HTTP liberado"
+pongate = ">=0.15"
+wasm = "adapter.wasm"
+
+[provides]
+tags = ["texto", "eco"]
+drivers = ["texto_cli"]
+
+[permissions]
+net = ["127.0.0.1:*"]
+secrets = ["texto_token"]
+
+[config]
+prefixo = { type = "string", default = ">> ", description = "Texto colocado antes de cada linha no op=\"prefix\"" }

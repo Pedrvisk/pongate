@@ -258,6 +258,12 @@ fn kind_json(kind: &DeviceKind) -> ApiResult<Value> {
     Ok(value)
 }
 
+/// Adapters carregados quando o `pongated` subiu.
+pub async fn list_adapters(State(state): State<AppState>, auth: Auth) -> JsonResult {
+    auth.require(Scope::Read)?;
+    Ok(Json(to_json(&state.services().adapters.summary())?))
+}
+
 pub async fn list_kinds(State(state): State<AppState>, auth: Auth) -> JsonResult {
     auth.require(Scope::Read)?;
     let inventory = &state.services().inventory;

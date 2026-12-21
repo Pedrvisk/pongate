@@ -1,10 +1,11 @@
-//! Onde ficam o banco e a chave mestra, e como abrir os dois.
+//! Onde ficam o banco, a chave mestra e os adapters, e como abrir cada um.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
 use clap::Args;
 use pongate_inventory::{Inventory, MasterKey, Vault};
+use pongate_runner::pongate_adapter_host::{Adapters, Registry};
 
 /// Opções globais de banco e cofre.
 #[derive(Args, Clone, Debug)]
@@ -25,6 +26,16 @@ pub struct StoreArgs {
         value_name = "ARQUIVO"
     )]
     pub master_key_file: Option<PathBuf>,
+
+    /// Pasta dos adapters instalados. Padrão: adapters na pasta de dados do
+    /// usuário
+    #[arg(
+        long,
+        global = true,
+        env = "PONGATE_ADAPTERS_DIR",
+        value_name = "PASTA"
+    )]
+    pub adapters_dir: Option<PathBuf>,
 }
 
 /// De onde veio a chave mestra.
@@ -92,5 +103,47 @@ impl StoreArgs {
 
     pub fn vault(&self) -> anyhow::Result<Vault> {
         Ok(Vault::new(&self.master_key()?.0))
+    }
+
+    pub fn adapters_path(&self) -> anyhow::Result<PathBuf> {
+        if let Some(dir) = &self.adapters_dir {
+            return Ok(dir.clone());
+        }
+        pongate_runner::config::default_adapters_dir()
+            .context("não achei a pasta de dados do usuário; informe --adapters-dir")
+    }
+
+    pub fn registry(&self) -> anyhow::Result<Registry> {
+        Ok(Registry::new(self.adapters_path()?))
+    }
+
+    /// Compila os adapters ligados.
+    pub fn adapters(&self) -> anyhow::Result<Adapters> {
+        let dir = self.adapters_path()?;
+        pongate_runner::load_adapters(&dir)
+            .with_context(|| format!("não consegui carregar os adapters de {}", dir.display()))
+    }
+
+    /// Adapters ligados, com os segredos liberados já buscados no cofre.
+    /// Segredo que falta (ou cofre que não abre) vira aviso.
+    pub async fn adapters_with_secrets(&self) -> anyhow::Result<Adapters> {
+        let adapters = self.adapters()?;
+        if adapters.wanted_secrets().is_empty() {
+            return Ok(adapters);
+        }
+        let opened = async { anyhow::Ok((self.open().await?, self.vault()?)) }.await;
+        match opened {
+            Ok((inventory, vault)) => {
+                for name in
+                    pongate_runner::resolve_adapter_secrets(&adapters, &inventory, &vault).await
+                {
+                    eprintln!(
+                        "aviso: segredo `{name}` liberado para um adapter não existe no cofre"
+                    );
+                }
+            }
+            Err(err) => eprintln!("aviso: não consegui ler os segredos dos adapters: {err:#}"),
+        }
+        Ok(adapters)
     }
 }

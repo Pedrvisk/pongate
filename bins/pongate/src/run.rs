@@ -11,6 +11,7 @@ use pongate_core::{Credential, CredentialKind, Device, Secret, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Event, RunInput};
 use pongate_history::{History, Origin, Run, ScriptInfo, Trigger};
+use pongate_runner::pongate_adapter_host::Adapters;
 use pongate_ssh::HostKeyPolicy;
 
 use crate::context::StoreArgs;
@@ -159,8 +160,8 @@ pub(crate) enum HostKeyMode {
     AcceptAny,
 }
 
-pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
-    Ok(pongate_runner::load_drivers(dir)?)
+pub fn load_drivers(dir: Option<&Path>, adapters: &Adapters) -> anyhow::Result<Drivers> {
+    Ok(pongate_runner::load_drivers(dir, adapters)?)
 }
 
 pub use pongate_runner::build_engine;
@@ -383,7 +384,8 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     })?;
 
     let (device, credential, credentials) = target(&args, store).await?;
-    let drivers = load_drivers(args.drivers_dir.as_deref())?;
+    let adapters = store.adapters_with_secrets().await?;
+    let drivers = load_drivers(args.drivers_dir.as_deref(), &adapters)?;
     if drivers.get(&device.platform).is_none() {
         bail!(
             "plataforma desconhecida `{}` (disponíveis: {})",
@@ -415,7 +417,13 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         credentials,
         vars,
     };
-    let engine = build_engine(drivers, args.timeout, args.connect_timeout, host_key);
+    let engine = build_engine(
+        drivers,
+        args.timeout,
+        args.connect_timeout,
+        host_key,
+        &adapters,
+    );
 
     let json = args.json;
     let (history, mut run) = start_history(&args, store, &source, &input, &secret_names).await;
@@ -429,6 +437,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         .await;
     if let Some(run) = run.as_mut() {
         run.add_secrets(engine.secrets());
+        run.add_secrets(adapters.secret_values());
     }
     let run_id = finish_history(history.as_ref(), run.as_mut(), &result).await;
 

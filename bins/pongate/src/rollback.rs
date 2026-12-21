@@ -83,7 +83,8 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
                 original.device.name
             )
         })?;
-    let drivers = load_drivers(args.drivers_dir.as_deref())?;
+    let adapters = store.adapters()?;
+    let drivers = load_drivers(args.drivers_dir.as_deref(), &adapters)?;
     if drivers.get(&resolved.device.platform).is_none() {
         bail!("plataforma desconhecida `{}`", resolved.device.platform);
     }
@@ -95,7 +96,13 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
         backup: false,
     };
     let host_key = host_key_policy(None, args.host_key, args.known_hosts.clone());
-    let engine = build_engine(drivers, args.timeout, args.connect_timeout, host_key);
+    let engine = build_engine(
+        drivers,
+        args.timeout,
+        args.connect_timeout,
+        host_key,
+        &adapters,
+    );
 
     let protocol = backup.protocol.as_str();
     let current = engine.fetch_config(&input, protocol).await?;

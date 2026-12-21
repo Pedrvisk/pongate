@@ -1,0 +1,77 @@
+/// Interface entre o pongate e um adapter (componente WebAssembly).
+///
+/// O adapter exporta `execute`, chamado a cada bloco com uma das tags que o
+/// manifesto declara (`<minha-tag op="x">corpo</minha-tag>`), e pode usar as
+/// funções de `host`. Fora delas, o adapter não tem rede, disco, relógio de
+/// parede além do WASI básico nem variáveis de ambiente.
+package pongate:adapter@0.1.0;
+
+interface types {
+    /// Um bloco do script, já com as variáveis aplicadas.
+    record block-request {
+        /// Tag usada no script (sem o prefixo `adapter:`).
+        tag: string,
+        body: string,
+        /// Atributos da tag, em ordem alfabética.
+        attrs: list<tuple<string, string>>,
+        /// Variáveis visíveis no bloco, em JSON (inclui `device`).
+        vars: string,
+    }
+
+    /// Resultado do bloco: vira `x.raw` e `x.structured` no script.
+    record block-output {
+        raw: string,
+        /// JSON opcional.
+        structured: option<string>,
+    }
+
+    variant block-error {
+        /// O serviço ou equipamento recusou (equivale a `% Invalid input`).
+        device(string),
+        /// Qualquer outro erro.
+        other(string),
+    }
+}
+
+interface host {
+    enum level {
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    record http-request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: string,
+        /// 0 = padrão do pongate (30 s).
+        timeout-ms: u32,
+    }
+
+    record http-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: string,
+    }
+
+    /// Mensagem no log do pongate (nunca no histórico).
+    log: func(level: level, message: string);
+
+    /// Valor de configuração do adapter (`pongate adapter config`).
+    config: func(key: string) -> option<string>;
+
+    /// Segredo pedido em `permissions.secrets` e liberado na instalação.
+    /// O valor é mascarado no histórico.
+    secret: func(name: string) -> option<string>;
+
+    /// Requisição HTTP(S), só para destinos de `permissions.net`.
+    http: func(request: http-request) -> result<http-response, string>;
+}
+
+world adapter {
+    use types.{block-request, block-output, block-error};
+    import host;
+    export execute: func(request: block-request) -> result<block-output, block-error>;
+}

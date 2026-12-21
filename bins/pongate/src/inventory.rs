@@ -178,9 +178,20 @@ fn push_unique(list: &mut Vec<String>, items: &[String]) {
 }
 
 /// Plataforma desconhecida vira aviso, não erro: pode ser um driver de
-/// `--drivers-dir` que só existe na hora do `run`.
-fn warn_platform(platform: &str) {
-    if let Ok(drivers) = load_drivers(None)
+/// `--drivers-dir` que só existe na hora do `run`. Drivers dos adapters
+/// ligados contam como conhecidos.
+fn warn_platform(platform: &str, store: &StoreArgs) {
+    let from_adapters = store
+        .registry()
+        .and_then(|r| Ok(r.list()?))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a.state.enabled)
+        .any(|a| a.manifest.provides.drivers.iter().any(|d| d == platform));
+    if from_adapters {
+        return;
+    }
+    if let Ok(drivers) = load_drivers(None, &Default::default())
         && drivers.get(platform).is_none()
     {
         eprintln!(
@@ -200,7 +211,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             push_unique(&mut device.groups, &args.groups);
             push_unique(&mut device.tags, &args.tags);
             device.vars = vars_map(&args.vars)?;
-            warn_platform(&device.platform);
+            warn_platform(&device.platform, store);
             inventory
                 .add_device(&DeviceEntry {
                     device,
@@ -217,7 +228,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 device.host = host;
             }
             if let Some(platform) = args.platform {
-                warn_platform(&platform);
+                warn_platform(&platform, store);
                 device.platform = platform;
             }
             if args.unset_kind {
@@ -1039,7 +1050,7 @@ pub async fn inventory(command: InventoryCommand, store: &StoreArgs) -> anyhow::
             let parsed =
                 InventoryFile::from_yaml(&source).with_context(|| format!("{}", file.display()))?;
             for entry in &parsed.devices {
-                warn_platform(&entry.device.platform);
+                warn_platform(&entry.device.platform, store);
             }
             let summary = inventory.import(&parsed).await?;
             println!(

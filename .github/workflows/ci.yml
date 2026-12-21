@@ -189,13 +189,13 @@ jobs:
           path: fuzz/artifacts
 
   msrv:
-    name: MSRV (Rust 1.94)
+    name: MSRV (Rust 1.95)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust 1.94
-        uses: dtolnay/rust-toolchain@1.94
+      - name: Instalar Rust 1.95
+        uses: dtolnay/rust-toolchain@1.95
 
       - name: Cache do cargo
         uses: actions/cache@v4

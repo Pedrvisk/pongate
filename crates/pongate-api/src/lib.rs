@@ -350,6 +350,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(h::delete_schedule),
         )
         .route("/schedules/{name}/run", post(h::run_schedule_now))
+        .route("/adapters", get(h::list_adapters))
         .route("/history", get(h::list_history))
         .route("/history/{id}", get(h::get_history))
         .route_layer(axum::middleware::from_fn_with_state(

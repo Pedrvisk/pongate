@@ -1,37 +1,39 @@
 [workspace]
 resolver = "3"
 members = ["crates/pongate-*", "crates/transports/*", "bins/*"]
-# Alvos de fuzzing: precisam do nightly e do cargo-fuzz (veja fuzz/README.md).
-exclude = ["fuzz"]
+# Alvos de fuzzing (nightly + cargo-fuzz, veja fuzz/README.md) e adapters de
+# exemplo (compilados para wasm32-wasip2, cada um com o próprio workspace).
+exclude = ["fuzz", "adapters/examples"]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Pedrvisk/pongate"
 homepage = "https://github.com/Pedrvisk/pongate"
-rust-version = "1.94"
+rust-version = "1.95"
 authors = ["Pedrvisk"]
 keywords = ["network", "automation", "ssh", "netconf", "snmp"]
 categories = ["network-programming", "command-line-utilities"]
 
 [workspace.dependencies]
-pongate-api = { version = "0.14.0", path = "crates/pongate-api" }
-pongate-auth = { version = "0.14.0", path = "crates/pongate-auth" }
-pongate-core = { version = "0.14.0", path = "crates/pongate-core" }
-pongate-drivers = { version = "0.14.0", path = "crates/pongate-drivers" }
-pongate-engine = { version = "0.14.0", path = "crates/pongate-engine" }
-pongate-history = { version = "0.14.0", path = "crates/pongate-history" }
-pongate-inventory = { version = "0.14.0", path = "crates/pongate-inventory", default-features = false }
-pongate-runner = { version = "0.14.0", path = "crates/pongate-runner" }
-pongate-schedule = { version = "0.14.0", path = "crates/pongate-schedule" }
-pongate-script = { version = "0.14.0", path = "crates/pongate-script" }
-pongate-store = { version = "0.14.0", path = "crates/pongate-store", default-features = false }
-pongate-netconf = { version = "0.14.0", path = "crates/transports/pongate-netconf" }
-pongate-snmp = { version = "0.14.0", path = "crates/transports/pongate-snmp" }
-pongate-ssh = { version = "0.14.0", path = "crates/transports/pongate-ssh" }
-pongate-telnet = { version = "0.14.0", path = "crates/transports/pongate-telnet" }
-pongate-template = { version = "0.14.0", path = "crates/pongate-template" }
+pongate-adapter-host = { version = "0.15.0", path = "crates/pongate-adapter-host" }
+pongate-api = { version = "0.15.0", path = "crates/pongate-api" }
+pongate-auth = { version = "0.15.0", path = "crates/pongate-auth" }
+pongate-core = { version = "0.15.0", path = "crates/pongate-core" }
+pongate-drivers = { version = "0.15.0", path = "crates/pongate-drivers" }
+pongate-engine = { version = "0.15.0", path = "crates/pongate-engine" }
+pongate-history = { version = "0.15.0", path = "crates/pongate-history" }
+pongate-inventory = { version = "0.15.0", path = "crates/pongate-inventory", default-features = false }
+pongate-runner = { version = "0.15.0", path = "crates/pongate-runner" }
+pongate-schedule = { version = "0.15.0", path = "crates/pongate-schedule" }
+pongate-script = { version = "0.15.0", path = "crates/pongate-script" }
+pongate-store = { version = "0.15.0", path = "crates/pongate-store", default-features = false }
+pongate-netconf = { version = "0.15.0", path = "crates/transports/pongate-netconf" }
+pongate-snmp = { version = "0.15.0", path = "crates/transports/pongate-snmp" }
+pongate-ssh = { version = "0.15.0", path = "crates/transports/pongate-ssh" }
+pongate-telnet = { version = "0.15.0", path = "crates/transports/pongate-telnet" }
+pongate-template = { version = "0.15.0", path = "crates/pongate-template" }
 pongate-testkit = { path = "crates/pongate-testkit" }
 
 aes-gcm = "0.10"
@@ -65,6 +67,8 @@ russh = { version = "0.66", default-features = false, features = [
   "key-encryption",
   "hash-sha1",
 ] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 similar = "2.7"
@@ -76,6 +80,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 toml = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+wasmtime = { version = "48.0.12", default-features = false, features = ["cranelift", "component-model", "runtime", "std"] }
+wasmtime-wasi = { version = "48.0.12", default-features = false, features = ["p2"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "ansi", "std"] }

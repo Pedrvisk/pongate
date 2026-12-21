@@ -47,7 +47,7 @@ jobs:
           # As dependências internas (version + path no Cargo.toml da raiz)
           # têm que estar na mesma versão do workspace.
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          wrong=$(grep -E '^pongate-[a-z]+ = \{ version = ' Cargo.toml | grep -v "version = \"$version\"" || true)
+          wrong=$(grep -E '^pongate-[a-z-]+ = \{ version = ' Cargo.toml | grep -v "version = \"$version\"" || true)
           if [ -n "$wrong" ]; then
             echo "::error::Dependências internas fora da versão $version:"
             echo "$wrong"

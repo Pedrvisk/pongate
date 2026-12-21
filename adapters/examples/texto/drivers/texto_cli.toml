@@ -1,0 +1,4 @@
+# Driver trazido pelo adapter de exemplo: CLI com prompt terminando em `$`.
+name = "texto_cli"
+description = "CLI de exemplo trazida pelo adapter texto"
+prompt = '^(?P<host>[\w.\-]{1,63})\$\s*$'

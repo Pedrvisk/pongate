@@ -1,5 +1,6 @@
 //! CLI do pongate.
 
+mod adapter;
 mod apikey;
 mod context;
 mod history;
@@ -72,6 +73,9 @@ enum Command {
     /// Devolve um equipamento à configuração guardada no backup de uma
     /// execução (mostra o diff antes)
     Rollback(Box<rollback::RollbackArgs>),
+    /// Adapters: tags de script e drivers extras em WebAssembly, isolados
+    #[command(subcommand)]
+    Adapter(adapter::AdapterCommand),
     /// Bancos de dados compilados neste binário
     Databases,
     /// Lista os drivers de fabricante disponíveis
@@ -108,6 +112,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Apikey(c) => block_on(apikey::apikey(c, &cli.store)),
         Command::History(c) => block_on(history::history(c, &cli.store)),
         Command::Rollback(args) => block_on(rollback::rollback(*args, &cli.store)),
+        Command::Adapter(c) => adapter::adapter(c, &cli.store),
         Command::Databases => {
             for name in pongate_store::backends() {
                 println!("{name}");
@@ -115,7 +120,8 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Drivers { drivers_dir } => {
-            let drivers = run::load_drivers(drivers_dir.as_deref())?;
+            let adapters = cli.store.adapters()?;
+            let drivers = run::load_drivers(drivers_dir.as_deref(), &adapters)?;
             for name in drivers.names() {
                 let description = drivers.get(name).map(|d| d.description.clone());
                 println!("{name:<16} {}", description.unwrap_or_default());

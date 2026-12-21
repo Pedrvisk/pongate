@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.14. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.15. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -23,8 +23,10 @@ cifradas, API REST, agendamento por cron e um sistema de adapters.
 > roda o agendador no mesmo processo. Mudanças podem ir numa
 > [transação](#transações-e-rollback-transaction) que se desfaz sozinha se
 > algo falhar, e um [backup](#backup-e-pongate-rollback) da configuração
-> fica no histórico para voltar depois com `pongate rollback`. Veja o
-> [roadmap](#roadmap).
+> fica no histórico para voltar depois com `pongate rollback`.
+> [Adapters](#adapters) em WebAssembly trazem tags de script e drivers
+> novos sem recompilar o pongate, isolados e só com a rede e os segredos
+> liberados na instalação. Veja o [roadmap](#roadmap).
 
 ## Por que
 
@@ -901,7 +903,7 @@ mascarado (`***`) ou que tenha passado de 4 MiB não é aplicado.
 | `<transaction>` | Mudanças que valem juntas: cada passo com seu `<rollback>`, `<verify>` no fim; se algo falha, desfaz tudo em ordem reversa ([detalhes](#transações-e-rollback-transaction)) |
 | `<log>` | Mensagem no histórico da execução |
 | `<rhai>` | Lógica livre na linguagem [Rhai](https://rhai.rs) |
-| `<adapter:tag>` | Qualquer outra tag é resolvida pelos adapters instalados |
+| `<tag>` / `<adapter:tag>` | Tags dos [adapters](#adapters) ligados; o nome qualificado resolve tag repetida em dois adapters |
 
 Atributos comuns a todo bloco: `as`, `device`/`group`, `timeout`,
 `on_error="fail|continue|retry(3)"` e `parse="regex|json|xml|textfsm:..."`.
@@ -946,8 +948,8 @@ Regras que valem em qualquer script:
   16 MiB para com erro, em vez de travar a execução.
 
 > Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`,
-> `<snmp>`, `<set/>`, `<wait>`, `<transaction>` e `<log>` em um equipamento
-> por vez. Scripts
+> `<snmp>`, `<set/>`, `<wait>`, `<transaction>`, `<log>` e as tags dos
+> adapters ligados em um equipamento por vez. Scripts
 > com `<if>`, `<for>`, `<rhai>`, tags de adapter ainda não instalados ou
 > `device`/`group` são recusados com a linha exata antes de qualquer
 > conexão.
@@ -1330,6 +1332,139 @@ O grupo `host` do prompt evita falso positivo: depois do primeiro prompt
 só valem linhas com o mesmo hostname (uma troca de hostname é aceita quando
 o equipamento para de mandar dados).
 
+## Adapters
+
+Adapters acrescentam tags de script (um protocolo novo, a API de outro
+sistema, um tratamento de texto) e drivers de fabricante sem recompilar o
+pongate. Cada adapter é um componente WebAssembly (`.wasm`) com um
+manifesto `pongate-adapter.toml`, e roda isolado no
+[wasmtime](https://wasmtime.dev):
+
+- memória própria a cada execução, com limite (64 MiB) e prazo por
+  chamada (o `timeout` do bloco, 30 s por padrão), mesmo em laço infinito;
+- sem disco, variáveis de ambiente ou sockets; HTTP só para os destinos de
+  `permissions.net`, sem redirecionamento;
+- segredos só os de `permissions.secrets`, lidos do cofre na hora (e
+  mascarados no histórico como `***`);
+- pânico ou erro do adapter vira erro do bloco, nunca derruba o `pongated`.
+
+O tipo do equipamento (OLT, switch...) continua vindo só do cadastro; o
+adapter traz tags e drivers.
+
+### Instalar e gerenciar
+
+```bash
+# Mostra o que o adapter pede (tags, drivers, rede, segredos) e confirma
+pongate adapter install ./meu-adapter
+
+# Em scripts e pipelines (sem terminal), a confirmação é explícita
+pongate adapter install ./meu-adapter --yes
+
+# Instalados, com versão e situação; detalhes e configuração de um
+pongate adapter list
+pongate adapter show texto
+
+# Configuração (CHAVE= volta ao padrão do manifesto)
+pongate adapter config texto prefixo='# '
+pongate adapter config texto
+
+# O segredo liberado vem da credencial de mesmo nome no cofre
+PONGATE_PASSWORD='token-da-api' pongate credential add texto_token -u api
+
+# Desligar sem remover, ligar de novo, remover
+pongate adapter disable texto
+pongate adapter enable texto
+pongate adapter remove texto --yes
+```
+
+```powershell
+pongate adapter install .\meu-adapter --yes
+pongate adapter list --json | ConvertFrom-Json | Format-Table name, version, enabled, tags
+pongate adapter config texto "prefixo=# "
+
+$env:PONGATE_PASSWORD = 'token-da-api'
+pongate credential add texto_token -u api
+Remove-Item Env:PONGATE_PASSWORD
+
+pongate adapter remove texto --yes
+```
+
+Instalar de novo por cima atualiza o adapter e mantém a configuração e o
+ligado/desligado. Os adapters ficam em `adapters` na pasta de dados do
+usuário (`--adapters-dir` ou `PONGATE_ADAPTERS_DIR` para outra pasta, a
+mesma para a CLI e o `pongated`). O `pongated` carrega os adapters ligados
+ao subir (reinicie depois de instalar ou mudar um) e lista os carregados
+em `GET /api/v1/adapters`.
+
+### Usar no script
+
+```xml
+<!-- Tag curta, ou adapter:tag se dois adapters tiverem a mesma -->
+<texto as="up">show version</texto>
+<texto:texto op="count" as="c">uma linha
+outra linha</texto>
+
+<!-- raw é o texto; structured, o JSON que o adapter devolver -->
+<log>{{ up.raw }} / {{ c.structured.lines }} linhas</log>
+```
+
+O adapter recebe o corpo (já com os templates aplicados), os atributos e
+as variáveis do script em JSON. Os atributos comuns (`as`, `timeout`,
+`on_error`) valem como em qualquer bloco. Os drivers do adapter aparecem
+em `pongate drivers` e servem de `platform` no cadastro.
+
+### Escrever um adapter
+
+A interface é o arquivo WIT
+[`crates/pongate-adapter-host/wit/adapter.wit`](crates/pongate-adapter-host/wit/adapter.wit)
+(`pongate:adapter@0.1.0`): o adapter exporta `execute(request)` e pode
+chamar `log`, `config`, `secret` e `http` do pongate. Qualquer linguagem
+que gere componente WASM serve; em Rust, com `wit-bindgen`. O exemplo
+completo está em [`adapters/examples/texto`](adapters/examples/texto):
+
+```toml
+# pongate-adapter.toml
+[adapter]
+name = "texto"
+version = "0.1.0"
+description = "Exemplo: tratamento de texto"
+pongate = ">=0.15"          # versões do pongate aceitas (semver)
+wasm = "adapter.wasm"
+
+[provides]
+tags = ["texto", "eco"]
+drivers = ["texto_cli"]     # drivers/texto_cli.toml
+
+[permissions]
+net = ["127.0.0.1:*"]       # host:porta; *.dominio.com:443 também vale
+secrets = ["texto_token"]
+
+[config.prefixo]
+type = "string"             # string, integer ou boolean
+default = ">> "
+description = "Texto posto antes de cada linha no op=prefix"
+```
+
+```bash
+rustup target add wasm32-wasip2
+cd adapters/examples/texto
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/pongate_adapter_texto.wasm adapter.wasm
+pongate adapter install . --yes
+```
+
+```powershell
+rustup target add wasm32-wasip2
+Set-Location adapters\examples\texto
+cargo build --release --target wasm32-wasip2
+Copy-Item target\wasm32-wasip2\release\pongate_adapter_texto.wasm adapter.wasm
+pongate adapter install . --yes
+```
+
+Nomes de tag dos blocos embutidos (`ssh`, `netconf`, `transaction`...) são
+recusados no manifesto, e a mesma tag em dois adapters ligados é erro na
+carga até um ser desligado (ou use sempre `<adapter:tag>`).
+
 ## Arquitetura
 
 Workspace com um crate por responsabilidade. Hoje existem:
@@ -1352,10 +1487,11 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-api`](crates/pongate-api) | API REST (axum) com OpenAPI 3.1 |
 | [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
+| [`pongate-adapter-host`](crates/pongate-adapter-host) | Adapters: manifesto, pasta dos instalados e execução isolada no wasmtime (Component Model, interface WIT) |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
-| [`pongate`](bins/pongate) | O pacote dos binários: a CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `drivers`, `databases`) e o daemon `pongated` (API REST + agendador no mesmo processo, em `src/bin/pongated.rs`) |
+| [`pongate`](bins/pongate) | O pacote dos binários: a CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `adapter`, `drivers`, `databases`) e o daemon `pongated` (API REST + agendador no mesmo processo, em `src/bin/pongated.rs`) |
 
-Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo está no [PLAN.md](PLAN.md).
+O desenho completo está no [PLAN.md](PLAN.md).
 
 ## Roadmap
 
@@ -1373,7 +1509,7 @@ Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo e
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática
-15. **Adapters WASM**
+15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅
 16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
@@ -1399,7 +1535,7 @@ PONGATE_TEST_MONGODB=mongodb://127.0.0.1/pongate_test \
   cargo test -p pongate-store -p pongate-inventory --all-features
 ```
 
-Requer Rust 1.94+ (conferido no CI). O CI roda em Linux, macOS e Windows,
+Requer Rust 1.95+ (conferido no CI). O CI roda em Linux, macOS e Windows,
 além da checagem de MSRV, do `cargo audit` e de um job com PostgreSQL,
 MySQL e MongoDB reais. Os testes de SSH sobem um
 servidor SSH local que se comporta como um Cisco IOS (login, enable,
@@ -1421,7 +1557,7 @@ cargo publish --workspace --dry-run
 ```
 
 A versão das dependências internas fica no `Cargo.toml` da raiz
-(`pongate-core = { version = "0.14.0", path = ... }`) e sobe junto com a
+(`pongate-core = { version = "0.15.0", path = ... }`) e sobe junto com a
 versão do workspace; o workflow confere isso antes de publicar. Uma versão
 publicada não pode ser trocada, só retirada (`cargo yank`).
 

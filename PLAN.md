@@ -345,76 +345,62 @@ atualizada no fim, então uma execução interrompida continua visível.
 - CLI: `pongate history list|show|prune`; `pongate run` grava por padrão
   (`--no-history`, `--trigger`, `--trigger-name`, `--user`).
 
-## 8. Adapters
+## 8. Adapters (v0.15)
 
-Ideia: o núcleo só sabe executar blocos e falar com o `Registry`. Tudo que é
-"extra" chega por adapter, e vários adapters rodam juntos. Um adapter pode
-trazer um protocolo novo (tag de script), drivers de fabricante, tipos de
-dispositivo e integrações com outros sistemas. O engine já aceita
-transportes registrados por fora (`Engine::register_transport`), que é o
-ponto onde o `adapter-host` vai se ligar.
+O núcleo executa blocos; o que é "extra" chega por adapter, e vários
+adapters rodam juntos. Um adapter traz **tags de script** (protocolo novo,
+API de outro sistema, tratamento de texto) e **drivers de fabricante**. O
+tipo do equipamento NÃO vem de adapter: fica no cadastro (seção 4).
 
-### 8.1 O que um adapter pode registrar
+### 8.1 Feito na v0.15
 
-| Ponto de extensão | Exemplo de uso no script |
+- Crate `pongate-adapter-host`: manifesto (`pongate-adapter.toml`), pasta
+  dos instalados (`Registry`, um `state.toml` por adapter com ligado,
+  permissões liberadas e configuração) e execução no wasmtime 48 LTS
+  (Component Model). Interface WIT `pongate:adapter@0.1.0`
+  (`wit/adapter.wit`): o adapter exporta `execute(block-request) ->
+  result<block-output, block-error>` e importa `log`, `config`, `secret`
+  e `http`.
+- Cada tag vira um transporte registrado no engine
+  (`Engine::register_transport`), pela tag curta e por `adapter:tag`.
+  Tag repetida entre adapters ligados é erro na carga; tags dos blocos
+  embutidos são recusadas no manifesto.
+- Isolamento: uma instância por execução do script (memória própria),
+  `StoreLimits` de 64 MiB, interrupção por época (relógio de 20 ms) com o
+  `timeout` do bloco, WASI sem sockets, disco ou ambiente; HTTP feito pelo
+  host (ureq + rustls/ring) só para `permissions.net` (`host:porta`,
+  `*.dominio:443`, porta `*`), sem redirecionamento, corpo até 8 MiB.
+  Armadilha (pânico, memória, prazo) descarta a instância.
+- Segredos: só os nomes em `permissions.secrets`; o valor é o primeiro
+  segredo da credencial de mesmo nome no cofre, buscado a cada rodada e
+  mascarado no histórico.
+- CLI `pongate adapter install|list|show|enable|disable|config|remove`;
+  `--adapters-dir`/`PONGATE_ADAPTERS_DIR`; `GET /api/v1/adapters`.
+- Exemplo em `adapters/examples/texto` (Rust + wit-bindgen, alvo
+  `wasm32-wasip2`), com o `.wasm` no repositório para os testes.
+
+### 8.2 Próximos pontos de extensão
+
+| Ponto de extensão | Exemplo |
 |---|---|
-| **Tag de bloco** | `<zabbix op="ack" as="r">...</zabbix>`, `<http url="...">` |
-| **Transporte** | um protocolo novo (gNMI, RESTCONF, API proprietária) |
-| **Driver de fabricante** | `platform: datacom_dmos` |
 | **Filtro/função de template** | `{{ ver.raw \| parse_huawei_version }}` |
 | **Parser** | `parse="myadapter:interfaces"` |
 | **Hook de execução** | `before_run`, `after_block`, `on_error` (ex.: notificar Telegram) |
 | **Rotas de API** | `/api/v1/adapters/backup/...` |
-| **Modelos/dados próprios** | tabelas com prefixo do adapter, migrations do adapter |
+| **Dados próprios** | coleções com prefixo do adapter |
 | **Fonte de inventário** | sincronizar equipamentos de um IPAM, CMDB ou planilha |
+| **Instalação pela API** | `POST /api/v1/adapters` com o pacote |
+| **Cache do compilado** | guardar o código nativo do cranelift por versão |
 
-### 8.2 Formato: WebAssembly (Component Model)
+### 8.3 Regras
 
-- Adapter = arquivo `.wasm` + `pongate-adapter.toml` (nome, versão, versão mínima
-  do pongate, permissões pedidas, config com schema).
-- Interface definida em **WIT** (`pongate-adapter-api`); o SDK em Rust gera os
-  bindings, mas dá para escrever adapter em qualquer linguagem que compile para
-  componente WASM (Go, Python, JS, C).
-- Rodam em `wasmtime`, isolados: sem acesso a rede, disco ou segredos, a não
-  ser o que o manifesto pede e o admin aprova (`net = ["10.0.0.0/8:443"]`,
-  `secrets = ["zabbix_token"]`). Um adapter com bug não derruba o daemon.
-- Instalar/atualizar sem recompilar o pongate: `pongate adapter install
-  ./backup.wasm`, ou via API. Ativar/desativar e configurar por adapter.
-- Alternativas consideradas: `.so`/`dylib` nativo (rápido, mas ABI de Rust é
-  instável e sem isolamento) e só Rhai (simples, mas fraco para protocolos).
-  Os protocolos nativos (SSH, NETCONF...) continuam crates Rust compiladas,
-  só registradas pelo mesmo `Registry`.
-- Adapter "leve" em Rhai também é aceito, para filtros e hooks simples.
-
-### 8.3 Exemplo de manifesto
-
-```toml
-[adapter]
-name = "zabbix"
-version = "0.1.0"
-pongate = ">=0.3"
-
-[provides]
-tags = ["zabbix"]
-filters = ["zbx_severity"]
-hooks = ["on_error"]
-
-[permissions]
-net = ["zabbix.example.local:443"]
-secrets = ["zabbix_token"]
-
-[config]
-url = { type = "string", required = true }
-```
-
-### 8.4 Regras
-
-- Nome de tag/filtro com conflito entre adapters: erro na carga, a não ser que
-  o usuário use o nome qualificado (`<zabbix:ack>`).
-- Versão da interface WIT semântica; o host recusa adapter incompatível com
-  mensagem clara.
-- Cada chamada de adapter tem timeout e limite de memória/combustível.
-- `pongate script validate` conhece as tags dos adapters instalados.
+- Versão da interface WIT semântica; mudança incompatível sobe o pacote
+  (`pongate:adapter@0.2.0`) e o host recusa componente que não fala a
+  interface na instalação.
+- Cada chamada tem prazo e limite de memória; adapter com bug não derruba
+  o daemon.
+- O adapter recebe as variáveis do script; segredo de cofre só por
+  `secret()` com permissão.
 
 ## 9. Stack sugerida
 
@@ -475,8 +461,9 @@ url = { type = "string", required = true }
     OpenAPI e o `pongated` com o agendador junto.
 14. **Agents distribuídos** (seção 13): execução a partir de servidores
     diferentes, com atualização automática.
-15. **Adapters**: `adapter-api` (WIT + SDK), `adapter-host`, tags e filtros
-    de adapter no script; depois hooks, rotas de API e dados próprios.
+15. ✅ **Adapters** (v0.15, seção 8): `pongate-adapter-host` (WIT,
+    wasmtime, permissões), tags e drivers de adapter e `pongate adapter`;
+    depois filtros, hooks, rotas de API e dados próprios.
 16. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
 17. Extras (muitos como adapters): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
 

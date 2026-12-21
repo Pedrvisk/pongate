@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "pongate API",
-    "version": "0.14.0",
-    "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos e histórico. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
+    "version": "0.15.0",
+    "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos, histórico e adapters carregados. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
   },
   "servers": [
     {
@@ -2451,6 +2451,50 @@
         ]
       }
     },
+    "/adapters": {
+      "get": {
+        "tags": [
+          "adapters"
+        ],
+        "summary": "Adapters carregados pelo pongated",
+        "description": "Escopo: `read`. Lista os adapters ligados que o `pongated` carregou ao subir (instalar, ligar ou desligar exige reiniciar). Mostra só os nomes dos segredos liberados, nunca os valores.",
+        "responses": {
+          "200": {
+            "description": "Adapters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Adapter"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Escopo insuficiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/history": {
       "get": {
         "tags": [
@@ -3289,6 +3333,45 @@
             ]
           },
           "blocks": {}
+        }
+      },
+      "Adapter": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "tags",
+          "net",
+          "secrets"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags de script (também valem como `adapter:tag`)"
+          },
+          "net": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Destinos de rede liberados (`host:porta`, `*.dominio:443`)"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nomes dos segredos liberados"
+          }
         }
       }
     }

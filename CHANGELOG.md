@@ -5,6 +5,39 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-21
+
+### Adicionado
+
+- Adapters em WebAssembly (Component Model, wasmtime 48 LTS): um adapter é
+  um `.wasm` com o manifesto `pongate-adapter.toml` e traz tags de script
+  (`<tag>` ou `<adapter:tag>`) e drivers de fabricante, sem recompilar o
+  pongate. Interface `pongate:adapter@0.1.0` em
+  `crates/pongate-adapter-host/wit/adapter.wit`.
+- Isolamento: memória própria por execução com limite de 64 MiB, prazo
+  por chamada (o `timeout` do bloco) que corta até laço infinito, nada de
+  disco, ambiente ou sockets; HTTP só para os destinos de
+  `permissions.net` (sem redirecionamento) e segredos só os de
+  `permissions.secrets`, lidos da credencial de mesmo nome no cofre e
+  mascarados no histórico.
+- `pongate adapter install|list|show|enable|disable|config|remove`: a
+  instalação mostra as permissões pedidas e pede confirmação (`--yes`
+  fora de terminal), confere o componente antes e mantém configuração e
+  situação numa atualização. Versão do pongate aceita por adapter
+  (`pongate = ">=0.15"`), configuração tipada com padrão e obrigatória.
+- `--adapters-dir` / `PONGATE_ADAPTERS_DIR` na CLI e no `pongated`
+  (padrão: `adapters` na pasta de dados do usuário).
+- `GET /api/v1/adapters` (escopo `read`): adapters carregados pelo
+  `pongated`, sem configuração nem valores de segredo.
+- Drivers dos adapters ligados em `pongate drivers` e aceitos como
+  `platform` no cadastro.
+- Adapter de exemplo em Rust em `adapters/examples/texto`.
+- Crate `pongate-adapter-host`.
+
+### Alterado
+
+- MSRV: Rust 1.95 (exigido pelo wasmtime 48).
+
 ## [0.14.0] - 2026-12-21
 
 ### Adicionado

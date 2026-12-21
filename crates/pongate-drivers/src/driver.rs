@@ -265,20 +265,27 @@ impl Drivers {
             .collect::<Vec<_>>();
         paths.sort();
         for path in &paths {
-            let source = std::fs::read_to_string(path).map_err(|source| DriverError::Io {
-                path: path.display().to_string(),
-                source,
-            })?;
-            let driver = Driver::from_toml(&source).map_err(|e| match e {
-                DriverError::Toml { source, .. } => DriverError::Toml {
-                    name: path.display().to_string(),
-                    source,
-                },
-                other => other,
-            })?;
-            self.insert(driver);
+            self.load_file(path)?;
         }
         Ok(paths.len())
+    }
+
+    /// Carrega um driver de um arquivo TOML (ex.: um driver trazido por um
+    /// adapter). Substitui o driver de mesmo nome.
+    pub fn load_file(&mut self, path: &Path) -> Result<(), DriverError> {
+        let source = std::fs::read_to_string(path).map_err(|source| DriverError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let driver = Driver::from_toml(&source).map_err(|e| match e {
+            DriverError::Toml { source, .. } => DriverError::Toml {
+                name: path.display().to_string(),
+                source,
+            },
+            other => other,
+        })?;
+        self.insert(driver);
+        Ok(())
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<Driver>> {

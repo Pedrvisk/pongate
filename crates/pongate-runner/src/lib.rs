@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+pub use pongate_adapter_host;
+use pongate_adapter_host::{AdapterError, Adapters, Limits, Registry};
 use pongate_core::Vars;
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
@@ -50,33 +52,71 @@ pub enum RunnerError {
 
     #[error(transparent)]
     Schedule(#[from] pongate_schedule::ScheduleError),
+
+    #[error(transparent)]
+    Adapter(#[from] AdapterError),
 }
 
 pub type Result<T, E = RunnerError> = std::result::Result<T, E>;
 
-/// Drivers embutidos mais os de uma pasta.
-pub fn load_drivers(dir: Option<&Path>) -> Result<Drivers> {
+/// Drivers embutidos, os trazidos pelos adapters e os de uma pasta (estes
+/// vencem os outros com o mesmo nome).
+pub fn load_drivers(dir: Option<&Path>, adapters: &Adapters) -> Result<Drivers> {
     let mut drivers = Drivers::builtin()?;
+    for file in adapters.driver_files() {
+        drivers.load_file(file)?;
+    }
     if let Some(dir) = dir {
         drivers.load_dir(dir)?;
     }
     Ok(drivers)
 }
 
-/// Engine com os transportes configurados pelos tempos (em segundos) e a
-/// política de chave do host.
+/// Compila os adapters ligados da pasta (nenhum se ela não existir).
+pub fn load_adapters(dir: &Path) -> Result<Adapters> {
+    Ok(Adapters::load(
+        &Registry::new(dir),
+        env!("CARGO_PKG_VERSION"),
+        Limits::default(),
+    )?)
+}
+
+/// Busca no cofre os segredos que os adapters podem pedir: cada um é a
+/// credencial de mesmo nome (o primeiro segredo dela, ex.: a senha).
+/// Devolve os nomes que não existem no cofre.
+pub async fn resolve_adapter_secrets(
+    adapters: &Adapters,
+    inventory: &Inventory,
+    vault: &Vault,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    for (adapter, name) in adapters.wanted_secrets() {
+        match inventory.credential(vault, &name).await {
+            Ok(credential) => match credential.kind.secret_values().first() {
+                Some(value) => adapters.set_secret(&adapter, &name, (*value).to_owned()),
+                None => missing.push(name),
+            },
+            Err(_) => missing.push(name),
+        }
+    }
+    missing
+}
+
+/// Engine com os transportes configurados pelos tempos (em segundos), a
+/// política de chave do host e as tags dos adapters.
 pub fn build_engine(
     drivers: Drivers,
     timeout: u64,
     connect_timeout: u64,
     host_key: HostKeyPolicy,
+    adapters: &Adapters,
 ) -> Engine {
     let ssh = SshConfig {
         connect_timeout: Duration::from_secs(connect_timeout),
         command_timeout: Duration::from_secs(timeout),
         host_key,
     };
-    Engine::new(
+    let mut engine = Engine::new(
         Arc::new(drivers),
         EngineConfig {
             netconf: NetconfConfig {
@@ -91,7 +131,11 @@ pub fn build_engine(
                 ..TelnetConfig::default()
             },
         },
-    )
+    );
+    for transport in adapters.transports() {
+        engine.register_transport(transport.tag.clone(), transport.factory());
+    }
+    engine
 }
 
 /// `accept-new` (padrão), `strict` ou `accept-any`. `known_hosts` é o
@@ -142,6 +186,8 @@ pub struct Services {
     /// known_hosts das rodadas (agendador e API). Padrão: o
     /// `~/.ssh/known_hosts` do usuário do processo.
     pub known_hosts: Option<PathBuf>,
+    /// Adapters ligados (tags e drivers a mais).
+    pub adapters: Arc<Adapters>,
 }
 
 /// Andamento de uma rodada. Tudo tem implementação vazia.
@@ -314,13 +360,21 @@ pub async fn run_job(
     if job.batch.is_empty() {
         job.batch = pongate_history::new_id(started_ms);
     }
-    let drivers = load_drivers(services.drivers_dir.as_deref())?;
+    let drivers = load_drivers(services.drivers_dir.as_deref(), &services.adapters)?;
     let platforms: BTreeSet<String> = drivers.names().map(str::to_owned).collect();
+    for name in
+        resolve_adapter_secrets(&services.adapters, &services.inventory, &services.vault).await
+    {
+        observer.warn(&format!(
+            "segredo `{name}` liberado para um adapter não existe no cofre"
+        ));
+    }
     let engine = build_engine(
         drivers,
         job.timeout,
         job.connect_timeout,
         job.host_key.clone(),
+        &services.adapters,
     );
     job.origin.batch = Some(job.batch.clone());
     observer.batch_started(&job.batch, &job.name, job.devices.len(), job.max_parallel);
@@ -449,6 +503,7 @@ impl DeviceCtx {
             None => Some(work.await),
         };
         run.add_secrets(self.engine.secrets());
+        run.add_secrets(services.adapters.secret_values());
         let result = match result {
             Some(result) => {
                 run.finish(&result);
@@ -732,6 +787,11 @@ pub mod config {
     /// Pasta de scripts do `pongated`: `scripts` na pasta de dados.
     pub fn default_scripts_dir() -> Option<PathBuf> {
         dirs::data_local_dir().map(|d| d.join("pongate").join("scripts"))
+    }
+
+    /// Pasta dos adapters instalados: `adapters` na pasta de dados.
+    pub fn default_adapters_dir() -> Option<PathBuf> {
+        dirs::data_local_dir().map(|d| d.join("pongate").join("adapters"))
     }
 
     /// Chave da variável `PONGATE_MASTER_KEY` (base64), se existir.

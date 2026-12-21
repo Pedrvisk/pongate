@@ -57,6 +57,7 @@ async fn api_with(drivers: Option<&str>) -> Api {
         drivers_dir,
         // known_hosts do teste, para `accept-new` não tocar no do usuário.
         known_hosts: Some(dir.path().join("known_hosts")),
+        adapters: Default::default(),
     };
     let scripts = dir.path().join("scripts");
     let state = AppState::new(Arc::new(services), keys, scripts, DeviceLocks::default());
@@ -150,6 +151,12 @@ async fn auth_and_scopes() {
         .call(Method::GET, "/api/v1/me", Some(&api.run), None)
         .await;
     assert_eq!(me, json!({ "name": "ci", "scope": "run" }));
+    // Sem adapters carregados, a lista vem vazia (escopo read basta).
+    let (status, adapters) = api
+        .call(Method::GET, "/api/v1/adapters", Some(&api.read), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(adapters, json!([]));
 
     // read não cadastra nem executa; run executa mas não cadastra.
     let group = json!({ "name": "core" });
