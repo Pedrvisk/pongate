@@ -94,8 +94,7 @@ compile:
 ```bash
 git clone https://github.com/Pedrvisk/pongate
 cd pongate
-cargo install --path bins/pongate
-cargo install --path bins/pongated   # opcional: API REST + agendador
+cargo install --path bins/pongate   # instala os dois: pongate (CLI) e pongated (API + agendador)
 pongate validate examples/vlan.pg           # confere a sintaxe de um script
 pongate validate examples/vlan.pg --tree    # mostra a árvore do script
 ```
@@ -1354,8 +1353,7 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
 | [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
-| [`pongate`](bins/pongate) | CLI: `validate`, `run`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `drivers` e `databases` |
-| [`pongated`](bins/pongated) | Daemon: API REST + agendador no mesmo processo |
+| [`pongate`](bins/pongate) | O pacote dos binários: a CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `drivers`, `databases`) e o daemon `pongated` (API REST + agendador no mesmo processo, em `src/bin/pongated.rs`) |
 
 Planejados: `pongate-adapter-api` e `pongate-adapter-host`. O desenho completo está no [PLAN.md](PLAN.md).
 
@@ -1407,6 +1405,25 @@ MySQL e MongoDB reais. Os testes de SSH sobem um
 servidor SSH local que se comporta como um Cisco IOS (login, enable,
 `--More--`, modo de configuração, VLANs e erros), então nenhum teste
 precisa de equipamento real.
+
+### Publicar no crates.io
+
+Cada crate do workspace é publicado separado, e o pacote `pongate` (com os
+binários `pongate` e `pongated`) depende de todos. O workflow **Publicar no
+crates.io** (Actions > Run workflow, no `main`) faz isso em ordem de
+dependência com `cargo publish --workspace`. Por padrão ele só ensaia
+(`--dry-run`: empacota e compila cada crate sem enviar); desmarcando "Só
+ensaio", publica usando o secret `CARGO_REGISTRY_TOKEN`. Para ensaiar na
+sua máquina:
+
+```bash
+cargo publish --workspace --dry-run
+```
+
+A versão das dependências internas fica no `Cargo.toml` da raiz
+(`pongate-core = { version = "0.14.0", path = ... }`) e sobe junto com a
+versão do workspace; o workflow confere isso antes de publicar. Uma versão
+publicada não pode ser trocada, só retirada (`cargo yank`).
 
 ### Como o motor de scripts é testado
 

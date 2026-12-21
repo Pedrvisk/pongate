@@ -2541,9 +2541,11 @@ name = "pongate"
 version = "0.14.0"
 dependencies = [
  "anyhow",
+ "axum",
  "chrono",
  "clap",
  "dirs",
+ "pongate-api",
  "pongate-auth",
  "pongate-core",
  "pongate-drivers",
@@ -2829,26 +2831,6 @@ dependencies = [
  "russh",
  "serde_json",
  "tokio",
-]
-
-[[package]]
-name = "pongated"
-version = "0.14.0"
-dependencies = [
- "anyhow",
- "axum",
- "clap",
- "pongate-api",
- "pongate-auth",
- "pongate-history",
- "pongate-inventory",
- "pongate-runner",
- "pongate-schedule",
- "pongate-store",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

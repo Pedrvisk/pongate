@@ -41,8 +41,8 @@ pongate/
 │   ├── pongate-drivers/       # perfis por fabricante + CliSession (prompt, paginação, enable)
 │   └── pongate-testkit/       # equipamentos e servidores falsos para os testes (não publicado)
 └── bins/
-    ├── pongate/               # CLI: run, validate, inventory, schedule, apikey ...
-    └── pongated/              # daemon: API + agendador
+    └── pongate/               # pacote dos binários: CLI `pongate` (run, validate, inventory,
+                               # schedule, apikey ...) e `src/bin/pongated.rs` (API + agendador)
 ```
 
 Regras de dependência (de baixo para cima, sem ciclos):

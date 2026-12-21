@@ -1,10 +1,16 @@
 [package]
 name = "pongate"
-description = "CLI do pongate"
+description = "Automação de equipamentos de rede (SSH, Telnet, NETCONF, SNMP): CLI pongate e daemon pongated com API REST e agendador"
+readme = "../../README.md"
+default-run = "pongate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
 rust-version.workspace = true
 
 [features]
@@ -16,9 +22,11 @@ mongodb = ["pongate-inventory/mongodb", "pongate-store/mongodb"]
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
 chrono.workspace = true
 clap.workspace = true
 dirs.workspace = true
+pongate-api.workspace = true
 pongate-auth.workspace = true
 pongate-core.workspace = true
 pongate-drivers.workspace = true

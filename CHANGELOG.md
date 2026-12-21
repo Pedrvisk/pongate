@@ -32,6 +32,17 @@ crates do workspace.
   agendamentos com status `rolled_back` por equipamento.
 - Trait `Transport`: `tx_begin`, `tx_prepare`, `tx_commit`, `tx_abort`,
   `backup` e `restore`, com padrão que não muda os transportes existentes.
+- Workflow "Publicar no crates.io": publica todos os crates em ordem de
+  dependência (`cargo publish --workspace`), com ensaio (`--dry-run`) por
+  padrão.
+
+### Alterado
+
+- O daemon `pongated` passa a ser o segundo binário do pacote `pongate`
+  (`bins/pongate/src/bin/pongated.rs`): `cargo install --path bins/pongate`
+  instala os dois, e é o pacote que vai para o crates.io.
+- Metadados para o crates.io em todos os crates (descrição, licença,
+  repositório, palavras-chave) e versão nas dependências internas.
 
 ## [0.13.0] - 2026-12-21
 

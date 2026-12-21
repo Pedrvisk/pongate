@@ -61,7 +61,7 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked -p pongate -p pongated --target ${{ matrix.target }}
+        run: cargo build --release --locked -p pongate --target ${{ matrix.target }}
 
       - name: Smoke test
         if: ${{ matrix.smoke }}

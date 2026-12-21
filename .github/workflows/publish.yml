@@ -1,0 +1,71 @@
+name: Publicar no crates.io
+
+# Publica todos os crates do workspace no crates.io, em ordem de
+# dependência (pongate-core primeiro, o pacote `pongate` com os binários
+# por último). Manual: Actions > "Publicar no crates.io" > Run workflow (no
+# main). Por padrão só faz o ensaio (`--dry-run`), que empacota e compila
+# cada crate sem enviar nada. Para publicar de verdade, desmarque "Só
+# ensaio": precisa do secret CARGO_REGISTRY_TOKEN (token do crates.io com
+# permissão publish-new e publish-update). Uma versão publicada não pode ser
+# substituída, só retirada (yank).
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Só ensaio (não envia nada ao crates.io)"
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: cargo publish --workspace
+    runs-on: ubuntu-latest
+    steps:
+      - name: Precisa rodar no main
+        if: ${{ github.ref != 'refs/heads/main' }}
+        run: |
+          echo "::error::Rode este workflow no branch main (rodou em ${GITHUB_REF})"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Conferir versões
+        shell: bash
+        run: |
+          # As dependências internas (version + path no Cargo.toml da raiz)
+          # têm que estar na mesma versão do workspace.
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          wrong=$(grep -E '^pongate-[a-z]+ = \{ version = ' Cargo.toml | grep -v "version = \"$version\"" || true)
+          if [ -n "$wrong" ]; then
+            echo "::error::Dependências internas fora da versão $version:"
+            echo "$wrong"
+            exit 1
+          fi
+          echo "Versão $version"
+
+      - name: Ensaio (dry-run)
+        if: ${{ inputs.dry_run }}
+        run: cargo publish --workspace --locked --dry-run
+
+      - name: Publicar
+        if: ${{ !inputs.dry_run }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Falta o secret CARGO_REGISTRY_TOKEN (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          cargo publish --workspace --locked
