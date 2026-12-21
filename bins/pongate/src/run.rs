@@ -91,6 +91,13 @@ pub struct RunArgs {
     #[arg(long = "var", value_name = "NOME=VALOR")]
     vars: Vec<String>,
 
+    /// Variável secreta: vai para o script como --var, mas aparece como
+    /// *** no histórico (pode repetir). Só o NOME lê o valor da variável de
+    /// ambiente PONGATE_SECRET_<NOME> ou pergunta no terminal, sem deixar o
+    /// valor na linha de comando
+    #[arg(long = "secret-var", value_name = "NOME[=VALOR]")]
+    secret_vars: Vec<String>,
+
     /// Tempo máximo por comando (SSH/Telnet) ou por RPC (NETCONF), em segundos
     #[arg(long, default_value_t = 30)]
     timeout: u64,
@@ -152,6 +159,36 @@ pub fn load_drivers(dir: Option<&Path>) -> anyhow::Result<Drivers> {
 }
 
 pub use pongate_runner::build_engine;
+
+/// `--secret-var`: `NOME=VALOR`, ou só `NOME` (valor de
+/// `PONGATE_SECRET_<NOME>` ou perguntado no terminal).
+fn secret_vars(items: &[String]) -> anyhow::Result<Vars> {
+    let mut given = Vec::new();
+    let mut vars = Vars::new();
+    for item in items {
+        if item.contains('=') {
+            given.push(item.clone());
+            continue;
+        }
+        let name = item.trim();
+        if name.is_empty() {
+            bail!("--secret-var vazio");
+        }
+        let env = format!(
+            "PONGATE_SECRET_{}",
+            name.to_ascii_uppercase().replace('-', "_")
+        );
+        let value = crate::inventory::secret(&env, &format!("Valor de {name}"))?;
+        vars.insert(
+            name.to_owned(),
+            serde_json::Value::String(value.expose().to_owned()),
+        );
+    }
+    for (name, value) in parse_vars(&given)? {
+        vars.insert(name, value);
+    }
+    Ok(vars)
+}
 
 pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
     let mut vars = Vars::new();
@@ -347,16 +384,23 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         (None, HostKeyMode::AcceptAny) => HostKeyPolicy::AcceptAny,
     };
 
+    let mut vars = parse_vars(&args.vars)?;
+    let secret_vars = secret_vars(&args.secret_vars)?;
+    if let Some(name) = secret_vars.keys().find(|k| vars.contains_key(*k)) {
+        bail!("`{name}` veio em --var e em --secret-var; use um dos dois");
+    }
+    let secret_names: Vec<String> = secret_vars.keys().cloned().collect();
+    vars.extend(secret_vars);
     let input = RunInput {
         device,
         credential,
         credentials,
-        vars: parse_vars(&args.vars)?,
+        vars,
     };
     let engine = build_engine(drivers, args.timeout, args.connect_timeout, host_key);
 
     let json = args.json;
-    let (history, mut run) = start_history(&args, store, &source, &input).await;
+    let (history, mut run) = start_history(&args, store, &source, &input, &secret_names).await;
     let result = engine
         .run(&script, &input, |event| {
             print_event(&event, json);
@@ -365,6 +409,9 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
             }
         })
         .await;
+    if let Some(run) = run.as_mut() {
+        run.add_secrets(engine.secrets());
+    }
     let run_id = finish_history(history.as_ref(), run.as_mut(), &result).await;
 
     match result {
@@ -396,6 +443,7 @@ async fn start_history(
     store: &StoreArgs,
     source: &str,
     input: &RunInput,
+    secret_vars: &[String],
 ) -> (Option<History>, Option<Run>) {
     if args.no_history {
         return (None, None);
@@ -426,7 +474,8 @@ async fn start_history(
         path: Some(args.script.display().to_string()),
         source: source.to_owned(),
     };
-    let run = Run::start(script, input, origin);
+    let mut run = Run::start(script, input, origin);
+    run.hide_vars(secret_vars.iter().map(String::as_str));
     if let Err(err) = history.begin(&run).await {
         eprintln!("aviso: execução não será gravada no histórico: {err}");
         return (None, None);

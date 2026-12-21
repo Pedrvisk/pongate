@@ -802,7 +802,7 @@ pub struct CredentialAdd {
 }
 
 /// Lê um segredo da variável de ambiente ou, num terminal, pede sem eco.
-fn secret(env: &str, prompt: &str) -> anyhow::Result<Secret> {
+pub(crate) fn secret(env: &str, prompt: &str) -> anyhow::Result<Secret> {
     if let Ok(value) = std::env::var(env)
         && !value.is_empty()
     {

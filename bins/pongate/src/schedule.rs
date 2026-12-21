@@ -57,6 +57,9 @@ pub enum ScheduleCommand {
         /// Relatório da rodada em JSON no stdout
         #[arg(long)]
         json: bool,
+        /// known_hosts das conexões. Padrão: ~/.ssh/known_hosts
+        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+        known_hosts: Option<PathBuf>,
     },
     /// Fica rodando e dispara cada agendamento no horário (Ctrl+C para)
     Daemon {
@@ -66,6 +69,9 @@ pub enum ScheduleCommand {
         /// Sai depois de N rodadas (para testes)
         #[arg(long, hide = true)]
         max_rounds: Option<u32>,
+        /// known_hosts das conexões. Padrão: ~/.ssh/known_hosts
+        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+        known_hosts: Option<PathBuf>,
     },
 }
 
@@ -153,6 +159,10 @@ pub struct ScheduleAdd {
     /// recusa chave trocada), strict ou accept-any (só laboratório)
     #[arg(long, value_parser = pongate_schedule::HOST_KEY_MODES)]
     host_key: Option<String>,
+    /// Tempo máximo de cada equipamento na rodada (conexão e todos os
+    /// blocos), em segundos. Padrão: sem limite
+    #[arg(long, value_name = "SEGUNDOS")]
+    device_timeout: Option<u64>,
 }
 
 #[derive(Args)]
@@ -185,6 +195,9 @@ pub struct ScheduleEdit {
     connect_timeout: Option<u64>,
     #[arg(long, value_parser = pongate_schedule::HOST_KEY_MODES)]
     host_key: Option<String>,
+    /// Tempo máximo de cada equipamento, em segundos (0 tira o limite)
+    #[arg(long, value_name = "SEGUNDOS")]
+    device_timeout: Option<u64>,
 }
 
 /// Caminho absoluto de um script que existe e é válido.
@@ -268,6 +281,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             schedule.timeout = args.timeout;
             schedule.connect_timeout = args.connect_timeout;
             schedule.host_key = args.host_key;
+            schedule.device_timeout = args.device_timeout.filter(|s| *s > 0);
             schedules.add(&schedule).await?;
             let matched = inventory.select(&schedule.targets).await?;
             println!(
@@ -316,6 +330,9 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             }
             if args.host_key.is_some() {
                 schedule.host_key = args.host_key;
+            }
+            if let Some(secs) = args.device_timeout {
+                schedule.device_timeout = Some(secs).filter(|s| *s > 0);
             }
             schedules.save(&schedule).await?;
             println!("agendamento {} alterado", schedule.name);
@@ -472,6 +489,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             dry_run,
             progress,
             json,
+            known_hosts,
         } => {
             let schedule = schedules.get(&name).await?;
             if dry_run {
@@ -490,7 +508,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let report = run_batch(schedule, store, progress).await?;
+            let report = run_batch(schedule, store, progress, known_hosts).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
@@ -503,8 +521,9 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
         ScheduleCommand::Daemon {
             progress,
             max_rounds,
+            known_hosts,
         } => {
-            daemon(store, progress, max_rounds).await?;
+            daemon(store, progress, max_rounds, known_hosts).await?;
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -560,10 +579,14 @@ impl Observer for CliObserver {
     fn warn(&self, message: &str) {
         eprintln!("aviso: {message}");
     }
+
+    fn info(&self, message: &str) {
+        eprintln!("{message}");
+    }
 }
 
 /// Banco, cofre, histórico e agendamentos abertos uma vez.
-pub async fn services(store: &StoreArgs) -> anyhow::Result<Services> {
+pub async fn services(store: &StoreArgs, known_hosts: Option<PathBuf>) -> anyhow::Result<Services> {
     let inventory = store.open().await?;
     let vault = store.vault()?;
     let url = store.db_url()?;
@@ -580,6 +603,7 @@ pub async fn services(store: &StoreArgs) -> anyhow::Result<Services> {
         history,
         schedules: open_schedules(store).await?,
         drivers_dir: None,
+        known_hosts,
     })
 }
 
@@ -588,22 +612,28 @@ async fn run_batch(
     schedule: Schedule,
     store: &StoreArgs,
     progress: bool,
+    known_hosts: Option<PathBuf>,
 ) -> anyhow::Result<BatchReport> {
-    let services = services(store).await?;
+    let services = Arc::new(services(store, known_hosts).await?);
     let origin = schedule_origin(&schedule);
     Ok(run_schedule(
-        &services,
+        services,
         &schedule,
         origin,
         None,
-        &CliObserver { progress },
+        Arc::new(CliObserver { progress }),
     )
     .await?)
 }
 
 /// `pongate schedule daemon`: o agendador até o Ctrl+C.
-async fn daemon(store: &StoreArgs, progress: bool, max_rounds: Option<u32>) -> anyhow::Result<()> {
-    let services = Arc::new(services(store).await?);
+async fn daemon(
+    store: &StoreArgs,
+    progress: bool,
+    max_rounds: Option<u32>,
+    known_hosts: Option<PathBuf>,
+) -> anyhow::Result<()> {
+    let services = Arc::new(services(store, known_hosts).await?);
     eprintln!("agendador iniciado (Ctrl+C para parar)");
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;

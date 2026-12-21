@@ -25,8 +25,13 @@ impl Default for HostKeyPolicy {
     }
 }
 
+/// Gravações no known_hosts uma de cada vez: várias conexões em paralelo
+/// (rodadas com muitos equipamentos) não intercalam linhas no arquivo.
+static KNOWN_HOSTS_WRITE: Mutex<()> = Mutex::new(());
+
 /// Handler do russh que aplica a [`HostKeyPolicy`] e guarda o motivo de
 /// uma recusa para a mensagem de erro.
+#[derive(Clone)]
 pub(crate) struct ClientHandler {
     policy: HostKeyPolicy,
     host: String,
@@ -80,6 +85,11 @@ impl ClientHandler {
             HostKeyPolicy::AcceptNew { known_hosts } => match known(known_hosts) {
                 Ok(true) => true,
                 Ok(false) => {
+                    let _write = KNOWN_HOSTS_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+                    // Outra conexão pode ter gravado enquanto esta esperava.
+                    if let Ok(true) = known(known_hosts) {
+                        return true;
+                    }
                     let learned = match known_hosts {
                         Some(p) => russh::keys::known_hosts::learn_known_hosts_path(
                             &self.host, self.port, key, p,
@@ -121,7 +131,15 @@ impl client::Handler for ClientHandler {
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         Ok(match server_public_key {
-            PublicKeyOrCertificate::PublicKey { key, .. } => self.check(key),
+            // known_hosts é leitura e gravação de arquivo: fora das threads
+            // do runtime, para não segurar as outras conexões.
+            PublicKeyOrCertificate::PublicKey { key, .. } => {
+                let handler = self.clone();
+                let key = key.clone();
+                tokio::task::spawn_blocking(move || handler.check(&key))
+                    .await
+                    .unwrap_or(false)
+            }
             PublicKeyOrCertificate::Certificate(_) => {
                 self.policy == HostKeyPolicy::AcceptAny
                     || self.reject("certificado de host ainda não é suportado".to_owned())

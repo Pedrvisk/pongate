@@ -5,6 +5,56 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-21
+
+### Segurança
+
+- API: a chave com escopo `run` não manda mais script em texto livre
+  (`source`) nem `host_key: accept-any`; os dois exigem `admin`. **Quebra
+  compatibilidade**: clientes com chave `run` que usavam `source` precisam
+  gravar o script na pasta do daemon (ou usar uma chave `admin`).
+- Histórico sem segredos: senhas, enable, community e passphrases da
+  credencial usada são mascarados (`***`) em comandos, saídas, variáveis e
+  erros antes de gravar.
+- SQLite: o arquivo do banco é criado com permissão 0600 no Unix, e um
+  arquivo antigo é apertado para 0600.
+
+### Adicionado
+
+- Variáveis secretas: `pongate run --secret-var NOME[=VALOR]` (só o nome lê
+  `PONGATE_SECRET_<NOME>` ou pergunta no terminal, sem passar pelo argv),
+  `secret_vars` em `POST /runs` e o filtro `| secret` nos scripts. O valor
+  entra no template e sai como `***` no histórico.
+- `device_timeout` por equipamento em agendamentos (`--device-timeout`) e
+  em `POST /runs`: um equipamento travado é cortado sem parar os outros.
+- `--known-hosts` / `PONGATE_KNOWN_HOSTS` no `pongated`,
+  `schedule daemon` e `schedule run-now`.
+
+### Alterado
+
+- Agendador: uma tarefa por equipamento (limitada por `max_parallel`),
+  com paralelismo real; a trava do equipamento é tomada antes de contar o
+  tempo.
+- `pongated` + `schedule daemon` no mesmo banco não disparam em dobro: só
+  um líder dispara (registro `scheduler_leader`, assumido por outro depois
+  de 90 s sem renovação).
+- Chaves da API: a conferência busca pelo prefixo num índice em memória em
+  vez de ler todas as chaves a cada pedido.
+- `pongated`: API e agendador dividem um pool só de conexões com o banco.
+- Gravação de scripts pela API é atômica (arquivo temporário + rename) e
+  não bloqueia o runtime; o known_hosts também é lido e gravado fora do
+  runtime, uma escrita por vez.
+
+### Corrigido
+
+- Agendador: com o banco fora do ar, o último disparo avançava e a rodada
+  se perdia; agora tenta de novo na próxima volta.
+- Inventário: gravações simultâneas (ex.: remover um grupo enquanto um
+  equipamento entra nele) podiam deixar referência quebrada; as gravações
+  agora são serializadas.
+- As travas por equipamento não acumulavam mais entradas para sempre na
+  memória do daemon.
+
 ## [0.12.1] - 2026-12-20
 
 ### Corrigido

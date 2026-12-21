@@ -57,6 +57,14 @@ fn default_true() -> bool {
     true
 }
 
+/// Registro em `meta` que diz qual agendador está ativo.
+const LEADER_RECORD: &str = "scheduler_leader";
+
+/// Validade da trava do agendador ativo. Ele renova a cada volta (no
+/// máximo a cada 30 s); se parar de renovar (caiu), outro assume depois
+/// disso.
+pub const LEADER_TTL_MS: i64 = 90_000;
+
 /// Resumo da última rodada, guardado no próprio agendamento.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastRun {
@@ -105,6 +113,10 @@ pub struct Schedule {
     /// ou `accept-any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
+    /// Tempo máximo de um equipamento na rodada, em segundos (conexão e
+    /// todos os blocos). Sem valor, não há limite total.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<LastRun>,
 }
@@ -133,6 +145,7 @@ impl Schedule {
             timeout: None,
             connect_timeout: None,
             host_key: None,
+            device_timeout: None,
             last_run: None,
         }
     }
@@ -236,6 +249,62 @@ pub struct Schedules {
 impl Schedules {
     pub fn new(store: Box<dyn Store>) -> Self {
         Self { store }
+    }
+
+    /// Tenta ser (ou continuar sendo) o agendador ativo deste banco.
+    /// `true`: este processo dispara os agendamentos até a próxima
+    /// renovação. Dois `pongated` (ou um `pongated` e um `schedule daemon`)
+    /// no mesmo banco: só um dispara, o outro fica de reserva e assume se
+    /// o ativo parar de renovar por [`LEADER_TTL_MS`].
+    pub async fn lead(&self, owner: &str, now_ms: i64) -> Result<bool> {
+        let record = Record::new(
+            LEADER_RECORD,
+            serde_json::json!({ "owner": owner, "expires_at_ms": now_ms + LEADER_TTL_MS }),
+        );
+        match self.leader(now_ms).await? {
+            Some(holder) if holder != owner => return Ok(false),
+            Some(_) => {
+                self.store.update(Collection::Meta, &record).await?;
+            }
+            None => {
+                // Vencida: troca; inexistente: cria.
+                if !self.store.update(Collection::Meta, &record).await? {
+                    match self.store.insert(Collection::Meta, &record).await {
+                        Ok(()) => {}
+                        Err(StoreError::Duplicate { .. }) => return Ok(false),
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            }
+        }
+        // Outro pode ter gravado ao mesmo tempo: vale o que ficou no banco.
+        Ok(self.leader(now_ms).await?.as_deref() == Some(owner))
+    }
+
+    /// Dono da trava ainda válida, se houver.
+    pub async fn leader(&self, now_ms: i64) -> Result<Option<String>> {
+        let Some(record) = self.store.get(Collection::Meta, LEADER_RECORD).await? else {
+            return Ok(None);
+        };
+        let expires = record
+            .data
+            .get("expires_at_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        Ok(record
+            .data
+            .get("owner")
+            .and_then(Value::as_str)
+            .filter(|_| expires > now_ms)
+            .map(str::to_owned))
+    }
+
+    /// Solta a trava (no desligamento), se ainda for deste dono.
+    pub async fn release(&self, owner: &str) -> Result<()> {
+        if self.leader(i64::MIN).await?.as_deref() == Some(owner) {
+            self.store.delete(Collection::Meta, LEADER_RECORD).await?;
+        }
+        Ok(())
     }
 
     pub async fn connect(url: &str) -> Result<Self> {

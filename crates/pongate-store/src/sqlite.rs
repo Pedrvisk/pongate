@@ -12,6 +12,54 @@ use crate::{
     Collection, Record, Result, RunFilter, RunRow, Store, StoreError, parse_row, sqlx_error,
 };
 
+/// O banco guarda hashes das chaves da API e o histórico (com configs dos
+/// equipamentos): só o dono lê. Cria o arquivo com 0600 e, se ele já
+/// existe com permissão aberta para grupo ou outros, fecha para 0600. O
+/// SQLite cria o `-wal` e o `-shm` com a mesma permissão do banco.
+#[cfg(unix)]
+fn private_file(path: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let fail = |e: std::io::Error| {
+        StoreError::Backend(format!("não consegui preparar {}: {e}", path.display()))
+    };
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = std::fs::metadata(path).map_err(fail)?;
+            let mode = meta.permissions().mode();
+            if mode & 0o077 != 0 && meta.is_file() {
+                // Melhor esforço: num arquivo de outro dono (ou pasta só de
+                // leitura) não dá para mudar, e o banco abre mesmo assim.
+                match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+                    Ok(()) => tracing::info!(
+                        "permissão de {} fechada para 0600 (era {:o})",
+                        path.display(),
+                        mode & 0o777
+                    ),
+                    Err(e) => tracing::warn!(
+                        "o banco {} está com permissão {:o} e não consegui fechar para 0600: {e}",
+                        path.display(),
+                        mode & 0o777
+                    ),
+                }
+            }
+            Ok(())
+        }
+        Err(e) => Err(fail(e)),
+    }
+}
+
+/// No Windows o arquivo herda a ACL da pasta (o perfil do usuário).
+#[cfg(not(unix))]
+fn private_file(_path: &std::path::Path) -> Result<()> {
+    Ok(())
+}
+
 pub struct SqliteStore {
     pool: SqlitePool,
 }
@@ -32,6 +80,7 @@ impl SqliteStore {
                     StoreError::Backend(format!("não consegui criar {}: {e}", dir.display()))
                 })?;
             }
+            private_file(path)?;
             SqliteConnectOptions::new()
                 .filename(path)
                 .create_if_missing(true)

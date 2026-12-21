@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "pongate API",
-    "version": "0.12.1",
+    "version": "0.13.0",
     "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos e histórico. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
   },
   "servers": [
@@ -2969,7 +2969,7 @@
       },
       "RunRequest": {
         "type": "object",
-        "description": "`script` (da pasta) ou `source` (texto); `devices` e/ou `targets`.",
+        "description": "`script` (da pasta) ou `source` (texto); `devices` e/ou `targets`. Com escopo `run`, só `script` e sem `host_key: accept-any` (`source` e `accept-any` pedem `admin`).",
         "properties": {
           "script": {
             "type": "string"
@@ -2991,6 +2991,11 @@
             "type": "object",
             "additionalProperties": true
           },
+          "secret_vars": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Como `vars`, mas o valor aparece como `***` no histórico."
+          },
           "max_parallel": {
             "type": "integer",
             "minimum": 1,
@@ -3004,6 +3009,11 @@
           "connect_timeout": {
             "type": "integer",
             "default": 15
+          },
+          "device_timeout": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tempo máximo de cada equipamento (conexão e todos os blocos), em segundos."
           },
           "host_key": {
             "type": "string",
@@ -3160,6 +3170,11 @@
           },
           "connect_timeout": {
             "type": "integer"
+          },
+          "device_timeout": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tempo máximo de cada equipamento (conexão e todos os blocos), em segundos."
           },
           "host_key": {
             "type": "string"

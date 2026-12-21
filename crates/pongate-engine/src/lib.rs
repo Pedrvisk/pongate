@@ -194,6 +194,12 @@ impl Engine {
         self.custom.insert(tag.into(), factory);
     }
 
+    /// Valores marcados com `{{ x | secret }}` nos scripts que este engine
+    /// já rodou, para mascarar no histórico.
+    pub fn secrets(&self) -> Vec<String> {
+        self.templates.secrets()
+    }
+
     /// Confere se o script só usa o que este engine sabe executar, sem
     /// abrir conexão nenhuma.
     pub fn check(&self, script: &Script) -> Result<(), EngineError> {

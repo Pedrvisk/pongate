@@ -4,9 +4,10 @@
 //! inventário, em qualquer um dos quatro bancos): quem disparou e de onde
 //! (manual, agendada ou pela API), script, equipamento, credenciais usadas
 //! (só os nomes), tempos, status e todos os passos, com o que foi enviado,
-//! a saída, as variáveis criadas e os erros. Segredos nunca entram: as
-//! credenciais aparecem só pelo nome e o engine não coloca senha em
-//! variável nenhuma.
+//! a saída, as variáveis criadas e os erros. Senhas do cofre nunca entram:
+//! as credenciais aparecem só pelo nome e o engine não coloca senha em
+//! variável nenhuma. Valores secretos que o script usa (variáveis
+//! secretas, `{{ x | secret }}`) são trocados por [`MASK`] antes de gravar.
 //!
 //! A execução é gravada logo no início (status `running`) e atualizada no
 //! fim, então uma execução interrompida continua aparecendo.
@@ -37,6 +38,13 @@ pub const MAX_RUN_BYTES: usize = 8 * 1024 * 1024;
 
 /// Quanto sobra de cada saída cortada para caber em [`MAX_RUN_BYTES`].
 const SHRUNK_BYTES: usize = 64 * 1024;
+
+/// O que aparece no lugar de um valor secreto.
+pub const MASK: &str = "***";
+
+/// Segredos menores que isso só são mascarados pelo nome da variável, não
+/// dentro dos textos (`"1"` apagaria todos os números da saída).
+const MIN_SECRET_LEN: usize = 3;
 
 /// Erro do histórico.
 #[derive(Debug, thiserror::Error)]
@@ -231,6 +239,29 @@ pub struct Run {
     /// passos).
     #[serde(default)]
     pub vars: Vars,
+    /// Nomes das variáveis secretas (o valor vira [`MASK`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secret_vars: Vec<String>,
+    /// Valores a mascarar; nunca gravado.
+    #[serde(skip)]
+    secrets: Secrets,
+}
+
+/// Valores a mascarar de uma execução. Fica fora da comparação (o que vem
+/// do banco não tem) e o `Debug` não mostra os valores.
+#[derive(Clone, Default)]
+struct Secrets(std::collections::BTreeSet<String>);
+
+impl PartialEq for Secrets {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secrets({} valor(es))", self.0.len())
+    }
 }
 
 /// De onde a execução veio, para montar o [`Run`].
@@ -258,6 +289,39 @@ impl Origin {
             user: env(&["USER", "USERNAME", "LOGNAME"]),
             machine: env(&["HOSTNAME", "COMPUTERNAME"]),
         }
+    }
+}
+
+/// Textos (e números) dentro de um valor, para mascarar.
+fn collect_secrets(value: &Value, out: &mut std::collections::BTreeSet<String>) {
+    match value {
+        Value::String(s) if !s.is_empty() => {
+            out.insert(s.clone());
+        }
+        Value::Number(n) => {
+            out.insert(n.to_string());
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_secrets(v, out)),
+        Value::Object(map) => map.values().for_each(|v| collect_secrets(v, out)),
+        _ => {}
+    }
+}
+
+/// Aplica `mask` em todo texto dentro do valor (chaves de objeto
+/// também).
+fn mask_json(value: &mut Value, mask: &dyn Fn(&mut String)) {
+    match value {
+        Value::String(s) => mask(s),
+        Value::Array(items) => items.iter_mut().for_each(|v| mask_json(v, mask)),
+        Value::Object(map) => {
+            let entries = std::mem::take(map);
+            for (mut key, mut v) in entries {
+                mask(&mut key);
+                mask_json(&mut v, mask);
+                map.insert(key, v);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -309,7 +373,108 @@ impl Run {
             blocks: BlockCount::default(),
             steps: Vec::new(),
             vars: Vars::new(),
+            secret_vars: Vec::new(),
+            // Senhas e communities das credenciais usadas: se o equipamento
+            // devolver uma delas (`show running-config`), ela vira `***`.
+            secrets: Secrets(
+                std::iter::once(&input.credential)
+                    .chain(input.credentials.values())
+                    .flat_map(|c| c.kind.secret_values())
+                    .map(str::to_owned)
+                    .collect(),
+            ),
         }
+    }
+
+    /// Marca variáveis de entrada como secretas: o valor aparece como
+    /// [`MASK`] e some também de dentro dos comandos, saídas e erros.
+    pub fn hide_vars<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
+        for name in names {
+            if let Some(value) = self.input_vars.get(name) {
+                collect_secrets(value, &mut self.secrets.0);
+            }
+            if !self.secret_vars.iter().any(|n| n == name) {
+                self.secret_vars.push(name.to_owned());
+            }
+        }
+    }
+
+    /// Valores a mascarar (ex.: os de `{{ x | secret }}`, do engine).
+    pub fn add_secrets(&mut self, values: impl IntoIterator<Item = String>) {
+        self.secrets
+            .0
+            .extend(values.into_iter().filter(|v| !v.is_empty()));
+    }
+
+    /// Segredos que entram na troca por texto, o maior primeiro (um segredo
+    /// que contém outro some inteiro).
+    fn secret_list(&self) -> Vec<&str> {
+        let mut secrets: Vec<&str> = self
+            .secrets
+            .0
+            .iter()
+            .map(String::as_str)
+            .filter(|s| s.len() >= MIN_SECRET_LEN)
+            .collect();
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        secrets
+    }
+
+    /// `text` com os segredos desta execução mascarados (para mensagens
+    /// que saem fora do histórico, como o erro na resposta da API).
+    pub fn mask_text(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for secret in self.secret_list() {
+            if out.contains(secret) {
+                out = out.replace(secret, MASK);
+            }
+        }
+        out
+    }
+
+    /// Cópia com os segredos mascarados, como vai para o banco.
+    pub fn redacted(&self) -> Self {
+        let mut out = self.clone();
+        for name in &self.secret_vars {
+            for vars in [&mut out.input_vars, &mut out.vars] {
+                if let Some(value) = vars.get_mut(name) {
+                    *value = Value::String(MASK.to_owned());
+                }
+            }
+        }
+        let secrets = self.secret_list();
+        if secrets.is_empty() {
+            return out;
+        }
+        let mask = |text: &mut String| {
+            for secret in &secrets {
+                if text.contains(secret) {
+                    *text = text.replace(secret, MASK);
+                }
+            }
+        };
+        let mask_value = |value: &mut Value| mask_json(value, &mask);
+        if let Some(error) = &mut out.error {
+            mask(error);
+        }
+        for value in out.input_vars.values_mut().chain(out.vars.values_mut()) {
+            mask_value(value);
+        }
+        for step in &mut out.steps {
+            for text in step
+                .request
+                .iter_mut()
+                .chain(step.error.iter_mut())
+                .chain(step.failures.iter_mut())
+                .chain(step.attrs.values_mut())
+            {
+                mask(text);
+            }
+            for value in step.output.iter_mut().chain(step.value.iter_mut()) {
+                mask_value(value);
+            }
+        }
+        out
     }
 
     /// Registra um acontecimento do engine.
@@ -479,6 +644,17 @@ impl Run {
     }
 
     fn row(&self) -> Result<RunRow> {
+        let redacted;
+        let this = if self.secrets.0.is_empty() && self.secret_vars.is_empty() {
+            self
+        } else {
+            redacted = self.redacted();
+            &redacted
+        };
+        this.row_as_is()
+    }
+
+    fn row_as_is(&self) -> Result<RunRow> {
         let corrupt = |e: serde_json::Error| HistoryError::Corrupt {
             id: self.id.clone(),
             reason: e.to_string(),

@@ -157,9 +157,13 @@ fn write_xml(out: &mut minijinja::Output<'_>, text: &str) -> std::fmt::Result {
     Ok(())
 }
 
+/// Valores que passaram pelo filtro `| secret`.
+pub type Secrets = Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>;
+
 /// Ambiente de templates (filtros, regras de variável indefinida).
 pub struct Templates {
     env: Environment<'static>,
+    secrets: Secrets,
 }
 
 impl Default for Templates {
@@ -180,6 +184,17 @@ impl Templates {
             _ => AutoEscape::None,
         });
         env.set_fuel(Some(FUEL));
+        // `{{ community | secret }}`: o valor entra no comando como está,
+        // mas é guardado para ser mascarado no histórico.
+        let secrets = Secrets::default();
+        let seen = Arc::clone(&secrets);
+        env.add_filter("secret", move |value: Value| -> Value {
+            let text = value.to_string();
+            if !text.is_empty() {
+                seen.lock().unwrap_or_else(|e| e.into_inner()).insert(text);
+            }
+            value
+        });
         // Valores como o resto do mundo de redes escreve: `true`/`false`
         // (não `True`/`False`, que quebra XML do NETCONF) e nulo vazio.
         env.set_formatter(|out, state, value| match value.kind() {
@@ -212,7 +227,18 @@ impl Templates {
         {
             env.set_syntax(syntax);
         }
-        Self { env }
+        Self { env, secrets }
+    }
+
+    /// Valores marcados com `| secret` até agora, para mascarar no
+    /// histórico.
+    pub fn secrets(&self) -> Vec<String> {
+        self.secrets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
     }
 
     /// Renderiza `source` com as variáveis dadas. Texto sem `{{`/`{%` volta
@@ -272,6 +298,25 @@ mod tests {
             serde_json::Value::Object(map) => map,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn secret_filter_keeps_value_and_remembers_it() {
+        let t = Templates::new();
+        let c = Context::from_vars(&vars(json!({ "c": "s3cr3t", "n": 7 })));
+        assert_eq!(
+            t.render_escaped("snmp-server community {{ c | secret }} RO", &c, Escape::Cli)
+                .unwrap(),
+            "snmp-server community s3cr3t RO"
+        );
+        assert_eq!(t.render_context("{{ n | secret }}", &c).unwrap(), "7");
+        assert_eq!(t.secrets(), vec!["7".to_owned(), "s3cr3t".to_owned()]);
+        // Continua sem deixar passar quebra de linha.
+        let c = Context::from_vars(&vars(json!({ "c": "a\nreload" })));
+        assert!(
+            t.render_escaped("x {{ c | secret }}", &c, Escape::Cli)
+                .is_err()
+        );
     }
 
     #[test]

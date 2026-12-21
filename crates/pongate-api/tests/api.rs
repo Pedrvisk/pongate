@@ -55,6 +55,8 @@ async fn api_with(drivers: Option<&str>) -> Api {
         history: Some(History::connect(&url).await.unwrap()),
         schedules: Schedules::connect(&url).await.unwrap(),
         drivers_dir,
+        // known_hosts do teste, para `accept-new` não tocar no do usuário.
+        known_hosts: Some(dir.path().join("known_hosts")),
     };
     let scripts = dir.path().join("scripts");
     let state = AppState::new(Arc::new(services), keys, scripts, DeviceLocks::default());
@@ -522,8 +524,7 @@ async fn runs_record_the_key_in_history() {
             "/api/v1/runs",
             Some(&api.run),
             Some(json!({ "script": "versao", "targets": { "kinds": ["olt"] },
-                         "vars": { "who": "api" }, "max_parallel": 2,
-                         "host_key": "accept-any", "wait": true })),
+                         "vars": { "who": "api" }, "max_parallel": 2, "wait": true })),
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{report}");
@@ -555,21 +556,19 @@ async fn runs_record_the_key_in_history() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Sem esperar: 202 e o andamento em /runs/{batch}.
+    // Sem esperar: 202 e o andamento em /runs/{batch}. Script em texto
+    // pede admin.
     let (status, started) = api
         .call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
-            Some(
-                json!({ "source": "<ssh>show version</ssh>", "devices": ["sw-1"],
-                         "host_key": "accept-any" }),
-            ),
+            Some(&api.admin),
+            Some(json!({ "source": "<ssh>show version</ssh>", "devices": ["sw-1"] })),
         )
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     let batch = started["batch"].as_str().unwrap().to_owned();
-    assert_eq!(started["by"], "ci");
+    assert_eq!(started["by"], "ops");
     let mut finished = Value::Null;
     for _ in 0..100 {
         let run = api.get(&format!("/api/v1/runs/{batch}")).await;
@@ -591,6 +590,23 @@ async fn runs_record_the_key_in_history() {
         json!({ "script": "versao", "devices": ["sw-1"], "max_parallel": 0 }),
         json!({ "script": "versao", "devices": ["sw-1"], "host_key": "talvez" }),
         json!({ "source": "<ssh>sem fim", "devices": ["sw-1"] }),
+        json!({ "script": "versao", "devices": ["sw-1"],
+                "vars": { "t": 1 }, "secret_vars": { "t": 2 } }),
+    ] {
+        let (status, reply) = api
+            .call(
+                Method::POST,
+                "/api/v1/runs",
+                Some(&api.admin),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {reply}");
+    }
+    // Escopo `run`: só scripts da pasta e sem `accept-any`.
+    for body in [
+        json!({ "source": "<log>oi</log>", "devices": ["sw-1"] }),
+        json!({ "script": "versao", "devices": ["sw-1"], "host_key": "accept-any" }),
     ] {
         let (status, reply) = api
             .call(
@@ -600,7 +616,11 @@ async fn runs_record_the_key_in_history() {
                 Some(body.clone()),
             )
             .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {reply}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body} -> {reply}");
+        assert!(
+            reply["error"].as_str().unwrap().contains("admin"),
+            "{reply}"
+        );
     }
     let (status, _) = api
         .call(
@@ -780,7 +800,7 @@ async fn client_giving_up_does_not_cut_the_run() {
         api.call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
+            Some(&api.admin),
             Some(json!({ "source": SLOW, "devices": ["a-1"], "wait": true })),
         ),
     )
@@ -812,7 +832,7 @@ async fn devices_accept_wildcards() {
         .call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
+            Some(&api.admin),
             Some(json!({ "source": "<log>oi</log>", "targets": {} })),
         )
         .await;
@@ -826,7 +846,7 @@ async fn devices_accept_wildcards() {
             .call(
                 Method::POST,
                 "/api/v1/runs",
-                Some(&api.run),
+                Some(&api.admin),
                 Some(json!({ "source": "<log>oi</log>", "devices": devices, "wait": true })),
             )
             .await;
@@ -837,7 +857,7 @@ async fn devices_accept_wildcards() {
         .call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
+            Some(&api.admin),
             Some(json!({ "source": "<log>oi</log>", "devices": ["b-*"] })),
         )
         .await;
@@ -854,7 +874,7 @@ async fn failed_runs_are_marked_finished() {
         .call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
+            Some(&api.admin),
             Some(json!({ "source": "<log>oi</log>", "devices": ["a-1"], "wait": true })),
         )
         .await;
@@ -863,7 +883,7 @@ async fn failed_runs_are_marked_finished() {
         .call(
             Method::POST,
             "/api/v1/runs",
-            Some(&api.run),
+            Some(&api.admin),
             Some(json!({ "source": "<log>oi</log>", "devices": ["a-1"] })),
         )
         .await;
@@ -887,4 +907,34 @@ async fn failed_runs_are_marked_finished() {
             .all(|r| r["status"] == "finished"),
         "{runs}"
     );
+}
+
+/// Variáveis secretas da API vão para o script, mas o histórico mostra
+/// `***` (no valor, nos comandos e nas mensagens).
+#[tokio::test]
+async fn secret_vars_are_masked_in_history() {
+    let api = api().await;
+    slow_lab(&api).await;
+    let (status, report) = api
+        .call(
+            Method::POST,
+            "/api/v1/runs",
+            Some(&api.admin),
+            Some(
+                json!({ "source": "<log>token={{ token }} vlan={{ vlan }}</log>",
+                         "devices": ["a-1"], "vars": { "vlan": 120 },
+                         "secret_vars": { "token": "t0k3n-s3cr3t0" }, "wait": true }),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["ok"], 1, "{report}");
+    let history = api.get("/api/v1/history?trigger=api").await;
+    let id = history["items"][0]["id"].as_str().unwrap();
+    let full = api.get(&format!("/api/v1/history/{id}")).await;
+    let text = full.to_string();
+    assert!(!text.contains("t0k3n-s3cr3t0"), "{text}");
+    assert!(text.contains("token=*** vlan=120"), "{text}");
+    assert_eq!(full["input_vars"]["token"], "***");
+    assert_eq!(full["secret_vars"], json!(["token"]));
 }

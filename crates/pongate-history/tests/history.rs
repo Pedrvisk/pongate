@@ -336,3 +336,62 @@ async fn orphan_runs_are_closed() {
         RunStatus::Running
     );
 }
+
+/// Variáveis secretas e valores de `| secret` não chegam ao banco: nem na
+/// entrada, nem no comando enviado, na saída, nos erros ou nas variáveis.
+#[tokio::test]
+async fn secrets_are_masked() {
+    let mut input = input();
+    input
+        .vars
+        .insert("community".to_owned(), json!("c0mmun1ty"));
+    let mut run = Run::start(script(), &input, origin(Trigger::Api));
+    run.hide_vars(["community"]);
+    run.add_secrets(["t0ken-xyz".to_owned()]);
+    run.record(&Event::BlockStarted {
+        line: 3,
+        tag: "ssh".to_owned(),
+        var: Some("out".to_owned()),
+        body: "snmp-server community c0mmun1ty RO\napi t0ken-xyz".to_owned(),
+        attrs: BTreeMap::new(),
+    });
+    run.record(&Event::BlockFailed {
+        line: 3,
+        tag: "ssh".to_owned(),
+        error: "recusou c0mmun1ty".to_owned(),
+        next: "retry",
+    });
+    run.record(&Event::BlockFinished {
+        line: 3,
+        tag: "ssh".to_owned(),
+        var: Some("out".to_owned()),
+        output: ok_output(
+            "snmp-server community c0mmun1ty RO\nsnmp-server community comunidade-secreta RW",
+        ),
+    });
+    run.record(&Event::VarSet {
+        line: 4,
+        name: "copia".to_owned(),
+        value: json!({ "c0mmun1ty": ["x c0mmun1ty"] }),
+    });
+    let history = History::connect("sqlite::memory:").await.unwrap();
+    history.begin(&run).await.unwrap();
+    history.save(&run).await.unwrap();
+    let saved = history.get(&run.id).await.unwrap();
+    let text = serde_json::to_string(&saved).unwrap();
+    assert!(!text.contains("c0mmun1ty"), "{text}");
+    assert!(!text.contains("t0ken-xyz"), "{text}");
+    // Segredos das credenciais usadas também (a community do cofre que
+    // aparece no show running-config).
+    assert!(!text.contains("comunidade-secreta"), "{text}");
+    assert!(text.contains("snmp-server community *** RW"), "{text}");
+    assert_eq!(saved.input_vars["community"], json!("***"));
+    assert_eq!(saved.input_vars["vlan"], json!(120));
+    assert_eq!(saved.secret_vars, vec!["community".to_owned()]);
+    assert_eq!(
+        saved.steps[0].request.as_deref(),
+        Some("snmp-server community *** RO\napi ***")
+    );
+    // A execução na memória continua com os valores (só o banco é mascarado).
+    assert!(run.input_vars["community"] == json!("c0mmun1ty"));
+}

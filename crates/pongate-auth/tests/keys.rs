@@ -144,3 +144,22 @@ async fn verify_never_rewrites_the_key() {
             .is_none()
     );
 }
+
+/// Duas instâncias no mesmo banco (CLI e `pongated`): a chave criada numa
+/// vale na outra, e revogar ou apagar vale no pedido seguinte.
+#[tokio::test]
+async fn other_process_changes_are_seen() {
+    let shared = pongate_store::connect_shared("sqlite::memory:")
+        .await
+        .unwrap();
+    let cli = ApiKeys::new(Box::new(shared.clone()));
+    let daemon = ApiKeys::new(Box::new(shared));
+    let (_, secret) = cli.create("ci", Scope::Run, None, None).await.unwrap();
+    assert_eq!(daemon.verify(&secret).await.unwrap().unwrap().name, "ci");
+    cli.revoke("ci").await.unwrap();
+    assert!(daemon.verify(&secret).await.unwrap().is_none());
+    cli.delete("ci").await.unwrap();
+    assert!(daemon.verify(&secret).await.unwrap().is_none());
+    // Chave falsa com prefixo plausível.
+    assert!(daemon.verify("pgk_abcdefgh_xxx").await.unwrap().is_none());
+}

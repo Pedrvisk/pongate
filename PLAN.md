@@ -200,6 +200,9 @@ documento completo em `data` (no MongoDB, a coleção `pongate_runs`). O banco �
 pela URL (`--db`/`PONGATE_DB`). A mesma bateria de testes roda nos quatro
 (SQLite sempre; os outros no CI com serviços reais).
 
+No Unix o arquivo SQLite é criado com permissão 0600 (só o dono); um
+arquivo que já existe é apertado para 0600 quando possível (v0.13).
+
 ## 5. Drivers de fabricante (SSH/Telnet)
 
 O ponto mais difícil de CLI interativa é saber quando o comando terminou.
@@ -250,6 +253,14 @@ no mesmo equipamento ao mesmo tempo. A execução fica no crate
 - Execuções da API vão para o histórico com origem `api` e o nome da chave
   como usuário; o disparo manual de um agendamento fica com origem
   `schedule` e o nome da chave como usuário.
+- v0.13: a chave `run` só roda scripts da pasta do daemon; `source` (texto
+  livre) e `host_key: accept-any` exigem `admin`. `secret_vars` entram no
+  template mas saem mascaradas (`***`) do histórico. A conferência da chave
+  busca pelo prefixo num índice em memória (renovado a cada 5 s), sem ler
+  todas as chaves a cada pedido. API e agendador dividem um pool só de
+  conexões. `--known-hosts`/`PONGATE_KNOWN_HOSTS` define o arquivo de chaves
+  de host; leitura e escrita dele rodam fora do runtime, uma escrita por vez.
+  Gravação de script é atômica (arquivo temporário + rename).
 - OpenAPI 3.1 escrita à mão (`crates/pongate-api/src/openapi.json`); um
   teste confere que toda rota da especificação existe no router.
 - Depois: eventos ao vivo (SSE) em `/runs/{batch}/events`, RBAC por grupo
@@ -279,6 +290,14 @@ no mesmo equipamento ao mesmo tempo. A execução fica no crate
   está rodando tem o disparo pulado (sem fila). Uma trava por equipamento
   impede dois agendamentos de mexerem no mesmo equipamento ao mesmo
   tempo. Ctrl+C espera as rodadas em andamento.
+- v0.13: uma tarefa por equipamento (com semáforo de `max_parallel`), então
+  o paralelismo é real; a trava do equipamento é tomada antes de contar o
+  tempo, e `device_timeout` corta um equipamento travado sem parar os
+  outros. Com `pongated` e `schedule daemon` no mesmo banco, só um líder
+  dispara (registro `scheduler_leader` em `meta`, renovado a cada volta,
+  assumido por outro depois de 90 s sem renovação; é uma trava de melhor
+  esforço, sem compare-and-swap). Com o banco fora, o agendador não avança
+  o último disparo e tenta de novo na próxima volta.
 - Cada equipamento da rodada vira uma execução no histórico com origem
   `schedule`, `trigger_name` = nome do agendamento e `batch` = id da
   rodada; o resumo da última rodada fica no próprio agendamento
@@ -306,6 +325,11 @@ atualizada no fim, então uma execução interrompida continua visível.
   acima de 1 MiB são cortadas com aviso, e a execução inteira fica com no
   máximo 8 MiB (as maiores saídas são reduzidas), para caber no limite de
   16 MB do MongoDB (v0.12.1).
+- Segredos fora do histórico (v0.13): senhas, enable, community e
+  passphrases da credencial usada, valores de `--secret-var`/`secret_vars`
+  e o que passar pelo filtro `| secret` viram `***` em comandos, saídas,
+  variáveis e erros antes de gravar (valores com menos de 3 caracteres não
+  são mascarados).
 - Filtros diferenciam maiúsculas e acentos em todos os bancos (no MySQL as
   colunas `device`/`script` são `utf8mb4_bin`, com migração automática).
 - Ids ordenáveis pelo tempo (`<ms em hexa>-<aleatório>`); consulta por id,

@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.12.1. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.13. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -212,6 +212,7 @@ pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin
 | `--credential-for snmp=NOME` | Credencial do cofre só para um protocolo (vence a do cadastro; pode repetir) |
 | `PONGATE_SNMP_COMMUNITY` | Comunidade SNMP para os blocos `<snmp>` sem usar o cofre (variável de ambiente) |
 | `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
+| `--secret-var NOME` | Variável secreta: vai para o script como `--var`, mas aparece como `***` no histórico. Só o nome lê o valor de `PONGATE_SECRET_<NOME>` ou pergunta no terminal (o valor não fica na linha de comando); `NOME=VALOR` também funciona |
 | `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
 | `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
 | `--timeout`, `--connect-timeout` | Limites em segundos por comando ou RPC (30) e para conectar e fazer login (15), no SSH, Telnet e NETCONF |
@@ -355,7 +356,12 @@ pongate usa um arquivo SQLite na pasta de dados do usuário.
 Os binários das releases vêm com os quatro (`pongate databases` lista os
 compilados). Para um binário menor, compile só o que precisa:
 `cargo build --release -p pongate --no-default-features --features sqlite`.
-A tabela (ou coleção) é criada sozinha na primeira conexão.
+A tabela (ou coleção) é criada sozinha na primeira conexão. O arquivo
+SQLite é criado com permissão `0600` (só o dono lê) no Linux e no macOS,
+porque guarda o histórico (com configs dos equipamentos) e os hashes das
+chaves da API; um banco antigo com permissão aberta é fechado para `0600`
+na primeira conexão. No Windows o arquivo herda a permissão da pasta (o
+perfil do usuário).
 
 Binários prontos para Linux, macOS e Windows saem em cada
 [GitHub Release](https://github.com/Pedrvisk/pongate/releases).
@@ -401,6 +407,10 @@ pongate schedule run-now backup-olts
 $r = pongate schedule run-now backup-olts --json | ConvertFrom-Json
 $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
 
+# Variável secreta (fica *** no histórico)
+$run = @{ script = "snmp-community"; devices = @("olt-centro"); secret_vars = @{ community = $env:NOVA_COMMUNITY }; wait = $true } | ConvertTo-Json
+Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
+
 # Curinga em devices: todos os que começam com "olt-"
 $run = @{ script = "backup"; devices = @("olt-*"); wait = $true } | ConvertTo-Json
 Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
@@ -439,19 +449,23 @@ com o segundo na frente, e atalhos como `@daily` e `@hourly`. Exemplos:
 
 | Comando | Para quê |
 | --- | --- |
-| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--host-key`, `--description`, `--disabled` |
+| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--device-timeout` (tempo máximo de cada equipamento, conexão e todos os blocos), `--host-key`, `--description`, `--disabled` |
 | `pongate schedule edit NOME ...` | Altera; alvos informados substituem os anteriores |
 | `pongate schedule list` / `show NOME` | Próximo disparo, última rodada (ok/total), próximos 5 horários e os equipamentos que entrariam agora |
 | `pongate schedule enable\|disable NOME` | Liga ou desliga sem apagar |
 | `pongate schedule run-now NOME` | Roda na hora (`--dry-run` só lista; `--progress` mostra cada bloco; `--json` dá o relatório) |
-| `pongate schedule daemon` | Dispara no horário; relê os agendamentos sozinho, sem reiniciar |
+| `pongate schedule daemon` | Dispara no horário; relê os agendamentos sozinho, sem reiniciar (`--known-hosts ARQUIVO` para não usar o `~/.ssh/known_hosts`) |
 | `pongate schedule remove NOME` | Apaga |
 
 **Regras do daemon:** se a rodada anterior de um agendamento ainda não
 terminou, o disparo seguinte é pulado (com aviso), e dois agendamentos
 nunca mexem no mesmo equipamento ao mesmo tempo: o segundo espera. Se a
-máquina ficou parada e perdeu disparos, roda uma vez só ao voltar. O
-script é lido de novo a cada rodada, então editar o `.pg` vale para o
+máquina ficou parada (ou o banco caiu) e perdeu disparos, roda uma vez só
+ao voltar. Só um agendador dispara por banco: se houver dois (dois
+`pongated` no mesmo PostgreSQL, ou um `pongated` e um `schedule daemon`),
+o segundo fica de reserva e assume sozinho se o ativo parar por mais de
+90 s. Cada equipamento roda numa tarefa própria, em paralelo de verdade
+nos vários núcleos, até o `--max-parallel`. O script é lido de novo a cada rodada, então editar o `.pg` vale para o
 próximo disparo. Para deixar no ar, rode o [`pongated`](#api-rest-e-pongated)
 como serviço (ele traz o agendador junto com a API) ou o
 `pongate schedule daemon` (só o agendador), com as mesmas variáveis
@@ -479,7 +493,7 @@ aparece **uma vez só**, na criação; o banco guarda apenas o hash.
 | Escopo | Pode |
 | --- | --- |
 | `read` | Consultar inventário, tipos, credenciais (sem segredos), scripts, agendamentos, rodadas e histórico |
-| `run` | Tudo do `read` + executar scripts e rodar agendamentos agora |
+| `run` | Tudo do `read` + executar os scripts da pasta de scripts e rodar agendamentos agora. Script em texto (`source`) e `host_key: accept-any` pedem `admin` (403 com `run`) |
 | `admin` | Tudo: cadastrar e alterar equipamentos, grupos, tipos, credenciais, scripts e agendamentos |
 
 ```bash
@@ -528,6 +542,7 @@ pongated --scripts-dir C:\pongate\scripts --listen 127.0.0.1:8080
 | `--scripts-dir` | `PONGATE_SCRIPTS_DIR` | `scripts` na pasta de dados do pongate |
 | `--no-scheduler` | | agendador ligado |
 | `--drivers-dir` | | drivers embutidos |
+| `--known-hosts` | `PONGATE_KNOWN_HOSTS` | o `~/.ssh/known_hosts` do usuário do serviço |
 
 O `pongated` confere a chave mestra ao subir (chave errada não sobe). No
 Ctrl+C ou no SIGTERM (o que `systemctl stop`, `docker stop` e `kill`
@@ -558,9 +573,10 @@ WantedBy=multi-user.target
 ```
 
 No Windows, use o NSSM (`nssm install pongated C:\pongate\pongated.exe`)
-com as mesmas variáveis. Com o `pongated` no ar, não rode também o
-`pongate schedule daemon`, senão os agendamentos disparam duas vezes (ou
-suba o `pongated --no-scheduler`).
+com as mesmas variáveis. Rodar o `pongated` e o `pongate schedule daemon`
+no mesmo banco não dispara nada duas vezes: só um agendador fica ativo
+(o outro fica de reserva). Para separar de vez, suba o
+`pongated --no-scheduler`.
 
 ### 3. Usar
 
@@ -596,6 +612,10 @@ curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
 # Todos os equipamentos cujo nome começa com "olt-" (curinga em devices)
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"backup","devices":["olt-*"],"wait":true}'
+
+# Variável secreta: chega ao script, mas fica *** no histórico
+curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
+  -d '{"script":"snmp-community","devices":["olt-centro"],"secret_vars":{"community":"n0va-c0mmunity"},"wait":true}'
 
 # Sem "wait": responde 202 na hora; acompanhe pela rodada
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
@@ -657,8 +677,12 @@ $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
 - `POST /runs` aceita `script` (nome na pasta de scripts) ou `source` (o
   texto do script), e `devices` e/ou `targets` (o mesmo seletor dos
   agendamentos: `kinds`, `platforms`, `groups`, `tags`, `devices`). Também
-  `vars`, `max_parallel` (padrão 3), `timeout`, `connect_timeout`,
-  `host_key` e `wait`. Em `devices`, nome com `*` é curinga
+  `vars`, `secret_vars` (vão para o script como `vars`, mas aparecem como
+  `***` no histórico), `max_parallel` (padrão 3), `timeout`,
+  `connect_timeout`, `device_timeout` (tempo máximo de cada equipamento),
+  `host_key` e `wait`. Com escopo `run`, só `script` (um arquivo da pasta,
+  que o admin revisou) e sem `host_key: accept-any`; `source` e
+  `accept-any` pedem `admin`. Em `devices`, nome com `*` é curinga
   (`["*"]` = todos, `["olt-*"]`); nome exato tem que existir. As últimas
   200 rodadas da API ficam em `/runs`; o histórico guarda tudo.
 - A rodada sempre vai até o fim, mesmo com `wait: true` e o cliente
@@ -689,7 +713,20 @@ execução interrompida aparece. Fica guardado:
   definidas, os `<log>` e o andamento dos `<wait>`.
 
 Senhas, chaves e comunidades nunca entram no histórico: as credenciais
-aparecem só pelo nome.
+aparecem só pelo nome. Se o equipamento devolver um segredo do cofre (a
+community num `show running-config`, por exemplo), ele vira `***`. Para
+valores secretos que o script usa e não estão no cofre (um token de
+API, uma community nova), há três jeitos de esconder:
+
+- `pongate run --secret-var token` (o valor vem de `PONGATE_SECRET_TOKEN`
+  ou é perguntado no terminal);
+- `"secret_vars": {"token": "..."}` no `POST /api/v1/runs`;
+- `{{ community | secret }}` no próprio script.
+
+Nos três casos o valor vai para o equipamento como está, e no histórico
+aparece `***` no lugar dele: na variável, nos comandos enviados, nas
+saídas e nos erros. Segredos com menos de 3 caracteres só são escondidos
+pelo nome da variável (trocar `1` por `***` estragaria toda a saída).
 
 **Linux / macOS (bash, zsh):**
 
@@ -714,6 +751,10 @@ pongate history list --since 2026-12-01 --limit 0 --json > execucoes.json
 
 # Apaga execuções com mais de 90 dias
 pongate history prune --older-than 90d
+
+# Valor secreto: vai para o equipamento, mas aparece como *** no histórico
+export PONGATE_SECRET_COMMUNITY='n0va-c0mmunity'
+pongate run snmp.pg --device sw01 --secret-var community
 ```
 
 **Windows (PowerShell):**
@@ -730,6 +771,10 @@ $run.status
 $run.steps | Where-Object kind -eq 'block' | Select-Object line, tag, status, duration_ms
 
 pongate history prune --older-than 90d
+
+# Valor secreto: vai para o equipamento, mas aparece como *** no histórico
+$env:PONGATE_SECRET_COMMUNITY = 'n0va-c0mmunity'
+pongate run snmp.pg --device sw01 --secret-var community
 ```
 
 ```text
@@ -816,6 +861,9 @@ Regras que valem em qualquer script:
 - **XML escapado no NETCONF:** em `<netconf>`, `&`, `<`, `>` e aspas de um
   valor viram entidades (`&lt;` ...), para uma descrição com `</config>`
   não mudar o RPC. Para inserir um pedaço de XML pronto, use `| safe`.
+- **Segredo fora do histórico:** `{{ community | secret }}` manda o valor
+  como está e troca ele por `***` no histórico (veja
+  [Histórico de execuções](#histórico-de-execuções)).
 - **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`) uma
   dentro da outra; um template que entra em laço gigante ou gera mais de
   16 MiB para com erro, em vez de travar a execução.

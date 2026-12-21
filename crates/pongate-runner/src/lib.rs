@@ -22,7 +22,7 @@ use pongate_engine::{Engine, EngineConfig, Event, RunInput};
 use pongate_history::{History, Origin, Run, ScriptInfo, Trigger, time};
 use pongate_inventory::{Inventory, Vault};
 use pongate_netconf::NetconfConfig;
-use pongate_schedule::{LastRun, Schedule, Schedules, due, run_bounded};
+use pongate_schedule::{LastRun, Schedule, Schedules, due};
 use pongate_script::Script;
 use pongate_snmp::SnmpConfig;
 use pongate_ssh::{HostKeyPolicy, SshConfig};
@@ -94,12 +94,15 @@ pub fn build_engine(
     )
 }
 
-/// `accept-new` (padrão), `strict` ou `accept-any`.
-pub fn host_key_policy(mode: Option<&str>) -> HostKeyPolicy {
+/// `accept-new` (padrão), `strict` ou `accept-any`. `known_hosts` é o
+/// arquivo usado nos dois primeiros (padrão: `~/.ssh/known_hosts` do
+/// usuário que roda o processo).
+pub fn host_key_policy(mode: Option<&str>, known_hosts: Option<&Path>) -> HostKeyPolicy {
+    let known_hosts = known_hosts.map(Path::to_path_buf);
     match mode {
-        Some("strict") => HostKeyPolicy::Strict { known_hosts: None },
+        Some("strict") => HostKeyPolicy::Strict { known_hosts },
         Some("accept-any") => HostKeyPolicy::AcceptAny,
-        _ => HostKeyPolicy::AcceptNew { known_hosts: None },
+        _ => HostKeyPolicy::AcceptNew { known_hosts },
     }
 }
 
@@ -136,6 +139,9 @@ pub struct Services {
     pub schedules: Schedules,
     /// Pasta com drivers próprios.
     pub drivers_dir: Option<PathBuf>,
+    /// known_hosts das rodadas (agendador e API). Padrão: o
+    /// `~/.ssh/known_hosts` do usuário do processo.
+    pub known_hosts: Option<PathBuf>,
 }
 
 /// Andamento de uma rodada. Tudo tem implementação vazia.
@@ -147,6 +153,8 @@ pub trait Observer: Send + Sync {
     fn batch_finished(&self, _report: &BatchReport) {}
     /// Problema que não para nada (ex.: histórico indisponível).
     fn warn(&self, _message: &str) {}
+    /// Aviso informativo (ex.: este agendador ficou ativo).
+    fn info(&self, _message: &str) {}
 }
 
 /// Não mostra nada.
@@ -183,14 +191,55 @@ pub struct BatchReport {
 }
 
 /// Uma trava por equipamento, compartilhada entre rodadas: duas rodadas
-/// nunca mexem no mesmo equipamento ao mesmo tempo.
+/// nunca mexem no mesmo equipamento ao mesmo tempo. A entrada de um
+/// equipamento só existe enquanto alguém usa ou espera a trava, então o
+/// mapa não cresce com o inventário.
 #[derive(Clone, Default)]
 pub struct DeviceLocks(Arc<Mutex<BTreeMap<String, Arc<tokio::sync::Mutex<()>>>>>);
 
+/// Trava de um equipamento; ao cair, libera e limpa a entrada se ninguém
+/// mais estiver esperando.
+struct DeviceGuard {
+    locks: DeviceLocks,
+    device: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for DeviceGuard {
+    fn drop(&mut self) {
+        self.guard.take();
+        let mut map = self.locks.0.lock().unwrap_or_else(|e| e.into_inner());
+        // Uma referência no mapa e esta: ninguém mais pegou a trava (pegar
+        // passa pelo mapa, que está travado aqui).
+        if Arc::strong_count(&self.lock) == 2 {
+            map.remove(&self.device);
+        }
+    }
+}
+
 impl DeviceLocks {
-    fn lock_for(&self, device: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.entry(device.to_owned()).or_default().clone()
+    async fn acquire(&self, device: &str) -> DeviceGuard {
+        let lock = {
+            let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            map.entry(device.to_owned()).or_default().clone()
+        };
+        let guard = lock.clone().lock_owned().await;
+        DeviceGuard {
+            locks: self.clone(),
+            device: device.to_owned(),
+            lock,
+            guard: Some(guard),
+        }
+    }
+
+    /// Quantos equipamentos têm trava em uso ou com alguém esperando.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -211,6 +260,12 @@ pub struct Job {
     /// Tempo máximo para conectar, em segundos.
     pub connect_timeout: u64,
     pub host_key: HostKeyPolicy,
+    /// Tempo máximo de cada equipamento (conexão e todos os blocos), em
+    /// segundos. `None` ou 0: sem limite total.
+    pub device_timeout: Option<u64>,
+    /// Variáveis secretas: o valor vai para o script, mas aparece como
+    /// `***` no histórico.
+    pub secret_vars: BTreeSet<String>,
     /// Id da rodada; vazio gera um.
     pub batch: String,
 }
@@ -229,7 +284,9 @@ impl Job {
             origin: Origin::manual(),
             timeout: 30,
             connect_timeout: 15,
-            host_key: host_key_policy(None),
+            host_key: host_key_policy(None, None),
+            device_timeout: None,
+            secret_vars: BTreeSet::new(),
             batch: String::new(),
         }
     }
@@ -241,12 +298,13 @@ pub fn new_batch_id() -> String {
 }
 
 /// Roda o job em todos os equipamentos, no máximo `max_parallel` por vez.
-/// Cada equipamento vira uma execução no histórico (com o `batch`).
+/// Cada equipamento roda numa tarefa própria (em paralelo de verdade, nos
+/// vários núcleos) e vira uma execução no histórico (com o `batch`).
 pub async fn run_job(
-    services: &Services,
+    services: Arc<Services>,
     mut job: Job,
-    locks: Option<&DeviceLocks>,
-    observer: &dyn Observer,
+    locks: Option<DeviceLocks>,
+    observer: Arc<dyn Observer>,
 ) -> Result<BatchReport> {
     let started_ms = time::now_ms();
     if job.batch.is_empty() {
@@ -263,25 +321,44 @@ pub async fn run_job(
     job.origin.batch = Some(job.batch.clone());
     observer.batch_started(&job.batch, &job.name, job.devices.len(), job.max_parallel);
     let devices = std::mem::take(&mut job.devices);
-    let ctx = DeviceCtx {
+    let ctx = Arc::new(DeviceCtx {
         services,
-        job: &job,
-        engine: &engine,
-        platforms: &platforms,
+        job,
+        engine,
+        platforms,
         locks,
-        observer,
-    };
-    let mut results = run_bounded(devices, job.max_parallel as usize, |name| ctx.run(name)).await;
+        observer: observer.clone(),
+    });
+    let slots = Arc::new(tokio::sync::Semaphore::new(
+        (ctx.job.max_parallel as usize).max(1),
+    ));
+    let mut tasks = tokio::task::JoinSet::new();
+    for name in devices {
+        let ctx = ctx.clone();
+        let slots = slots.clone();
+        tasks.spawn(async move {
+            // O semáforo nunca é fechado.
+            let _slot = slots.acquire_owned().await.ok();
+            ctx.run(name).await
+        });
+    }
+    let mut results = Vec::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok(result) => results.push(result),
+            Err(err) => observer.warn(&format!("tarefa de equipamento falhou: {err}")),
+        }
+    }
     results.sort_by(|a, b| a.device.cmp(&b.device));
     let duration_ms = u64::try_from(time::now_ms() - started_ms).unwrap_or(0);
     let total = results.len() as u32;
     let ok = results.iter().filter(|r| r.status == "ok").count() as u32;
     let report = BatchReport {
-        name: job.name.clone(),
-        batch: job.batch.clone(),
+        name: ctx.job.name.clone(),
+        batch: ctx.job.batch.clone(),
         started_at: time::rfc3339(started_ms),
         duration_ms,
-        max_parallel: job.max_parallel,
+        max_parallel: ctx.job.max_parallel,
         total,
         ok,
         failed: total - ok,
@@ -291,24 +368,25 @@ pub async fn run_job(
     Ok(report)
 }
 
-struct DeviceCtx<'a> {
-    services: &'a Services,
-    job: &'a Job,
-    engine: &'a Engine,
-    platforms: &'a BTreeSet<String>,
-    locks: Option<&'a DeviceLocks>,
-    observer: &'a dyn Observer,
+struct DeviceCtx {
+    services: Arc<Services>,
+    job: Job,
+    engine: Engine,
+    platforms: BTreeSet<String>,
+    locks: Option<DeviceLocks>,
+    observer: Arc<dyn Observer>,
 }
 
-impl DeviceCtx<'_> {
+impl DeviceCtx {
     /// Um equipamento. Qualquer erro vira resultado `failed`.
     async fn run(&self, name: String) -> DeviceResult {
-        let started = Instant::now();
-        let lock = self.locks.map(|l| l.lock_for(&name));
-        let _guard = match &lock {
-            Some(lock) => Some(lock.lock().await),
+        // A trava vem antes do relógio: a duração é a do trabalho, não a
+        // da espera por outra rodada no mesmo equipamento.
+        let _guard = match &self.locks {
+            Some(locks) => Some(locks.acquire(&name).await),
             None => None,
         };
+        let started = Instant::now();
         let finish = |status: &'static str, error: Option<String>, history_id: Option<String>| {
             let result = DeviceResult {
                 device: name.clone(),
@@ -320,7 +398,7 @@ impl DeviceCtx<'_> {
             self.observer.device_finished(&result);
             result
         };
-        let services = self.services;
+        let services = &*self.services;
         let resolved = match services.inventory.resolve(&services.vault, &name).await {
             Ok(r) => r,
             Err(err) => return finish("failed", Some(err.to_string()), None),
@@ -346,6 +424,7 @@ impl DeviceCtx<'_> {
             &input,
             self.job.origin.clone(),
         );
+        run.hide_vars(self.job.secret_vars.iter().map(String::as_str));
         if let Some(history) = &services.history
             && let Err(err) = history.begin(&run).await
         {
@@ -353,14 +432,32 @@ impl DeviceCtx<'_> {
                 .warn(&format!("[{name}] não consegui gravar no histórico: {err}"));
         }
         self.observer.device_started(&name);
-        let result = self
-            .engine
-            .run(&self.job.script, &input, |event| {
-                self.observer.event(&name, &event);
-                run.record(&event);
-            })
-            .await;
-        run.finish(&result);
+        let work = self.engine.run(&self.job.script, &input, |event| {
+            self.observer.event(&name, &event);
+            run.record(&event);
+        });
+        let limit = self.job.device_timeout.filter(|s| *s > 0);
+        let result = match limit {
+            Some(secs) => tokio::time::timeout(Duration::from_secs(secs), work)
+                .await
+                .ok(),
+            None => Some(work.await),
+        };
+        run.add_secrets(self.engine.secrets());
+        let result = match result {
+            Some(result) => {
+                run.finish(&result);
+                Ok(result)
+            }
+            None => {
+                let reason = format!(
+                    "passou do tempo máximo do equipamento ({} s)",
+                    limit.unwrap_or_default()
+                );
+                run.interrupt(&reason);
+                Err(reason)
+            }
+        };
         let history_id = match &services.history {
             Some(history) => match history.save(&run).await {
                 Ok(()) => Some(run.id.clone()),
@@ -373,13 +470,14 @@ impl DeviceCtx<'_> {
             None => None,
         };
         match result {
-            Ok(report) if report.all_ok() => finish("ok", None, history_id),
-            Ok(_) => finish(
+            Ok(Ok(report)) if report.all_ok() => finish("ok", None, history_id),
+            Ok(Ok(_)) => finish(
                 "failed",
                 Some("um ou mais blocos falharam".to_owned()),
                 history_id,
             ),
-            Err(err) => finish("failed", Some(err.to_string()), history_id),
+            Ok(Err(err)) => finish("failed", Some(run.mask_text(&err.to_string())), history_id),
+            Err(reason) => finish("failed", Some(reason), history_id),
         }
     }
 }
@@ -395,7 +493,11 @@ pub async fn schedule_job(services: &Services, schedule: &Schedule, origin: Orig
     job.origin = origin;
     job.timeout = schedule.timeout.unwrap_or(30);
     job.connect_timeout = schedule.connect_timeout.unwrap_or(15);
-    job.host_key = host_key_policy(schedule.host_key.as_deref());
+    job.host_key = host_key_policy(
+        schedule.host_key.as_deref(),
+        services.known_hosts.as_deref(),
+    );
+    job.device_timeout = schedule.device_timeout;
     Ok(job)
 }
 
@@ -410,15 +512,15 @@ pub fn schedule_origin(schedule: &Schedule) -> Origin {
 
 /// Roda o agendamento agora e guarda o resumo nele.
 pub async fn run_schedule(
-    services: &Services,
+    services: Arc<Services>,
     schedule: &Schedule,
     origin: Origin,
-    locks: Option<&DeviceLocks>,
-    observer: &dyn Observer,
+    locks: Option<DeviceLocks>,
+    observer: Arc<dyn Observer>,
 ) -> Result<BatchReport> {
-    let job = schedule_job(services, schedule, origin).await?;
-    let report = run_job(services, job, locks, observer).await?;
-    record_last_run(services, &report, observer).await;
+    let job = schedule_job(&services, schedule, origin).await?;
+    let report = run_job(services.clone(), job, locks, observer.clone()).await?;
+    record_last_run(&services, &report, &*observer).await;
     Ok(report)
 }
 
@@ -444,12 +546,27 @@ pub async fn record_last_run(services: &Services, report: &BatchReport, observer
     }
 }
 
+/// Identidade deste agendador na trava do banco.
+fn scheduler_owner() -> String {
+    let machine = Origin::manual().machine.unwrap_or_else(|| "?".to_owned());
+    format!(
+        "{machine}:{}:{}",
+        std::process::id(),
+        pongate_history::new_id(time::now_ms())
+    )
+}
+
 /// Dispara os agendamentos no horário até `shutdown` terminar (ou até
 /// `max_rounds` rodadas, para testes). Relê a lista a cada volta (no
 /// máximo a cada 30 s), então mudanças valem sem reiniciar. Um agendamento
 /// que ainda está rodando tem o disparo pulado; dois agendamentos nunca
 /// mexem no mesmo equipamento ao mesmo tempo. Ao parar, espera as rodadas
 /// em andamento.
+///
+/// Só um agendador por banco dispara (trava em `meta`, veja
+/// [`Schedules::lead`]); os outros ficam de reserva. Se o banco cair, os
+/// disparos do período não se perdem: na volta, cada agendamento atrasado
+/// dispara uma vez.
 pub async fn scheduler(
     services: Arc<Services>,
     observer: Arc<dyn Observer>,
@@ -461,18 +578,56 @@ pub async fn scheduler(
     let mut tasks = tokio::task::JoinSet::new();
     let mut rounds = 0u32;
     let mut last_check = Utc::now();
+    let owner = scheduler_owner();
+    let mut leading: Option<bool> = None;
     tokio::pin!(shutdown);
     loop {
-        let list = match services.schedules.list().await {
-            Ok(list) => list,
+        let checked = async {
+            let list = services.schedules.list().await?;
+            let lead = services.schedules.lead(&owner, time::now_ms()).await?;
+            Ok::<_, pongate_schedule::ScheduleError>((list, lead))
+        }
+        .await;
+        let (list, lead) = match checked {
+            Ok(checked) => checked,
             Err(err) => {
-                // Banco fora do ar: tenta de novo na próxima volta.
+                // Banco fora do ar: `last_check` fica onde estava, para os
+                // disparos deste intervalo saírem quando ele voltar.
                 observer.warn(&format!("não consegui ler os agendamentos: {err}"));
-                Vec::new()
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {}
+                    () = &mut shutdown => {
+                        while tasks.join_next().await.is_some() {}
+                        return Ok(());
+                    }
+                }
+                continue;
             }
         };
+        if leading != Some(lead) {
+            if lead {
+                observer.info("este agendador está ativo neste banco");
+            } else {
+                let holder = services
+                    .schedules
+                    .leader(time::now_ms())
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                observer.warn(&format!(
+                    "outro agendador já está ativo neste banco ({holder}); este fica de reserva"
+                ));
+            }
+            leading = Some(lead);
+        }
         let now = Utc::now();
-        for (name, at) in due(&list, last_check, now) {
+        let fire = if lead {
+            due(&list, last_check, now)
+        } else {
+            Vec::new()
+        };
+        for (name, at) in fire {
             let Some(schedule) = list.iter().find(|s| s.name == name).cloned() else {
                 continue;
             };
@@ -493,7 +648,7 @@ pub async fn scheduler(
             tasks.spawn(async move {
                 let origin = schedule_origin(&schedule);
                 if let Err(err) =
-                    run_schedule(&services, &schedule, origin, Some(&locks), &*observer).await
+                    run_schedule(services, &schedule, origin, Some(locks), observer.clone()).await
                 {
                     observer.warn(&err.to_string());
                 }
@@ -507,6 +662,7 @@ pub async fn scheduler(
         last_check = now;
         if max_rounds.is_some_and(|max| rounds >= max) {
             while tasks.join_next().await.is_some() {}
+            release(&services, &owner, &*observer).await;
             return Ok(());
         }
         let next = list
@@ -524,9 +680,17 @@ pub async fn scheduler(
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             () = &mut shutdown => {
                 while tasks.join_next().await.is_some() {}
+                release(&services, &owner, &*observer).await;
                 return Ok(());
             }
         }
+    }
+}
+
+/// Solta a trava do agendador para outro assumir na hora.
+async fn release(services: &Services, owner: &str, observer: &dyn Observer) {
+    if let Err(err) = services.schedules.release(owner).await {
+        observer.warn(&format!("não consegui soltar a trava do agendador: {err}"));
     }
 }
 

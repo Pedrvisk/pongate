@@ -457,8 +457,16 @@ fn check_source(source: &str) -> Result<usize, ParseProblem> {
 
 pub async fn list_scripts(State(state): State<AppState>, auth: Auth) -> JsonResult {
     auth.require(Scope::Read)?;
+    let dir = state.scripts_dir().clone();
+    // Leitura de pasta é bloqueante: fora das threads do runtime.
+    let out = tokio::task::spawn_blocking(move || list_script_files(&dir))
+        .await
+        .map_err(ApiError::internal)??;
+    Ok(Json(Value::Array(out)))
+}
+
+fn list_script_files(dir: &Path) -> ApiResult<Vec<Value>> {
     let mut out = Vec::new();
-    let dir = state.scripts_dir();
     if dir.is_dir() {
         let entries = std::fs::read_dir(dir).map_err(ApiError::internal)?;
         let mut files: Vec<(String, u64, Option<String>)> = entries
@@ -483,7 +491,7 @@ pub async fn list_scripts(State(state): State<AppState>, auth: Auth) -> JsonResu
             out.push(json!({ "name": name, "size": size, "modified": modified }));
         }
     }
-    Ok(Json(Value::Array(out)))
+    Ok(out)
 }
 
 pub async fn get_script(
@@ -493,8 +501,7 @@ pub async fn get_script(
 ) -> JsonResult {
     auth.require(Scope::Read)?;
     let (file, path) = script_file(&state, &name)?;
-    let source = std::fs::read_to_string(&path)
-        .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))?;
+    let source = read_script(&file, &path).await?;
     Ok(Json(json!({ "name": file, "source": source })))
 }
 
@@ -521,9 +528,13 @@ pub async fn put_script(
         )
             .into_response());
     }
-    let created = !path.exists();
-    std::fs::create_dir_all(state.scripts_dir()).map_err(ApiError::internal)?;
-    std::fs::write(&path, &body.source).map_err(ApiError::internal)?;
+    let created = !tokio::fs::try_exists(&path).await.unwrap_or(false);
+    tokio::fs::create_dir_all(state.scripts_dir())
+        .await
+        .map_err(ApiError::internal)?;
+    write_atomic(&path, body.source.as_bytes())
+        .await
+        .map_err(ApiError::internal)?;
     Ok(saved(created, json!({ "name": file })))
 }
 
@@ -552,9 +563,37 @@ pub async fn delete_script(
             ),
         ));
     }
-    std::fs::remove_file(&path)
+    tokio::fs::remove_file(&path)
+        .await
         .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lê um script da pasta (404 se não existir).
+async fn read_script(file: &str, path: &Path) -> ApiResult<String> {
+    tokio::fs::read_to_string(path)
+        .await
+        .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))
+}
+
+/// Grava num temporário da mesma pasta e renomeia: quem lê o script (o
+/// agendador, outra chamada) vê o antigo inteiro ou o novo inteiro, nunca
+/// um pedaço.
+async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", new_batch_id()));
+    if let Err(err) = tokio::fs::write(&tmp, data).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err);
+    }
+    if let Err(err) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err);
+    }
+    Ok(())
 }
 
 pub async fn validate_script(auth: Auth, Body(body): Body<SourceBody>) -> JsonResult {
@@ -589,6 +628,14 @@ pub struct RunRequest {
     connect_timeout: Option<u64>,
     #[serde(default)]
     host_key: Option<String>,
+    /// Variáveis secretas: vão para o script como as de `vars`, mas
+    /// aparecem como `***` no histórico.
+    #[serde(default)]
+    secret_vars: BTreeMap<String, Value>,
+    /// Tempo máximo de cada equipamento (conexão e todos os blocos), em
+    /// segundos.
+    #[serde(default)]
+    device_timeout: Option<u64>,
     /// `true` espera terminar e devolve o relatório; `false` (padrão)
     /// devolve 202 na hora e o andamento fica em `GET /runs/{batch}`.
     #[serde(default)]
@@ -630,10 +677,10 @@ async fn launch(
             error: None,
         });
     }
-    let observer = RunObserver {
+    let observer = std::sync::Arc::new(RunObserver {
         runs: runs.clone(),
         batch: batch.clone(),
-    };
+    });
     let current = runs.lock().unwrap_or_else(|e| e.into_inner()).get(&batch);
     let services = state.services_arc();
     let locks = state.locks();
@@ -641,10 +688,10 @@ async fn launch(
     // esperar (fecha a conexão), ela vai até o fim e fica no histórico, em
     // vez de ser cortada no meio de um bloco.
     let handle = state.tasks().spawn(async move {
-        let result = run_job(&services, job, Some(&locks), &observer).await;
+        let result = run_job(services.clone(), job, Some(locks), observer.clone()).await;
         match &result {
             Ok(report) if schedule => {
-                pongate_runner::record_last_run(&services, report, &observer).await;
+                pongate_runner::record_last_run(&services, report, &*observer).await;
             }
             Ok(_) => {}
             Err(err) => {
@@ -671,6 +718,36 @@ pub async fn create_run(
     Body(req): Body<RunRequest>,
 ) -> ApiResult<Response> {
     let caller = auth.require(Scope::Run)?.clone();
+    // Texto livre e "aceitar qualquer chave do host" pedem admin: com só
+    // `run`, a chave roda os scripts da pasta, que o admin revisou.
+    if req.source.is_some() {
+        auth.require(Scope::Admin).map_err(|_| {
+            ApiError::new(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "a chave `{}` tem escopo {}; `source` (script em texto) pede admin. \
+                     Use `script` com um arquivo da pasta de scripts",
+                    caller.name, caller.scope
+                ),
+            )
+        })?;
+    }
+    if req.host_key.as_deref() == Some("accept-any") {
+        auth.require(Scope::Admin).map_err(|_| {
+            ApiError::new(
+                StatusCode::FORBIDDEN,
+                format!(
+                    "a chave `{}` tem escopo {}; host_key accept-any pede admin",
+                    caller.name, caller.scope
+                ),
+            )
+        })?;
+    }
+    if let Some(name) = req.secret_vars.keys().find(|k| req.vars.contains_key(*k)) {
+        return Err(ApiError::bad_request(format!(
+            "`{name}` está em `vars` e em `secret_vars`; use um dos dois"
+        )));
+    }
     let (name, source, path) = match (&req.script, &req.source) {
         (Some(_), Some(_)) => {
             return Err(ApiError::bad_request(
@@ -679,8 +756,7 @@ pub async fn create_run(
         }
         (Some(script), None) => {
             let (file, path) = script_file(&state, script)?;
-            let source = std::fs::read_to_string(&path)
-                .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))?;
+            let source = read_script(&file, &path).await?;
             (file, source, Some(path.display().to_string()))
         }
         (None, Some(source)) => ("api".to_owned(), source.clone(), None),
@@ -744,12 +820,17 @@ pub async fn create_run(
     };
     let mut job = Job::new(&name, script, info);
     job.devices = devices.into_iter().collect();
-    job.vars = req.vars.into_iter().collect();
+    job.secret_vars = req.secret_vars.keys().cloned().collect();
+    job.vars = req.vars.into_iter().chain(req.secret_vars).collect();
     job.max_parallel = max_parallel;
     job.origin = api_origin(&caller);
     job.timeout = req.timeout.unwrap_or(30);
     job.connect_timeout = req.connect_timeout.unwrap_or(15);
-    job.host_key = host_key_policy(req.host_key.as_deref());
+    job.host_key = host_key_policy(
+        req.host_key.as_deref(),
+        state.services().known_hosts.as_deref(),
+    );
+    job.device_timeout = req.device_timeout;
     launch(&state, job, &caller.name, req.wait, false).await
 }
 
@@ -800,8 +881,7 @@ async fn prepare_schedule(state: &AppState, schedule: &mut Schedule) -> ApiResul
         ));
     }
     let (file, path) = script_file(state, &name)?;
-    let source = std::fs::read_to_string(&path)
-        .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))?;
+    let source = read_script(&file, &path).await?;
     parse_script(&file, &source)?;
     schedule.script = path.display().to_string();
     let inventory = &state.services().inventory;

@@ -21,7 +21,7 @@ pongate-script.workspace = true
 pongate-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 tokio-util.workspace = true
 tracing.workspace = true
 

@@ -234,3 +234,51 @@ async fn external_backends() {
         }
     }
 }
+
+/// Remover a credencial e cadastrar um equipamento que usa ela, ao mesmo
+/// tempo, nunca deixa o equipamento apontando para credencial apagada.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_remove_and_add_keep_references() {
+    let inv = std::sync::Arc::new(open("sqlite::memory:").await);
+    let vault = std::sync::Arc::new(Vault::new(&MasterKey::generate()));
+    for i in 0..30 {
+        inv.add_credential(&vault, &password("c", "u", "p"))
+            .await
+            .unwrap();
+        let mut entry = device(&format!("r{i}"), &[]);
+        entry.credential = Some("c".to_owned());
+        let (a, b) = (inv.clone(), inv.clone());
+        let add = tokio::spawn(async move { a.add_device(&entry).await });
+        let remove = tokio::spawn(async move { b.remove_credential("c").await });
+        let (added, removed) = (add.await.unwrap(), remove.await.unwrap());
+        // Um dos dois tem que perder.
+        assert!(added.is_ok() != removed.is_ok(), "{added:?} {removed:?}");
+        if added.is_ok() {
+            inv.remove_device(&format!("r{i}")).await.unwrap();
+            inv.remove_credential("c").await.unwrap();
+        }
+    }
+}
+
+/// Dois "cria ou substitui" do mesmo nome ao mesmo tempo não dão conflito.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_saves_do_not_conflict() {
+    let inv = std::sync::Arc::new(open("sqlite::memory:").await);
+    for i in 0..30 {
+        let name = format!("g{i}");
+        let tasks: Vec<_> = (0..4)
+            .map(|_| {
+                let inv = inv.clone();
+                let group = Group::new(&name);
+                tokio::spawn(async move { inv.save_group(&group).await })
+            })
+            .collect();
+        let mut created = 0;
+        for task in tasks {
+            if task.await.unwrap().unwrap() {
+                created += 1;
+            }
+        }
+        assert_eq!(created, 1);
+    }
+}

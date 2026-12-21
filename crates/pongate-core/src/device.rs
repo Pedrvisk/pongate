@@ -113,6 +113,35 @@ pub enum CredentialKind {
     },
 }
 
+impl CredentialKind {
+    /// Os segredos curtos (senhas, enable, community, passphrase), para
+    /// quem precisa escondê-los de um texto (ex.: o histórico mascara a
+    /// community que aparece num `show running-config`). A chave privada
+    /// fica de fora: ela não aparece em saída de equipamento.
+    pub fn secret_values(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        match self {
+            CredentialKind::Password {
+                password, enable, ..
+            } => {
+                out.push(password.expose());
+                out.extend(enable.as_ref().map(Secret::expose));
+            }
+            CredentialKind::Key { passphrase, .. } => {
+                out.extend(passphrase.as_ref().map(Secret::expose));
+            }
+            CredentialKind::SnmpCommunity { community } => out.push(community.expose()),
+            CredentialKind::SnmpV3 { auth, privacy, .. } => {
+                for a in [auth, privacy].into_iter().flatten() {
+                    out.push(a.password.expose());
+                }
+            }
+        }
+        out.retain(|s| !s.is_empty());
+        out
+    }
+}
+
 /// Algoritmo e senha de autenticação ou privacidade do SNMP v3.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnmpV3Auth {

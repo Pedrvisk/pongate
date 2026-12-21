@@ -189,6 +189,66 @@ pub trait Store: Send + Sync {
     async fn delete_runs_before(&self, before: i64) -> Result<u64>;
 }
 
+/// Uma conexão compartilhada: inventário, histórico, agendamentos e chaves
+/// podem usar o mesmo pool (`Box::new(shared.clone())`), em vez de abrir
+/// um por componente.
+#[async_trait]
+impl Store for std::sync::Arc<dyn Store> {
+    fn backend(&self) -> &'static str {
+        (**self).backend()
+    }
+
+    async fn get(&self, collection: Collection, name: &str) -> Result<Option<Record>> {
+        (**self).get(collection, name).await
+    }
+
+    async fn list(&self, collection: Collection) -> Result<Vec<Record>> {
+        (**self).list(collection).await
+    }
+
+    async fn insert(&self, collection: Collection, record: &Record) -> Result<()> {
+        (**self).insert(collection, record).await
+    }
+
+    async fn update(&self, collection: Collection, record: &Record) -> Result<bool> {
+        (**self).update(collection, record).await
+    }
+
+    async fn delete(&self, collection: Collection, name: &str) -> Result<bool> {
+        (**self).delete(collection, name).await
+    }
+
+    async fn insert_run(&self, run: &RunRow) -> Result<()> {
+        (**self).insert_run(run).await
+    }
+
+    async fn update_run(&self, run: &RunRow) -> Result<bool> {
+        (**self).update_run(run).await
+    }
+
+    async fn get_run(&self, id: &str) -> Result<Option<RunRow>> {
+        (**self).get_run(id).await
+    }
+
+    async fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunRow>> {
+        (**self).list_runs(filter).await
+    }
+
+    async fn count_runs(&self, filter: &RunFilter) -> Result<u64> {
+        (**self).count_runs(filter).await
+    }
+
+    async fn delete_runs_before(&self, before: i64) -> Result<u64> {
+        (**self).delete_runs_before(before).await
+    }
+}
+
+/// Abre o banco uma vez para vários componentes (veja o `impl Store for
+/// Arc<dyn Store>`).
+pub async fn connect_shared(url: &str) -> Result<std::sync::Arc<dyn Store>> {
+    Ok(std::sync::Arc::from(connect(url).await?))
+}
+
 /// Bancos compilados neste binário.
 pub fn backends() -> Vec<&'static str> {
     let mut out = Vec::new();

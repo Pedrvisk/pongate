@@ -268,6 +268,46 @@ async fn sqlite_file_persists() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn sqlite_file_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("novo.db");
+    let url = path.to_string_lossy().into_owned();
+    drop(pongate_store::connect(&url).await.unwrap());
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+
+    // Banco antigo aberto para todos é fechado.
+    let old = dir.path().join("antigo.db");
+    std::fs::write(&old, b"").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(
+        pongate_store::connect(&old.to_string_lossy())
+            .await
+            .unwrap(),
+    );
+    let mode = std::fs::metadata(&old).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+}
+
+#[tokio::test]
+async fn shared_connection() {
+    let shared = pongate_store::connect_shared("sqlite::memory:")
+        .await
+        .unwrap();
+    let a: Box<dyn Store> = Box::new(shared.clone());
+    let b: Box<dyn Store> = Box::new(shared);
+    a.insert(
+        Collection::Devices,
+        &pongate_store::Record::new("r1", serde_json::json!({})),
+    )
+    .await
+    .unwrap();
+    assert!(b.get(Collection::Devices, "r1").await.unwrap().is_some());
+}
+
 #[tokio::test]
 async fn postgres() {
     if let Some(store) = external("PONGATE_TEST_POSTGRES").await {

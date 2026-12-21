@@ -18,6 +18,11 @@ pub const KEY_PREFIX: &str = "pgk_";
 /// Intervalo mínimo entre duas gravações de "último uso" da mesma chave.
 const LAST_USED_EVERY_MS: i64 = 60_000;
 
+/// Intervalo mínimo entre duas releituras da lista de chaves quando
+/// aparece um prefixo desconhecido. Segura quem manda chaves falsas sem
+/// atrasar muito uma chave criada por outro processo (a CLI).
+const INDEX_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Registro em `meta` com o último uso de uma chave. Fica fora do registro
 /// da chave para a conferência nunca regravar a chave (e desfazer uma
 /// revogação feita ao mesmo tempo).
@@ -206,6 +211,14 @@ pub struct ApiKeys {
     /// Última gravação de uso por chave, para gravar no máximo uma vez
     /// por minuto.
     recorded: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    /// Prefixo → nome da chave, para conferir lendo um registro só.
+    index: std::sync::Mutex<KeyIndex>,
+}
+
+#[derive(Default)]
+struct KeyIndex {
+    by_prefix: std::collections::HashMap<String, String>,
+    loaded_at: Option<std::time::Instant>,
 }
 
 impl ApiKeys {
@@ -213,6 +226,7 @@ impl ApiKeys {
         Self {
             store,
             recorded: std::sync::Mutex::default(),
+            index: std::sync::Mutex::default(),
         }
     }
 
@@ -308,7 +322,12 @@ impl ApiKeys {
             .insert(Collection::ApiKeys, &Record::new(name, data))
             .await
         {
-            Ok(()) => Ok((key, secret)),
+            Ok(()) => {
+                self.index_lock()
+                    .by_prefix
+                    .insert(key.prefix.clone(), key.name.clone());
+                Ok((key, secret))
+            }
             Err(StoreError::Duplicate { .. }) => Err(AuthError::AlreadyExists(name.to_owned())),
             Err(e) => Err(e.into()),
         }
@@ -361,6 +380,7 @@ impl ApiKeys {
     /// Apaga o registro.
     pub async fn delete(&self, name: &str) -> Result<()> {
         if self.store.delete(Collection::ApiKeys, name).await? {
+            self.index_lock().by_prefix.retain(|_, n| n != name);
             self.store
                 .delete(Collection::Meta, &last_used_name(name))
                 .await?;
@@ -384,36 +404,74 @@ impl ApiKeys {
         };
         let digest = hash(presented);
         let now = time::now_ms();
-        for record in self.store.list(Collection::ApiKeys).await? {
-            let Ok(stored) = serde_json::from_value::<Stored>(record.data) else {
-                continue;
-            };
-            if stored.key.prefix != prefix || !same(&stored.hash, &digest) {
-                continue;
+        let Some(name) = self.name_for(&prefix).await? else {
+            return Ok(None);
+        };
+        // Sempre o registro atual: revogação vale no pedido seguinte.
+        let stored = match self.read(&name).await {
+            Ok(stored) => stored,
+            Err(AuthError::NotFound(_) | AuthError::Corrupt(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if stored.key.prefix != prefix || !same(&stored.hash, &digest) {
+            return Ok(None);
+        }
+        if stored.key.status(now) != "active" {
+            return Ok(None);
+        }
+        let caller = Caller {
+            name: stored.key.name.clone(),
+            scope: stored.key.scope,
+        };
+        let due = {
+            let mut recorded = self.recorded.lock().unwrap_or_else(|e| e.into_inner());
+            let due = recorded
+                .get(&caller.name)
+                .is_none_or(|t| now - t >= LAST_USED_EVERY_MS);
+            if due {
+                recorded.insert(caller.name.clone(), now);
             }
-            if stored.key.status(now) != "active" {
+            due
+        };
+        // Só o registro de uso é gravado; falha aqui não barra a chamada.
+        if due && let Err(err) = self.record_use(&caller.name, now).await {
+            tracing::warn!(key = %caller.name, "não consegui gravar o último uso: {err}");
+        }
+        Ok(Some(caller))
+    }
+
+    fn index_lock(&self) -> std::sync::MutexGuard<'_, KeyIndex> {
+        self.index.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Nome da chave com este prefixo. Prefixo desconhecido relê a lista,
+    /// no máximo uma vez a cada [`INDEX_REFRESH`].
+    async fn name_for(&self, prefix: &str) -> Result<Option<String>> {
+        {
+            let index = self.index_lock();
+            if let Some(name) = index.by_prefix.get(prefix) {
+                return Ok(Some(name.clone()));
+            }
+            if index
+                .loaded_at
+                .is_some_and(|at| at.elapsed() < INDEX_REFRESH)
+            {
                 return Ok(None);
             }
-            let caller = Caller {
-                name: stored.key.name.clone(),
-                scope: stored.key.scope,
-            };
-            let due = {
-                let mut recorded = self.recorded.lock().unwrap_or_else(|e| e.into_inner());
-                let due = recorded
-                    .get(&caller.name)
-                    .is_none_or(|t| now - t >= LAST_USED_EVERY_MS);
-                if due {
-                    recorded.insert(caller.name.clone(), now);
-                }
-                due
-            };
-            // Só o registro de uso é gravado; falha aqui não barra a chamada.
-            if due && let Err(err) = self.record_use(&caller.name, now).await {
-                tracing::warn!(key = %caller.name, "não consegui gravar o último uso: {err}");
-            }
-            return Ok(Some(caller));
         }
-        Ok(None)
+        let mut by_prefix = std::collections::HashMap::new();
+        for record in self.store.list(Collection::ApiKeys).await? {
+            if let Some(p) = record
+                .data
+                .get("prefix")
+                .and_then(serde_json::Value::as_str)
+            {
+                by_prefix.insert(p.to_owned(), record.name);
+            }
+        }
+        let mut index = self.index_lock();
+        index.by_prefix = by_prefix;
+        index.loaded_at = Some(std::time::Instant::now());
+        Ok(index.by_prefix.get(prefix).cloned())
     }
 }

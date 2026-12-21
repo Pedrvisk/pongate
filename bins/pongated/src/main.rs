@@ -42,6 +42,11 @@ struct Args {
     #[arg(long, value_name = "DIR")]
     drivers_dir: Option<PathBuf>,
 
+    /// known_hosts usado nas conexões SSH/NETCONF das rodadas. Padrão: o
+    /// ~/.ssh/known_hosts do usuário do serviço
+    #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+    known_hosts: Option<PathBuf>,
+
     /// Só a API, sem disparar agendamentos (para quando outro processo
     /// roda o agendador)
     #[arg(long)]
@@ -83,6 +88,10 @@ impl Observer for LogObserver {
     fn warn(&self, message: &str) {
         tracing::warn!("{message}");
     }
+
+    fn info(&self, message: &str) {
+        tracing::info!("{message}");
+    }
 }
 
 fn master_key(args: &Args) -> anyhow::Result<MasterKey> {
@@ -112,13 +121,18 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     };
     let redacted = pongate_store::redact_url(&url);
     let open_error = || format!("não consegui abrir o banco {redacted}");
-    let inventory = Inventory::connect(&url).await.with_context(open_error)?;
+    // Uma conexão (um pool) para inventário, histórico, agendamentos e
+    // chaves.
+    let store = pongate_store::connect_shared(&url)
+        .await
+        .with_context(open_error)?;
+    let inventory = Inventory::from_store(Box::new(store.clone()));
     let vault = Vault::new(&master_key(&args)?);
     inventory
         .verify_key(&vault)
         .await
         .context("a chave mestra não confere com o cofre deste banco")?;
-    let history = History::connect(&url).await.with_context(open_error)?;
+    let history = History::new(Box::new(store.clone()));
     // Execuções da API desta máquina que ficaram abertas (o processo caiu
     // ou foi morto) são fechadas como interrompidas.
     let machine = pongate_history::Origin::manual().machine;
@@ -134,8 +148,8 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         Ok(n) => tracing::warn!("{n} execução(ões) da API interrompida(s) na última parada"),
         Err(err) => tracing::warn!("não consegui conferir execuções abertas: {err}"),
     }
-    let schedules = Schedules::connect(&url).await.with_context(open_error)?;
-    let keys = ApiKeys::connect(&url).await.with_context(open_error)?;
+    let schedules = Schedules::new(Box::new(store.clone()));
+    let keys = ApiKeys::new(Box::new(store));
     let scripts_dir = match args.scripts_dir {
         Some(dir) => dir,
         None => config::default_scripts_dir()
@@ -149,6 +163,7 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         history: Some(history),
         schedules,
         drivers_dir: args.drivers_dir,
+        known_hosts: args.known_hosts,
     });
     let locks = DeviceLocks::default();
     let state = AppState::new(services.clone(), keys, scripts_dir.clone(), locks.clone());

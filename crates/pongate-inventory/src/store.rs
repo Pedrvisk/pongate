@@ -32,6 +32,11 @@ const KIND: &str = "tipo de dispositivo";
 /// conferidas aqui, não no banco, para funcionar igual em todos eles.
 pub struct Inventory {
     store: Box<dyn Store>,
+    /// Alterações uma de cada vez: conferir referências e gravar viram um
+    /// passo só para quem usa o mesmo `Inventory` (a API, o `pongated`).
+    /// Sem isso, um `remove_credential` e um `add_device` simultâneos
+    /// podiam deixar um equipamento apontando para uma credencial apagada.
+    writes: tokio::sync::Mutex<()>,
 }
 
 fn credential_aad(name: &str) -> Vec<u8> {
@@ -75,7 +80,10 @@ impl Inventory {
     }
 
     pub fn from_store(store: Box<dyn Store>) -> Self {
-        Self { store }
+        Self {
+            store,
+            writes: tokio::sync::Mutex::new(()),
+        }
     }
 
     /// Nome do banco em uso.
@@ -125,6 +133,13 @@ impl Inventory {
         }
         match self.store.insert(collection, &record).await {
             Ok(()) => Ok(true),
+            // Outro processo criou entre o update e o insert: num "cria ou
+            // substitui" isso é substituir, não conflito.
+            Err(StoreError::Duplicate { .. })
+                if !create_only && self.store.update(collection, &record).await? =>
+            {
+                Ok(false)
+            }
             Err(StoreError::Duplicate { name, .. }) => {
                 Err(InventoryError::AlreadyExists { kind, name })
             }
@@ -224,6 +239,7 @@ impl Inventory {
 
     /// Cadastra um equipamento novo.
     pub async fn add_device(&self, entry: &DeviceEntry) -> Result<()> {
+        let _write = self.writes.lock().await;
         self.check_device(entry, &BTreeSet::new()).await?;
         let record = encode(&entry.device.name, entry)?;
         self.write(Collection::Devices, DEVICE, record, true)
@@ -233,6 +249,7 @@ impl Inventory {
 
     /// Cria ou substitui um equipamento. Devolve `true` quando criou.
     pub async fn save_device(&self, entry: &DeviceEntry) -> Result<bool> {
+        let _write = self.writes.lock().await;
         self.check_device(entry, &BTreeSet::new()).await?;
         let record = encode(&entry.device.name, entry)?;
         self.write(Collection::Devices, DEVICE, record, false).await
@@ -248,6 +265,7 @@ impl Inventory {
     }
 
     pub async fn remove_device(&self, name: &str) -> Result<()> {
+        let _write = self.writes.lock().await;
         self.remove(Collection::Devices, DEVICE, name).await
     }
 
@@ -268,6 +286,7 @@ impl Inventory {
     }
 
     pub async fn add_group(&self, group: &Group) -> Result<()> {
+        let _write = self.writes.lock().await;
         self.check_group(group).await?;
         let record = encode(&group.name, group)?;
         self.write(Collection::Groups, GROUP, record, true).await?;
@@ -276,6 +295,7 @@ impl Inventory {
 
     /// Cria ou substitui um grupo. Devolve `true` quando criou.
     pub async fn save_group(&self, group: &Group) -> Result<bool> {
+        let _write = self.writes.lock().await;
         self.check_group(group).await?;
         let record = encode(&group.name, group)?;
         self.write(Collection::Groups, GROUP, record, false).await
@@ -291,6 +311,7 @@ impl Inventory {
 
     /// Remove um grupo que nenhum equipamento usa.
     pub async fn remove_group(&self, name: &str) -> Result<()> {
+        let _write = self.writes.lock().await;
         let members: Vec<String> = self
             .devices()
             .await?
@@ -383,6 +404,7 @@ impl Inventory {
 
     /// Cria um tipo personalizado.
     pub async fn add_kind(&self, kind: &DeviceKind) -> Result<()> {
+        let _write = self.writes.lock().await;
         self.check_custom_kind(kind)?;
         self.write(
             Collection::DeviceKinds,
@@ -396,6 +418,7 @@ impl Inventory {
 
     /// Cria ou altera um tipo personalizado. Devolve `true` quando criou.
     pub async fn save_kind(&self, kind: &DeviceKind) -> Result<bool> {
+        let _write = self.writes.lock().await;
         self.check_custom_kind(kind)?;
         self.write(
             Collection::DeviceKinds,
@@ -428,6 +451,7 @@ impl Inventory {
 
     /// Remove um tipo personalizado que ninguém usa.
     pub async fn remove_kind(&self, name: &str) -> Result<()> {
+        let _write = self.writes.lock().await;
         if let Some(fixed) = self.fixed_kind(name) {
             return Err(InventoryError::ReadOnlyKind {
                 name: name.to_owned(),
@@ -503,12 +527,14 @@ impl Inventory {
 
     /// Guarda uma credencial nova, cifrada.
     pub async fn add_credential(&self, vault: &Vault, credential: &Credential) -> Result<()> {
+        let _write = self.writes.lock().await;
         self.write_credential(vault, credential, true).await?;
         Ok(())
     }
 
     /// Cria ou substitui (ex.: troca de senha). Devolve `true` quando criou.
     pub async fn save_credential(&self, vault: &Vault, credential: &Credential) -> Result<bool> {
+        let _write = self.writes.lock().await;
         self.write_credential(vault, credential, false).await
     }
 
@@ -559,6 +585,7 @@ impl Inventory {
 
     /// Remove uma credencial que nenhum equipamento ou grupo usa.
     pub async fn remove_credential(&self, name: &str) -> Result<()> {
+        let _write = self.writes.lock().await;
         let mut users: Vec<String> = self
             .devices()
             .await?
@@ -685,6 +712,7 @@ impl Inventory {
     /// conferido antes da primeira gravação; as credenciais citadas já
     /// precisam existir no cofre.
     pub async fn import(&self, file: &InventoryFile) -> Result<ImportSummary> {
+        let _write = self.writes.lock().await;
         let mut file_kinds = BTreeSet::new();
         for kind in &file.kinds {
             self.check_custom_kind(kind)?;
