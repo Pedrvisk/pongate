@@ -14,6 +14,7 @@
 mod manifest;
 mod registry;
 mod runtime;
+mod sql;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -115,6 +116,8 @@ pub struct LoadedSummary {
     pub net: Vec<String>,
     /// Nomes dos segredos liberados (nunca os valores).
     pub secrets: Vec<String>,
+    /// Bancos liberados para a função `sql`.
+    pub db: Vec<String>,
 }
 
 /// Adapters ligados, compilados e prontos para usar.
@@ -233,6 +236,7 @@ impl Adapters {
                 version: a.version.clone(),
                 tags: a.tags.clone(),
                 net: a.net().to_vec(),
+                db: a.db.clone(),
                 secrets: a.granted_secrets().to_vec(),
             })
             .collect()
@@ -266,8 +270,20 @@ impl Adapters {
 
     /// Entrega o valor de um segredo liberado ao adapter.
     pub fn set_secret(&self, adapter: &str, name: &str, value: String) {
+        self.set_credential(adapter, name, None, value);
+    }
+
+    /// Entrega usuário e senha de um segredo liberado (a função `sql` usa
+    /// os dois; o adapter só vê a senha, por `secret()`).
+    pub fn set_credential(
+        &self,
+        adapter: &str,
+        name: &str,
+        username: Option<String>,
+        password: String,
+    ) {
         if let Some(a) = self.loaded.iter().find(|a| a.name == adapter) {
-            a.set_secret(name, value);
+            a.set_secret(name, username, password);
         }
     }
 

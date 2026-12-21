@@ -98,6 +98,11 @@ jobs:
       - name: Testes do store, do inventário e do histórico nos quatro bancos
         run: cargo test -p pongate-store -p pongate-inventory -p pongate-history --all-features
 
+      - name: Adapter MySQL contra o banco de verdade
+        run: |
+          cargo test -p pongate-adapter-host --test mysql
+          cargo test -p pongate --test mysql
+
   coverage:
     name: Cobertura
     runs-on: ubuntu-latest
@@ -223,7 +228,7 @@ jobs:
 
       - name: Testes dos adapters
         run: |
-          for dir in adapters/datacom adapters/examples/texto; do
+          for dir in adapters/datacom adapters/mysql adapters/examples/texto; do
             (cd "$dir" && cargo test --locked && cargo build --release --locked --target wasm32-wasip2)
           done
 

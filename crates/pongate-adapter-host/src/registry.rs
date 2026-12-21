@@ -20,9 +20,13 @@ const STATE_FILE: &str = "state.toml";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     pub enabled: bool,
-    /// Permissões que o admin liberou na instalação.
+    /// Permissões que o admin liberou na instalação (as do manifesto).
     #[serde(default)]
     pub granted: Permissions,
+    /// Permissões a mais liberadas depois (`pongate adapter allow`), como
+    /// o banco que um adapter de SQL pode acessar. Ficam numa atualização.
+    #[serde(default)]
+    pub allowed: Permissions,
     #[serde(default)]
     pub config: BTreeMap<String, String>,
 }
@@ -52,6 +56,11 @@ impl Installed {
             .iter()
             .map(|d| self.dir.join("drivers").join(format!("{d}.toml")))
             .collect()
+    }
+
+    /// O que o adapter pode usar: o do manifesto mais o liberado depois.
+    pub fn permissions(&self) -> Permissions {
+        self.state.granted.union(&self.state.allowed)
     }
 
     /// Configuração com os padrões do manifesto.
@@ -245,6 +254,27 @@ impl Registry {
     pub fn set_enabled(&self, name: &str, enabled: bool) -> Result<Installed, AdapterError> {
         let mut installed = self.get(name)?;
         installed.state.enabled = enabled;
+        write_state(&installed.dir, &installed.state)?;
+        Ok(installed)
+    }
+
+    /// Libera permissões a mais (rede, banco, segredos) para um adapter.
+    pub fn allow(&self, name: &str, extra: &Permissions) -> Result<Installed, AdapterError> {
+        extra.validate()?;
+        let mut installed = self.get(name)?;
+        installed.state.allowed = installed.state.allowed.union(extra);
+        write_state(&installed.dir, &installed.state)?;
+        Ok(installed)
+    }
+
+    /// Tira permissões liberadas com [`Registry::allow`] (as do manifesto
+    /// só saem desligando ou removendo o adapter).
+    pub fn deny(&self, name: &str, remove: &Permissions) -> Result<Installed, AdapterError> {
+        let mut installed = self.get(name)?;
+        let allowed = &mut installed.state.allowed;
+        allowed.net.retain(|r| !remove.net.contains(r));
+        allowed.db.retain(|r| !remove.db.contains(r));
+        allowed.secrets.retain(|r| !remove.secrets.contains(r));
         write_state(&installed.dir, &installed.state)?;
         Ok(installed)
     }

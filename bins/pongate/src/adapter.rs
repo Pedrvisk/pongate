@@ -7,7 +7,9 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::Subcommand;
-use pongate_runner::pongate_adapter_host::{self as host, Installed, Limits, Manifest, Registry};
+use pongate_runner::pongate_adapter_host::{
+    self as host, Installed, Limits, Manifest, Permissions, Registry,
+};
 use serde_json::json;
 
 use crate::catalog;
@@ -57,6 +59,19 @@ pub enum AdapterCommand {
         /// Pares CHAVE=VALOR
         values: Vec<String>,
     },
+    /// Libera rede, banco ou segredo a mais para um adapter (ex.: o banco
+    /// que o adapter mysql pode acessar)
+    Allow {
+        name: String,
+        #[command(flatten)]
+        perms: PermArgs,
+    },
+    /// Tira o que foi liberado com `allow`
+    Deny {
+        name: String,
+        #[command(flatten)]
+        perms: PermArgs,
+    },
     /// Remove um adapter
     Remove {
         name: String,
@@ -64,6 +79,33 @@ pub enum AdapterCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+}
+
+#[derive(clap::Args)]
+pub struct PermArgs {
+    /// Banco `host:porta` (pode repetir; aceita *.dominio:porta e host:*)
+    #[arg(long = "db", value_name = "HOST:PORTA")]
+    db: Vec<String>,
+    /// Destino HTTP(S) `host:porta` (pode repetir)
+    #[arg(long = "net", value_name = "HOST:PORTA")]
+    net: Vec<String>,
+    /// Credencial do cofre que o adapter pode usar, pelo nome (pode repetir)
+    #[arg(long = "secret", value_name = "CREDENCIAL")]
+    secret: Vec<String>,
+}
+
+impl PermArgs {
+    fn permissions(self) -> anyhow::Result<Permissions> {
+        let perms = Permissions {
+            net: self.net,
+            secrets: self.secret,
+            db: self.db,
+        };
+        if perms.is_empty() {
+            bail!("informe --db, --net ou --secret");
+        }
+        Ok(perms)
+    }
 }
 
 fn info_json(adapter: &Installed) -> serde_json::Value {
@@ -76,10 +118,7 @@ fn info_json(adapter: &Installed) -> serde_json::Value {
         "pongate": m.adapter.pongate,
         "tags": m.provides.tags,
         "drivers": m.provides.drivers,
-        "permissions": {
-            "net": adapter.state.granted.net,
-            "secrets": adapter.state.granted.secrets,
-        },
+        "permissions": adapter.permissions(),
         "config": adapter.effective_config(),
         "missing_config": adapter.missing_config(),
     })
@@ -104,6 +143,9 @@ fn print_request(manifest: &Manifest) {
     println!("drivers:   {}", list_or_none(&manifest.provides.drivers));
     println!("rede:      {}", list_or_none(&manifest.permissions.net));
     println!("segredos:  {}", list_or_none(&manifest.permissions.secrets));
+    if !manifest.permissions.db.is_empty() {
+        println!("bancos:    {}", list_or_none(&manifest.permissions.db));
+    }
 }
 
 fn print_installed(adapter: &Installed) {
@@ -116,6 +158,13 @@ fn print_installed(adapter: &Installed) {
             "desligado"
         }
     );
+    let allowed = &adapter.state.allowed;
+    if !allowed.is_empty() {
+        println!("liberado depois (pongate adapter allow):");
+        println!("  rede:     {}", list_or_none(&allowed.net));
+        println!("  bancos:   {}", list_or_none(&allowed.db));
+        println!("  segredos: {}", list_or_none(&allowed.secrets));
+    }
     println!("pasta:     {}", adapter.dir.display());
     let config = adapter.effective_config();
     if !adapter.manifest.config.is_empty() {
@@ -232,6 +281,28 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             eprintln!("configuração do adapter {name} atualizada");
             Ok(ExitCode::SUCCESS)
         }
+        AdapterCommand::Allow { name, perms } => {
+            let installed = registry.allow(&name, &perms.permissions()?)?;
+            let p = installed.permissions();
+            eprintln!(
+                "adapter {name}: rede {}; bancos {}; segredos {}",
+                list_or_none(&p.net),
+                list_or_none(&p.db),
+                list_or_none(&p.secrets)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        AdapterCommand::Deny { name, perms } => {
+            let installed = registry.deny(&name, &perms.permissions()?)?;
+            let p = installed.permissions();
+            eprintln!(
+                "adapter {name}: rede {}; bancos {}; segredos {}",
+                list_or_none(&p.net),
+                list_or_none(&p.db),
+                list_or_none(&p.secrets)
+            );
+            Ok(ExitCode::SUCCESS)
+        }
         AdapterCommand::Remove { name, yes } => {
             registry.get(&name)?;
             if !yes {
@@ -268,10 +339,7 @@ fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
                     "pongate": m.adapter.pongate,
                     "tags": m.provides.tags,
                     "drivers": m.provides.drivers,
-                    "permissions": {
-                        "net": m.permissions.net,
-                        "secrets": m.permissions.secrets,
-                    },
+                    "permissions": m.permissions,
                     "installed": installed.as_ref().map(|i| i.manifest.adapter.version.clone()),
                 })
             })
@@ -304,8 +372,7 @@ fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::
         state: Default::default(),
     };
     host::verify(&candidate, Limits::default())?;
-    let asks_access =
-        !manifest.permissions.net.is_empty() || !manifest.permissions.secrets.is_empty();
+    let asks_access = !manifest.permissions.is_empty();
     if asks_access && !yes {
         if !std::io::stdin().is_terminal() {
             bail!("o adapter pede rede ou segredos; confirme com --yes fora de um terminal");
@@ -331,7 +398,7 @@ fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::
             missing[0]
         );
     }
-    for secret in &installed.state.granted.secrets {
+    for secret in &installed.permissions().secrets {
         eprintln!(
             "o segredo `{secret}` vem da credencial de mesmo nome no cofre (pongate credential add {secret} ...)"
         );

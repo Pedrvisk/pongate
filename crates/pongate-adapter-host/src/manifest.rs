@@ -92,11 +92,52 @@ pub struct Permissions {
     /// Credenciais do cofre que o adapter pode ler pelo nome.
     #[serde(default)]
     pub secrets: Vec<String>,
+    /// Bancos de dados liberados para a função `sql` do host, no mesmo
+    /// formato de `net` (`10.0.0.5:3306`, `*.db.local:3306`).
+    #[serde(default)]
+    pub db: Vec<String>,
 }
 
 impl Permissions {
     pub fn is_empty(&self) -> bool {
-        self.net.is_empty() && self.secrets.is_empty()
+        self.net.is_empty() && self.secrets.is_empty() && self.db.is_empty()
+    }
+
+    /// Junta as duas listas sem repetir.
+    pub fn union(&self, other: &Permissions) -> Permissions {
+        let join = |a: &[String], b: &[String]| {
+            let mut out = a.to_vec();
+            for item in b {
+                if !out.contains(item) {
+                    out.push(item.clone());
+                }
+            }
+            out
+        };
+        Permissions {
+            net: join(&self.net, &other.net),
+            secrets: join(&self.secrets, &other.secrets),
+            db: join(&self.db, &other.db),
+        }
+    }
+
+    /// Confere as regras (`host:porta`) e os nomes.
+    pub fn validate(&self) -> Result<(), AdapterError> {
+        for (kind, rules) in [("rede", &self.net), ("banco", &self.db)] {
+            for rule in rules {
+                if !valid_net_rule(rule) {
+                    return Err(AdapterError::Manifest(format!(
+                        "permissão de {kind} `{rule}` inválida (use host:porta, *.dominio:porta ou host:*)"
+                    )));
+                }
+            }
+        }
+        for name in &self.secrets {
+            if name.trim().is_empty() {
+                return Err(AdapterError::Manifest("nome de segredo vazio".into()));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -231,18 +272,7 @@ impl Manifest {
                 return bad(format!("driver `{driver}` inválido"));
             }
         }
-        for rule in &self.permissions.net {
-            if !valid_net_rule(rule) {
-                return bad(format!(
-                    "permissão de rede `{rule}` inválida (use host:porta, *.dominio:porta ou host:*)"
-                ));
-            }
-        }
-        for name in &self.permissions.secrets {
-            if name.trim().is_empty() {
-                return bad("nome de segredo vazio".into());
-            }
-        }
+        self.permissions.validate()?;
         for (key, field) in &self.config {
             if let Some(default) = &field.default
                 && !field.kind.check(default)

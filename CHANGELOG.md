@@ -5,6 +5,32 @@ crates do workspace.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-21
+
+### Adicionado
+
+- Adapter oficial `mysql` no catálogo: a tag `<mysql>` consulta e grava em
+  MySQL/MariaDB a partir do script, com parâmetros `p1`, `p2`... (ou
+  `params` em JSON), `limit`, `timeout` e resultado em JSON (`rows`,
+  `first`, `count`, `affected`, `last_insert_id`).
+- Função `sql` do host para adapters (`query` e `execute`), só para os
+  bancos de `permissions.db` do manifesto; usuário e senha vêm de uma
+  credencial liberada do cofre, do atributo ou da URL. Limites de 100000
+  linhas, 16 MiB e 30 s por chamada.
+- `pongate adapter allow|deny <nome> --db --net --secret`: o admin libera
+  bancos, destinos HTTP e credenciais depois de instalar (ficam no
+  `state.toml` e sobrevivem à atualização).
+- Senha dentro de URL (`esquema://usuario:senha@host`) escrita no script é
+  mascarada como as outras.
+- `GET /api/v1/adapters` mostra `db`.
+- CI: testes do adapter MySQL contra um MySQL 8.4 de verdade.
+
+### Alterado
+
+- A interface WIT ganhou a importação `sql` (mudança só aditiva: adapters
+  já compilados continuam carregando).
+- `adapters/build-catalog.sh` aceita os nomes dos adapters a copiar.
+
 ## [0.16.0] - 2026-12-21
 
 ### Adicionado

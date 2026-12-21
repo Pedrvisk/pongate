@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use pongate_core::{
     BlockRequest, Credential, Device, Output, OutputStatus, Target, Transport, TxOptions, Vars,
-    is_secret_name,
+    is_secret_name, url_password,
 };
 use pongate_drivers::Drivers;
 use pongate_script::{Block, BlockKind, Node, Script, SetNode, TransactionNode, WaitNode};
@@ -651,6 +651,9 @@ pub fn script_secrets(script: &Script) -> Vec<String> {
             if is_secret_name(k) {
                 literal(v, out);
             }
+            if let Some(password) = url_password(v) {
+                literal(password, out);
+            }
         }
     }
     fn walk(nodes: &[Node], out: &mut Vec<String>) {
@@ -661,6 +664,9 @@ pub fn script_secrets(script: &Script) -> Vec<String> {
                     for (name, value) in vars {
                         if *secret || is_secret_name(name) {
                             literal(value, out);
+                        }
+                        if let Some(password) = url_password(value) {
+                            literal(password, out);
                         }
                     }
                 }
@@ -860,6 +866,9 @@ impl Run<'_> {
         // é guardado antes do evento, para sair mascarado em todo lugar.
         if is_secret_name(name) {
             remember_value(&self.engine.templates, &value);
+        }
+        if let Some(password) = value.as_str().and_then(url_password) {
+            self.engine.templates.remember_secret(password);
         }
         self.set_var(name, value.clone());
         on_event(Event::VarSet {
@@ -1349,6 +1358,9 @@ impl Run<'_> {
             let value = self.render(block.line, v)?;
             if is_secret_name(k) {
                 self.engine.templates.remember_secret(&value);
+            }
+            if let Some(password) = url_password(&value) {
+                self.engine.templates.remember_secret(password);
             }
             attrs.insert(k.clone(), value);
         }

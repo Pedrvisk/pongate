@@ -390,6 +390,18 @@ tipo do equipamento NÃO vem de adapter: fica no cadastro (seção 4).
   (WASM sem sockets): os comandos vão pelo `<ssh>`/`<netconf>` e o adapter
   trata o texto (`from="var"`).
 
+### 8.1.2 Feito na v0.17
+
+- Função `sql` do host (`query`/`execute`, sqlx MySQL), só para os bancos
+  de `permissions.db`. Login: credencial liberada do cofre (usuário e
+  senha) > `user`/`password` > URL. Conexão guardada por rodada; limites de
+  linhas, bytes e tempo. O SQL é o que o autor escreveu; valores só como
+  parâmetros.
+- `State.allowed`: o admin libera rede, bancos e segredos depois de
+  instalar (`pongate adapter allow|deny`).
+- Adapter oficial `mysql` (tag `<mysql>`). PostgreSQL e outros bancos
+  podem entrar na mesma função `sql` pelo esquema da URL.
+
 ### 8.2 Próximos pontos de extensão
 
 | Ponto de extensão | Exemplo |

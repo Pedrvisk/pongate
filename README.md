@@ -6,7 +6,7 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.16. Os quatro protocolos já rodam de ponta a ponta nos
+> **Status:** v0.17. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -995,7 +995,9 @@ jeitos:
 O cofre (`pongate credential add`) continua sendo o lugar mais seguro: a
 senha não fica no arquivo do script, no Git ou em backups. A senha de login
 dos equipamentos vem sempre do cofre (ou de `-u` + `PONGATE_PASSWORD`);
-senhas no script são para o que o script configura ou usa. Valores com
+senhas no script são para o que o script configura ou usa. A senha dentro
+de uma URL (`mysql://usuario:senha@host/base`, `https://usuario:senha@...`)
+também é reconhecida e mascarada. Valores com
 menos de 3 caracteres só são mascarados pelo nome da variável, não dentro
 dos textos.
 
@@ -1394,6 +1396,8 @@ manifesto `pongate-adapter.toml`, e roda isolado no
   `permissions.net`, sem redirecionamento;
 - segredos só os de `permissions.secrets`, lidos do cofre na hora (e
   mascarados no histórico como `***`);
+- banco de dados só pela função `sql` do pongate e só para os bancos de
+  `permissions.db`;
 - pânico ou erro do adapter vira erro do bloco, nunca derruba o `pongated`.
 
 O tipo do equipamento (OLT, switch...) continua vindo só do cadastro; o
@@ -1419,6 +1423,11 @@ pongate adapter config texto
 # O segredo liberado vem da credencial de mesmo nome no cofre
 PONGATE_PASSWORD='token-da-api' pongate credential add texto_token -u api
 
+# Liberar mais (banco, destino HTTP, credencial do cofre) depois de
+# instalar, e tirar de novo; o que o manifesto pede continua valendo
+pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
+pongate adapter deny mysql --db 10.0.0.5:3306
+
 # Desligar sem remover, ligar de novo, remover
 pongate adapter disable texto
 pongate adapter enable texto
@@ -1429,6 +1438,7 @@ pongate adapter remove texto --yes
 pongate adapter install .\meu-adapter --yes
 pongate adapter list --json | ConvertFrom-Json | Format-Table name, version, enabled, tags
 pongate adapter config texto "prefixo=# "
+pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
 $env:PONGATE_PASSWORD = 'token-da-api'
 pongate credential add texto_token -u api
@@ -1437,8 +1447,8 @@ Remove-Item Env:PONGATE_PASSWORD
 pongate adapter remove texto --yes
 ```
 
-Instalar de novo por cima atualiza o adapter e mantém a configuração e o
-ligado/desligado. Os adapters ficam em `adapters` na pasta de dados do
+Instalar de novo por cima atualiza o adapter e mantém a configuração, o
+que foi liberado com `allow` e o ligado/desligado. Os adapters ficam em `adapters` na pasta de dados do
 usuário (`--adapters-dir` ou `PONGATE_ADAPTERS_DIR` para outra pasta, a
 mesma para a CLI e o `pongated`). O `pongated` carrega os adapters ligados
 ao subir (reinicie depois de instalar ou mudar um) e lista os carregados
@@ -1479,6 +1489,7 @@ pongate adapter install datacom
 | Adapter | O que traz |
 | --- | --- |
 | [`datacom`](adapters/datacom) | Driver `datacom_dmos` (CLI com commit) e a tag `<datacom>`, que lê as saídas do DmOS (ONUs, alarmes, RSSI, tabelas) em JSON |
+| [`mysql`](adapters/mysql) | Tag `<mysql>`: consultas e gravações em MySQL/MariaDB a partir do script, com parâmetros, limite de linhas e senha mascarada |
 
 ### Adapter Datacom (DmOS)
 
@@ -1547,12 +1558,106 @@ Receitas prontas em [`adapters/datacom/examples`](adapters/datacom/examples):
 > mais ou a menos não quebram), as mensagens de erro do commit e os
 > caminhos YANG se for filtrar o NETCONF.
 
+### Adapter MySQL
+
+Consulta e grava em MySQL ou MariaDB a partir do script: guardar o
+resultado de uma coleta, ler a lista de clientes de um sistema, marcar o
+que já foi feito. O corpo da tag é o comando SQL.
+
+Depois de instalar, nenhum banco está liberado. O admin libera cada banco
+(`host:porta`) e, se for usar o cofre, a credencial:
+
+```bash
+pongate adapter install mysql
+pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
+
+# Usuário e senha do banco ficam no cofre (o jeito mais seguro)
+PONGATE_PASSWORD='S3nha-do-banco' pongate credential add banco-noc -u coleta
+
+# Opcional: URL e credencial padrão, para não repetir em toda tag
+pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=banco-noc
+```
+
+```powershell
+pongate adapter install mysql
+pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
+
+$env:PONGATE_PASSWORD = 'S3nha-do-banco'
+pongate credential add banco-noc -u coleta
+Remove-Item Env:PONGATE_PASSWORD
+
+pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=banco-noc
+```
+
+```xml
+<!-- Coleta no equipamento e grava no banco -->
+<ssh as="ver">show version</ssh>
+<mysql url="mysql://10.0.0.5:3306/inventario" credential="banco-noc"
+       p1="{{ device.name }}" p2="{{ ver.raw }}" as="gravou">
+  INSERT INTO coletas (equipamento, versao, quando) VALUES (?, ?, NOW())
+</mysql>
+<log>{{ gravou.structured.affected }} linha(s), id {{ gravou.structured.last_insert_id }}</log>
+
+<!-- Consulta: cada linha vira um objeto -->
+<mysql p1="{{ device.name }}" as="clientes">
+  SELECT nome, vlan FROM clientes WHERE olt = ? ORDER BY vlan
+</mysql>
+<for item="c" in="clientes.structured.rows">
+  <log>{{ c.nome }} na vlan {{ c.vlan }}</log>
+</for>
+```
+
+Além do cofre, a senha pode ir no próprio script, na URL ou no atributo
+`password`. Ela é usada para conectar e sai como `***` no terminal, no
+`--json`, no histórico (inclusive no texto do script) e nos erros:
+
+```xml
+<mysql url="mysql://coleta:S3nha-do-banco@10.0.0.5:3306/inventario">SELECT COUNT(*) AS n FROM clientes</mysql>
+<mysql url="mysql://10.0.0.5/inventario" user="coleta" password="S3nha-do-banco">SELECT 1</mysql>
+```
+
+O cofre continua sendo o melhor lugar: a senha não fica no arquivo do
+script, no Git nem em backups, e trocar a senha não exige mexer nos
+scripts.
+
+| Atributo | O que faz |
+| --- | --- |
+| `url` | `mysql://[usuario[:senha]@]host[:porta]/base` (`mariadb://` também vale; porta 3306 se faltar). Sem ela, vale `pongate adapter config mysql url=...` |
+| `credential` | Credencial do cofre (usuário e senha), liberada com `allow --secret`. Vence `user`/`password` e a senha da URL |
+| `user`, `password` | Usuário e senha escritos no script |
+| `p1`, `p2`... | Valores dos `?` do comando, em ordem e sem buraco. Número vira número (`007` continua texto), vazio vira `NULL` |
+| `params` | Os mesmos valores numa lista JSON: `params='["olt-1", 3]'` |
+| `op` | `query` (devolve linhas) ou `exec` (devolve linhas afetadas). Sem ele, `SELECT`, `SHOW`, `WITH`, `DESCRIBE` e `EXPLAIN` são `query` |
+| `limit` | Máximo de linhas da consulta (padrão 1000, até 100000; o padrão muda com `config mysql limit=...`) |
+| `timeout` | Prazo da chamada ao banco: `500ms`, `10s`, `2m` (padrão 30 s) |
+
+| Resultado | `raw` | `structured` |
+| --- | --- | --- |
+| Consulta | tabela em texto (`a \| b`) | `columns`, `rows` (lista de objetos), `count`, `first` (a primeira linha) e `truncated` (passou do `limit`) |
+| Gravação | `N linha(s) afetada(s)` | `affected` e `last_insert_id` |
+
+> **Nunca cole variáveis dentro do SQL.** Use `?` com `p1`, `p2`...: o
+> valor vai separado do comando e o banco não confunde dado com SQL.
+> `WHERE olt = '{{ device.name }}'` deixa um nome como `x' OR '1'='1`
+> virar parte do comando; `WHERE olt = ?` com `p1="{{ device.name }}"`
+> não deixa.
+
+O adapter não abre conexões sozinho (o WASM não tem sockets): ele pede ao
+pongate pela função `sql`, que confere o banco na lista liberada, conecta
+(TLS quando o servidor oferece) e mantém a conexão aberta até o fim da
+rodada no equipamento. Datas voltam como `2026-12-21 10:00:00`, `DECIMAL`
+como texto (sem perder casas), `JSON` como objeto e binário como texto.
+Os testes rodam contra um MySQL 8.4 de verdade no CI. Receita pronta em
+[`adapters/mysql/examples/coleta.pg`](adapters/mysql/examples/coleta.pg)
+(grava uma linha por equipamento e mostra as últimas).
+
 ### Escrever um adapter
 
 A interface é o arquivo WIT
 [`crates/pongate-adapter-host/wit/adapter.wit`](crates/pongate-adapter-host/wit/adapter.wit)
 (`pongate:adapter@0.1.0`): o adapter exporta `execute(request)` e pode
-chamar `log`, `config`, `secret` e `http` do pongate. Qualquer linguagem
+chamar `log`, `config`, `secret`, `http` e `sql` (MySQL/MariaDB, só para
+os bancos de `permissions.db`) do pongate. Qualquer linguagem
 que gere componente WASM serve; em Rust, com `wit-bindgen`. O exemplo
 completo está em [`adapters/examples/texto`](adapters/examples/texto):
 
@@ -1572,6 +1677,7 @@ drivers = ["texto_cli"]     # drivers/texto_cli.toml
 [permissions]
 net = ["127.0.0.1:*"]       # host:porta; *.dominio.com:443 também vale
 secrets = ["texto_token"]
+# db = ["10.0.0.5:3306"]    # bancos para a função sql (host:porta)
 
 [config.prefixo]
 type = "string"             # string, integer ou boolean
@@ -1643,7 +1749,7 @@ O desenho completo está no [PLAN.md](PLAN.md).
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática
-15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅; catálogo e adapter Datacom (v0.16) ✅
+15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅; catálogo e adapter Datacom (v0.16) ✅; adapter MySQL com a função `sql` do host (v0.17) ✅
 16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes
@@ -1691,7 +1797,7 @@ cargo publish --workspace --dry-run
 ```
 
 A versão das dependências internas fica no `Cargo.toml` da raiz
-(`pongate-core = { version = "0.16.0", path = ... }`) e sobe junto com a
+(`pongate-core = { version = "0.17.0", path = ... }`) e sobe junto com a
 versão do workspace; o workflow confere isso antes de publicar. Uma versão
 publicada não pode ser trocada, só retirada (`cargo yank`).
 

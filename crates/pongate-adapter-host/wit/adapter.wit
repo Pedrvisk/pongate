@@ -70,8 +70,50 @@ interface host {
     http: func(request: http-request) -> result<http-response, string>;
 }
 
+/// Banco de dados pelo host (desde o pongate 0.17): o adapter não abre
+/// conexão; o pongate conecta, roda o comando com os parâmetros ligados (sem
+/// juntar texto no SQL) e devolve as linhas. Só para os bancos de
+/// `permissions.db` (ou liberados com `pongate adapter allow --db`).
+interface sql {
+    record sql-request {
+        /// `mysql://[usuario[:senha]@]host[:porta]/banco`.
+        url: string,
+        /// Segredo liberado com usuário e senha (vence o resto).
+        credential: option<string>,
+        /// Usuário e senha avulsos (vencem os da URL).
+        username: option<string>,
+        password: option<string>,
+        /// Um comando só, com `?` no lugar de cada parâmetro.
+        statement: string,
+        /// Parâmetros em JSON (lista), na ordem dos `?`.
+        params: string,
+        /// Máximo de linhas devolvidas em `query` (0 = 1000).
+        max-rows: u32,
+        /// 0 = padrão do pongate (30 s).
+        timeout-ms: u32,
+    }
+
+    record sql-result {
+        columns: list<string>,
+        /// Linhas em JSON: lista de listas, na ordem de `columns`.
+        rows: string,
+        /// Linhas afetadas (`execute`).
+        affected: u64,
+        last-insert-id: option<u64>,
+        /// A consulta tinha mais linhas que `max-rows`.
+        truncated: bool,
+    }
+
+    /// Consulta que devolve linhas (SELECT, SHOW ...).
+    query: func(request: sql-request) -> result<sql-result, string>;
+
+    /// Comando que muda dados (INSERT, UPDATE, DELETE ...).
+    execute: func(request: sql-request) -> result<sql-result, string>;
+}
+
 world adapter {
     use types.{block-request, block-output, block-error};
     import host;
+    import sql;
     export execute: func(request: block-request) -> result<block-output, block-error>;
 }

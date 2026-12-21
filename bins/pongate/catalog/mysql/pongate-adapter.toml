@@ -1,0 +1,29 @@
+[adapter]
+name = "mysql"
+version = "0.1.0"
+description = "MySQL/MariaDB: consultas e gravações a partir do script"
+pongate = ">=0.17"
+wasm = "adapter.wasm"
+
+[provides]
+tags = ["mysql"]
+
+# Nenhum banco vem liberado: o admin libera cada um depois de instalar
+# (pongate adapter allow mysql --db host:porta [--secret credencial]).
+[permissions]
+net = []
+secrets = []
+db = []
+
+[config.url]
+type = "string"
+description = "URL padrão quando a tag não tem url (ex.: mysql://10.0.0.5:3306/inventario, sem senha)"
+
+[config.credential]
+type = "string"
+description = "Credencial padrão do cofre (usuário e senha) quando a tag não diz"
+
+[config.limit]
+type = "integer"
+default = "1000"
+description = "Máximo de linhas por consulta (até 100000)"

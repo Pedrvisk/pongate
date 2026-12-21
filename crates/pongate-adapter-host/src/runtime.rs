@@ -12,6 +12,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};
 
 use crate::manifest::net_allows;
 use crate::registry::Installed;
+use crate::sql::SqlConnections;
 use crate::{AdapterError, Limits};
 
 mod bindings {
@@ -22,6 +23,8 @@ mod bindings {
 }
 
 use bindings::pongate::adapter::host::{self, HttpRequest, HttpResponse, Level};
+pub(crate) use bindings::pongate::adapter::sql as bindings_sql;
+use bindings::pongate::adapter::sql::{self as wit_sql, SqlRequest, SqlResult};
 use bindings::pongate::adapter::types::{BlockError, BlockRequest as WitRequest};
 use bindings::{Adapter as AdapterWorld, AdapterPre};
 
@@ -38,8 +41,17 @@ pub(crate) struct Loaded {
     pre: AdapterPre<HostState>,
     config: BTreeMap<String, String>,
     net: Vec<String>,
-    secrets: Mutex<BTreeMap<String, String>>,
+    pub(crate) db: Vec<String>,
+    secrets: Mutex<BTreeMap<String, SecretValue>>,
     granted_secrets: Vec<String>,
+}
+
+/// Valor de um segredo: a senha (o que `secret()` devolve) e o usuário da
+/// credencial, para a função `sql` montar o login sem passar pelo adapter.
+#[derive(Clone)]
+pub(crate) struct SecretValue {
+    pub(crate) username: Option<String>,
+    pub(crate) password: String,
 }
 
 impl Loaded {
@@ -70,9 +82,10 @@ impl Loaded {
             tags: installed.manifest.provides.tags.clone(),
             pre,
             config: installed.effective_config(),
-            net: installed.state.granted.net.clone(),
+            net: installed.permissions().net,
+            db: installed.permissions().db,
             secrets: Mutex::new(BTreeMap::new()),
-            granted_secrets: installed.state.granted.secrets.clone(),
+            granted_secrets: installed.permissions().secrets,
         })
     }
 
@@ -85,19 +98,26 @@ impl Loaded {
     }
 
     /// Guarda o valor de um segredo liberado; os outros são ignorados.
-    pub(crate) fn set_secret(&self, name: &str, value: String) {
+    pub(crate) fn set_secret(&self, name: &str, username: Option<String>, password: String) {
         if !self.granted_secrets.iter().any(|s| s == name) {
             return;
         }
         if let Ok(mut secrets) = self.secrets.lock() {
-            secrets.insert(name.to_owned(), value);
+            secrets.insert(name.to_owned(), SecretValue { username, password });
         }
+    }
+
+    pub(crate) fn secret(&self, name: &str) -> Option<SecretValue> {
+        if !self.granted_secrets.iter().any(|s| s == name) {
+            return None;
+        }
+        self.secrets.lock().ok().and_then(|s| s.get(name).cloned())
     }
 
     pub(crate) fn secret_values(&self) -> Vec<String> {
         self.secrets
             .lock()
-            .map(|s| s.values().cloned().collect())
+            .map(|s| s.values().map(|v| v.password.clone()).collect())
             .unwrap_or_default()
     }
 }
@@ -108,6 +128,8 @@ struct HostState {
     table: ResourceTable,
     limits: StoreLimits,
     adapter: Arc<Loaded>,
+    /// Conexões de banco abertas pela função `sql` nesta execução.
+    sql: SqlConnections,
 }
 
 impl WasiView for HostState {
@@ -120,6 +142,16 @@ impl WasiView for HostState {
 }
 
 impl bindings::pongate::adapter::types::Host for HostState {}
+
+impl wit_sql::Host for HostState {
+    fn query(&mut self, request: SqlRequest) -> std::result::Result<SqlResult, String> {
+        self.sql.run(&self.adapter, request, false)
+    }
+
+    fn execute(&mut self, request: SqlRequest) -> std::result::Result<SqlResult, String> {
+        self.sql.run(&self.adapter, request, true)
+    }
+}
 
 impl host::Host for HostState {
     fn log(&mut self, level: Level, message: String) {
@@ -141,11 +173,7 @@ impl host::Host for HostState {
             tracing::warn!(adapter = %self.adapter.name, secret = %name, "segredo não liberado no manifesto");
             return None;
         }
-        self.adapter
-            .secrets
-            .lock()
-            .ok()
-            .and_then(|s| s.get(&name).cloned())
+        self.adapter.secret(&name).map(|s| s.password)
     }
 
     fn http(&mut self, request: HttpRequest) -> std::result::Result<HttpResponse, String> {
@@ -287,6 +315,7 @@ impl Runtime {
                 .memories(16)
                 .build(),
             adapter: Arc::clone(adapter),
+            sql: SqlConnections::default(),
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limits);

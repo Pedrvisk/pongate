@@ -14,23 +14,38 @@ pub struct Entry {
     files: &'static [(&'static str, &'static [u8])],
 }
 
-pub const CATALOG: &[Entry] = &[Entry {
-    name: "datacom",
-    files: &[
-        (
-            "pongate-adapter.toml",
-            include_bytes!("../catalog/datacom/pongate-adapter.toml"),
-        ),
-        (
-            "adapter.wasm",
-            include_bytes!("../catalog/datacom/adapter.wasm"),
-        ),
-        (
-            "drivers/datacom_dmos.toml",
-            include_bytes!("../catalog/datacom/drivers/datacom_dmos.toml"),
-        ),
-    ],
-}];
+pub const CATALOG: &[Entry] = &[
+    Entry {
+        name: "datacom",
+        files: &[
+            (
+                "pongate-adapter.toml",
+                include_bytes!("../catalog/datacom/pongate-adapter.toml"),
+            ),
+            (
+                "adapter.wasm",
+                include_bytes!("../catalog/datacom/adapter.wasm"),
+            ),
+            (
+                "drivers/datacom_dmos.toml",
+                include_bytes!("../catalog/datacom/drivers/datacom_dmos.toml"),
+            ),
+        ],
+    },
+    Entry {
+        name: "mysql",
+        files: &[
+            (
+                "pongate-adapter.toml",
+                include_bytes!("../catalog/mysql/pongate-adapter.toml"),
+            ),
+            (
+                "adapter.wasm",
+                include_bytes!("../catalog/mysql/adapter.wasm"),
+            ),
+        ],
+    },
+];
 
 pub fn find(name: &str) -> Option<&'static Entry> {
     CATALOG.iter().find(|e| e.name == name)

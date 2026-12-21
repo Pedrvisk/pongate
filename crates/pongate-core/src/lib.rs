@@ -13,5 +13,5 @@ mod transport;
 pub use device::{Credential, CredentialKind, Device, SnmpV3Auth, Target};
 pub use error::{Error, Result};
 pub use output::{Output, OutputStatus};
-pub use secret::{Secret, is_secret_name};
+pub use secret::{Secret, is_secret_name, url_password};
 pub use transport::{BlockRequest, Transport, TxOptions, Vars, parse_duration};

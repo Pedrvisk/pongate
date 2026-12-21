@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 pub use pongate_adapter_host;
 use pongate_adapter_host::{AdapterError, Adapters, Limits, Registry};
-use pongate_core::Vars;
+use pongate_core::{CredentialKind, Vars};
 use pongate_drivers::Drivers;
 use pongate_engine::{Engine, EngineConfig, Event, RunInput};
 use pongate_history::{History, Masker, Origin, Run, ScriptInfo, Trigger, time};
@@ -93,7 +93,15 @@ pub async fn resolve_adapter_secrets(
     for (adapter, name) in adapters.wanted_secrets() {
         match inventory.credential(vault, &name).await {
             Ok(credential) => match credential.kind.secret_values().first() {
-                Some(value) => adapters.set_secret(&adapter, &name, (*value).to_owned()),
+                Some(value) => {
+                    let username = match &credential.kind {
+                        CredentialKind::Password { username, .. }
+                        | CredentialKind::Key { username, .. }
+                        | CredentialKind::SnmpV3 { username, .. } => Some(username.clone()),
+                        CredentialKind::SnmpCommunity { .. } => None,
+                    };
+                    adapters.set_credential(&adapter, &name, username, (*value).to_owned());
+                }
                 None => missing.push(name),
             },
             Err(_) => missing.push(name),
