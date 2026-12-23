@@ -10,31 +10,24 @@ use pongate_runner::pongate_adapter_host::{Adapters, Registry};
 /// Opções globais de banco e cofre.
 #[derive(Args, Clone, Debug)]
 pub struct StoreArgs {
-    /// Banco do inventário: caminho de arquivo SQLite ou URL `sqlite://`,
-    /// `postgres://`, `mysql://` ou `mongodb://`. Padrão: pongate.db na pasta
-    /// de dados do usuário
+    /// Inventory database: SQLite file path or a `sqlite://`, `postgres://`,
+    /// `mysql://`, or `mongodb://` URL. Defaults to pongate.db in the user
+    /// data directory
     #[arg(long, global = true, env = "PONGATE_DB", hide_env_values = true)]
     pub db: Option<String>,
 
-    /// Arquivo da chave mestra do cofre. A variável PONGATE_MASTER_KEY (a
-    /// chave em base64) tem prioridade. Padrão: master.key na pasta de
-    /// configuração do usuário
+    /// Vault master key file. PONGATE_MASTER_KEY (the base64 key) takes
+    /// precedence. Defaults to master.key in the user configuration directory
     #[arg(
         long,
         global = true,
         env = "PONGATE_MASTER_KEY_FILE",
-        value_name = "ARQUIVO"
+        value_name = "FILE"
     )]
     pub master_key_file: Option<PathBuf>,
 
-    /// Pasta dos adapters instalados. Padrão: adapters na pasta de dados do
-    /// usuário
-    #[arg(
-        long,
-        global = true,
-        env = "PONGATE_ADAPTERS_DIR",
-        value_name = "PASTA"
-    )]
+    /// Installed adapter directory. Defaults to adapters in the user data directory
+    #[arg(long, global = true, env = "PONGATE_ADAPTERS_DIR", value_name = "DIR")]
     pub adapters_dir: Option<PathBuf>,
 }
 
@@ -47,7 +40,7 @@ pub enum KeySource {
 impl std::fmt::Display for KeySource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KeySource::Env => f.write_str("variável PONGATE_MASTER_KEY"),
+            KeySource::Env => f.write_str("PONGATE_MASTER_KEY environment variable"),
             KeySource::File(path) => write!(f, "{}", path.display()),
         }
     }
@@ -59,7 +52,7 @@ impl StoreArgs {
             return Ok(db.clone());
         }
         pongate_runner::config::default_db_url()
-            .context("não achei a pasta de dados do usuário; informe --db ou PONGATE_DB")
+            .context("user data directory not found. Set --db or PONGATE_DB")
     }
 
     pub fn key_path(&self) -> anyhow::Result<PathBuf> {
@@ -67,14 +60,14 @@ impl StoreArgs {
             return Ok(path.clone());
         }
         pongate_runner::config::default_key_path()
-            .context("não achei a pasta de configuração do usuário; informe --master-key-file")
+            .context("user configuration directory not found. Set --master-key-file")
     }
 
     pub async fn open(&self) -> anyhow::Result<Inventory> {
         let url = self.db_url()?;
         Inventory::connect(&url).await.with_context(|| {
             format!(
-                "não consegui abrir o banco {}",
+                "could not open database {}",
                 pongate_store::redact_url(&url)
             )
         })
@@ -92,12 +85,12 @@ impl StoreArgs {
         let path = self.key_path()?;
         if !path.exists() {
             bail!(
-                "chave mestra não encontrada em {} (crie com `pongate vault init` ou defina PONGATE_MASTER_KEY)",
+                "master key not found at {} (run `pongate vault init` or set PONGATE_MASTER_KEY)",
                 path.display()
             );
         }
         let key = MasterKey::load(&path)
-            .with_context(|| format!("não consegui ler a chave mestra {}", path.display()))?;
+            .with_context(|| format!("could not read master key {}", path.display()))?;
         Ok((key, KeySource::File(path)))
     }
 
@@ -110,7 +103,7 @@ impl StoreArgs {
             return Ok(dir.clone());
         }
         pongate_runner::config::default_adapters_dir()
-            .context("não achei a pasta de dados do usuário; informe --adapters-dir")
+            .context("user data directory not found. Set --adapters-dir")
     }
 
     pub fn registry(&self) -> anyhow::Result<Registry> {
@@ -121,7 +114,7 @@ impl StoreArgs {
     pub fn adapters(&self) -> anyhow::Result<Adapters> {
         let dir = self.adapters_path()?;
         pongate_runner::load_adapters(&dir)
-            .with_context(|| format!("não consegui carregar os adapters de {}", dir.display()))
+            .with_context(|| format!("could not load adapters from {}", dir.display()))
     }
 
     /// Adapters ligados, com os segredos liberados já buscados no cofre.
@@ -138,11 +131,11 @@ impl StoreArgs {
                     pongate_runner::resolve_adapter_secrets(&adapters, &inventory, &vault).await
                 {
                     eprintln!(
-                        "aviso: segredo `{name}` liberado para um adapter não existe no cofre"
+                        "warning: secret `{name}` granted to an adapter is missing from the vault"
                     );
                 }
             }
-            Err(err) => eprintln!("aviso: não consegui ler os segredos dos adapters: {err:#}"),
+            Err(err) => eprintln!("warning: could not read adapter secrets: {err:#}"),
         }
         Ok(adapters)
     }

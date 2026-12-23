@@ -78,7 +78,7 @@ impl Connected {
             .await
             .is_err()
         {
-            tracing::debug!("tarefa do Telnet não terminou a tempo");
+            tracing::debug!("Telnet task did not finish in time");
         }
     }
 }
@@ -107,7 +107,7 @@ impl TelnetTransport {
         let addr = format!("{}:{}", target.host, target.port);
         let driver = self.drivers.get(&target.platform).ok_or_else(|| {
             Error::Other(format!(
-                "plataforma desconhecida `{}` (drivers disponíveis: {})",
+                "unknown platform `{}` (available drivers: {})",
                 target.platform,
                 self.drivers.names().collect::<Vec<_>>().join(", ")
             ))
@@ -120,12 +120,13 @@ impl TelnetTransport {
             } => (username, password, enable),
             CredentialKind::Key { .. } => {
                 return Err(Error::Unsupported(
-                    "chave privada não serve para Telnet (use usuário e senha)".to_owned(),
+                    "private keys cannot be used for Telnet (use a username and password)"
+                        .to_owned(),
                 ));
             }
             CredentialKind::SnmpCommunity { .. } | CredentialKind::SnmpV3 { .. } => {
                 return Err(Error::Unsupported(
-                    "credencial SNMP não serve para Telnet".to_owned(),
+                    "SNMP credentials cannot be used for Telnet".to_owned(),
                 ));
             }
         };
@@ -152,7 +153,7 @@ impl TelnetTransport {
             Connected { cli, pump }.shutdown(false).await;
             return Err(err);
         }
-        tracing::debug!(target = %addr, prompt = cli.prompt(), "sessão Telnet pronta");
+        tracing::debug!(target = %addr, prompt = cli.prompt(), "Telnet session ready");
         Ok(Connected { cli, pump })
     }
 }
@@ -240,7 +241,7 @@ impl Transport for TelnetTransport {
         let session = self
             .session
             .as_mut()
-            .ok_or_else(|| Error::Other("sessão Telnet não conectada".to_owned()))?;
+            .ok_or_else(|| Error::Other("Telnet session is not connected".to_owned()))?;
 
         let started = Instant::now();
         let result = session

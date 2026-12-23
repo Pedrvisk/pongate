@@ -54,7 +54,7 @@ impl ClientHandler {
     }
 
     fn reject(&self, reason: String) -> bool {
-        tracing::warn!(host = %self.host, %reason, "chave do host recusada");
+        tracing::warn!(host = %self.host, %reason, "host key rejected");
         if let Ok(mut slot) = self.rejection.lock() {
             *slot = Some(reason);
         }
@@ -72,13 +72,13 @@ impl ClientHandler {
             HostKeyPolicy::Fingerprint(expected) => {
                 expected.trim() == fingerprint
                     || self.reject(format!(
-                        "fingerprint da chave do host é {fingerprint}, esperado {expected}"
+                        "host key fingerprint is {fingerprint}, expected {expected}"
                     ))
             }
             HostKeyPolicy::Strict { known_hosts } => match known(known_hosts) {
                 Ok(true) => true,
                 Ok(false) => self.reject(format!(
-                    "host desconhecido ({fingerprint}); adicione ao known_hosts ou use accept-new"
+                    "unknown host ({fingerprint}); add it to known_hosts or use accept-new"
                 )),
                 Err(err) => self.reject(changed_reason(err)),
             },
@@ -100,12 +100,10 @@ impl ClientHandler {
                     };
                     match learned {
                         Ok(()) => {
-                            tracing::info!(host = %self.host, %fingerprint, "chave do host gravada no known_hosts");
+                            tracing::info!(host = %self.host, %fingerprint, "host key saved to known_hosts");
                             true
                         }
-                        Err(err) => {
-                            self.reject(format!("não consegui gravar o known_hosts: {err}"))
-                        }
+                        Err(err) => self.reject(format!("failed to write known_hosts: {err}")),
                     }
                 }
                 Err(err) => self.reject(changed_reason(err)),
@@ -117,9 +115,9 @@ impl ClientHandler {
 fn changed_reason(err: russh::keys::Error) -> String {
     match err {
         russh::keys::Error::KeyChanged { line } => format!(
-            "a chave do host MUDOU (known_hosts, linha {line}); pode ser um ataque man-in-the-middle"
+            "host key CHANGED (known_hosts, line {line}); this could indicate a man-in-the-middle attack"
         ),
-        other => format!("erro ao ler o known_hosts: {other}"),
+        other => format!("failed to read known_hosts: {other}"),
     }
 }
 
@@ -142,7 +140,7 @@ impl client::Handler for ClientHandler {
             }
             PublicKeyOrCertificate::Certificate(_) => {
                 self.policy == HostKeyPolicy::AcceptAny
-                    || self.reject("certificado de host ainda não é suportado".to_owned())
+                    || self.reject("host certificates are not yet supported".to_owned())
             }
         })
     }

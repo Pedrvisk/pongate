@@ -1,5 +1,3 @@
-//! Carga e execução dos componentes no wasmtime.
-
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,39 +26,70 @@ use bindings::pongate::adapter::sql::{self as wit_sql, SqlRequest, SqlResult};
 use bindings::pongate::adapter::types::{BlockError, BlockRequest as WitRequest};
 use bindings::{Adapter as AdapterWorld, AdapterPre};
 
-/// Intervalo do relógio que corta adapter em laço.
 const TICK: Duration = Duration::from_millis(20);
-/// Maior resposta HTTP lida pelo host.
 const MAX_HTTP_BODY: u64 = 8 * 1024 * 1024;
 
-/// Dados de um adapter carregado, divididos entre as sessões.
 pub(crate) struct Loaded {
     pub(crate) name: String,
     pub(crate) version: String,
     pub(crate) tags: Vec<String>,
-    pre: AdapterPre<HostState>,
-    config: BTreeMap<String, String>,
+    pub(crate) backend: Backend,
+    pub(crate) config: BTreeMap<String, String>,
     net: Vec<String>,
     pub(crate) db: Vec<String>,
     secrets: Mutex<BTreeMap<String, SecretValue>>,
     granted_secrets: Vec<String>,
 }
 
-/// Valor de um segredo: a senha (o que `secret()` devolve) e o usuário da
-/// credencial, para a função `sql` montar o login sem passar pelo adapter.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub(crate) struct SecretValue {
     pub(crate) username: Option<String>,
     pub(crate) password: String,
 }
 
+pub(crate) enum Backend {
+    Wasm(Box<AdapterPre<HostState>>),
+    Native(crate::native::Native),
+}
+
 impl Loaded {
-    /// Compila o componente e confere, sem rodar nada, se ele fala a
-    /// interface do pongate (o que importa e exporta).
     pub(crate) fn compile(
-        runtime: &Runtime,
+        runtime: Option<&Runtime>,
         installed: &Installed,
     ) -> std::result::Result<Self, AdapterError> {
+        let backend = if let Some(path) = installed.native_path() {
+            if !installed.state.trusted_native {
+                return Err(AdapterError::Config(format!(
+                    "native adapter {} must be installed with --trust-native",
+                    installed.name()
+                )));
+            }
+            Backend::Native(crate::native::Native::new(path)?)
+        } else {
+            Backend::Wasm(Box::new(Self::compile_wasm(
+                runtime
+                    .ok_or_else(|| AdapterError::Runtime("missing WebAssembly runtime".into()))?,
+                installed,
+            )?))
+        };
+        let permissions = installed.permissions();
+        Ok(Self {
+            name: installed.name().to_owned(),
+            version: installed.manifest.adapter.version.clone(),
+            tags: installed.manifest.provides.tags.clone(),
+            backend,
+            config: installed.effective_config(),
+            net: permissions.net,
+            db: permissions.db,
+            secrets: Mutex::new(BTreeMap::new()),
+            granted_secrets: permissions.secrets,
+        })
+    }
+
+    fn compile_wasm(
+        runtime: &Runtime,
+        installed: &Installed,
+    ) -> std::result::Result<AdapterPre<HostState>, AdapterError> {
         let path = installed.wasm_path();
         let bytes = std::fs::read(&path).map_err(|e| AdapterError::Io {
             path: path.display().to_string(),
@@ -71,22 +100,11 @@ impl Loaded {
             message: format!("{e:#}"),
         };
         let component = Component::new(&runtime.engine, &bytes).map_err(wasm_error)?;
-        let pre = runtime
+        runtime
             .linker
             .instantiate_pre(&component)
             .and_then(AdapterPre::new)
-            .map_err(wasm_error)?;
-        Ok(Self {
-            name: installed.name().to_owned(),
-            version: installed.manifest.adapter.version.clone(),
-            tags: installed.manifest.provides.tags.clone(),
-            pre,
-            config: installed.effective_config(),
-            net: installed.permissions().net,
-            db: installed.permissions().db,
-            secrets: Mutex::new(BTreeMap::new()),
-            granted_secrets: installed.permissions().secrets,
-        })
+            .map_err(wasm_error)
     }
 
     pub(crate) fn net(&self) -> &[String] {
@@ -97,7 +115,6 @@ impl Loaded {
         &self.granted_secrets
     }
 
-    /// Guarda o valor de um segredo liberado; os outros são ignorados.
     pub(crate) fn set_secret(&self, name: &str, username: Option<String>, password: String) {
         if !self.granted_secrets.iter().any(|s| s == name) {
             return;
@@ -122,13 +139,11 @@ impl Loaded {
     }
 }
 
-/// Estado de uma instância (uma sessão do script).
-struct HostState {
+pub(crate) struct HostState {
     wasi: WasiCtx,
     table: ResourceTable,
     limits: StoreLimits,
     adapter: Arc<Loaded>,
-    /// Conexões de banco abertas pela função `sql` nesta execução.
     sql: SqlConnections,
 }
 
@@ -170,7 +185,7 @@ impl host::Host for HostState {
 
     fn secret(&mut self, name: String) -> Option<String> {
         if !self.adapter.granted_secrets.contains(&name) {
-            tracing::warn!(adapter = %self.adapter.name, secret = %name, "segredo não liberado no manifesto");
+            tracing::warn!(adapter = %self.adapter.name, secret = %name, "secret not allowed by the manifest");
             return None;
         }
         self.adapter.secret(&name).map(|s| s.password)
@@ -185,12 +200,12 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
     let uri: ureq::http::Uri = request
         .url
         .parse()
-        .map_err(|e| format!("URL inválida: {e}"))?;
+        .map_err(|e| format!("invalid URL: {e}"))?;
     let scheme = uri.scheme_str().unwrap_or_default();
     let default_port = match scheme {
         "https" => 443,
         "http" => 80,
-        other => return Err(format!("esquema `{other}` não aceito (use http ou https)")),
+        other => return Err(format!("unsupported scheme `{other}` (use http or https)")),
     };
     let host = uri
         .host()
@@ -200,7 +215,7 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
     let port = uri.port_u16().unwrap_or(default_port);
     if !adapter.net.iter().any(|rule| net_allows(rule, &host, port)) {
         return Err(format!(
-            "destino {host}:{port} não liberado em permissions.net do adapter {}",
+            "destination {host}:{port} not allowed by permissions.net for adapter {}",
             adapter.name
         ));
     }
@@ -209,9 +224,6 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
     } else {
         Duration::from_millis(u64::from(request.timeout_ms))
     };
-    // ring em vez de aws-lc: compila no Windows sem cmake/NASM (mesma
-    // escolha do SSH e dos bancos). O aviso de depreciação é só por não ter
-    // troca de chaves pós-quântica.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let tls = ureq::tls::TlsConfig::builder()
@@ -221,7 +233,6 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
-        // Redirecionamento poderia levar a um destino não liberado.
         .max_redirects(0)
         .tls_config(tls)
         .build()
@@ -230,14 +241,14 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
         .method
         .to_ascii_uppercase()
         .parse()
-        .map_err(|_| format!("método `{}` inválido", request.method))?;
+        .map_err(|_| format!("invalid method `{}`", request.method))?;
     let mut builder = ureq::http::Request::builder().method(method).uri(uri);
     for (name, value) in &request.headers {
         builder = builder.header(name.as_str(), value.as_str());
     }
     let http_request = builder
         .body(request.body)
-        .map_err(|e| format!("requisição inválida: {e}"))?;
+        .map_err(|e| format!("invalid request: {e}"))?;
     let response = agent.run(http_request).map_err(|e| e.to_string())?;
     let status = response.status().as_u16();
     let headers = response
@@ -258,8 +269,6 @@ fn http_call(adapter: &Loaded, request: HttpRequest) -> std::result::Result<Http
     })
 }
 
-/// Fábrica de instâncias: o wasmtime e o linker com WASI e as funções do
-/// host.
 pub(crate) struct Runtime {
     pub(crate) engine: Engine,
     linker: Linker<HostState>,
@@ -280,8 +289,6 @@ impl Runtime {
             |s| s,
         )
         .map_err(|e| AdapterError::Runtime(format!("{e:#}")))?;
-        // Relógio que faz o prazo das chamadas valer mesmo com o adapter em
-        // laço. Para sozinho quando o engine some.
         let weak = engine.weak();
         std::thread::Builder::new()
             .name("pongate-adapter-epoch".to_owned())
@@ -320,8 +327,10 @@ impl Runtime {
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limits);
         store.set_epoch_deadline(ticks(self.limits.call_timeout));
-        let instance = adapter
-            .pre
+        let Backend::Wasm(pre) = &adapter.backend else {
+            return Err(Error::Other("expected a WebAssembly adapter".into()));
+        };
+        let instance = pre
             .instantiate(&mut store)
             .map_err(|e| Error::Other(format!("adapter {}: {e:#}", adapter.name)))?;
         Ok(Session { store, instance })
@@ -337,12 +346,9 @@ struct Session {
     instance: AdapterWorld,
 }
 
-/// Transporte que entrega os blocos de uma tag ao adapter. Cada execução
-/// do script tem a sua instância (memória própria), criada no `connect`.
 pub struct AdapterTransport {
     runtime: Arc<Runtime>,
     adapter: Arc<Loaded>,
-    /// Tag do bloco (sem o prefixo `adapter:`).
     tag: String,
     session: Option<Session>,
 }
@@ -381,7 +387,7 @@ impl Transport for AdapterTransport {
     async fn execute(&mut self, request: &BlockRequest, vars: &Vars) -> Result<Output> {
         let Some(mut session) = self.session.take() else {
             return Err(Error::Other(format!(
-                "adapter {} não conectado",
+                "adapter {} is not connected",
                 self.adapter.name
             )));
         };
@@ -412,7 +418,7 @@ impl Transport for AdapterTransport {
                 if let Some(json) = out.structured {
                     let value = serde_json::from_str(&json).map_err(|e| {
                         Error::Other(format!(
-                            "adapter {name}: `structured` não é JSON válido: {e}"
+                            "adapter {name}: `structured` is not valid JSON: {e}"
                         ))
                     })?;
                     output.structured = Some(value);
@@ -427,7 +433,6 @@ impl Transport for AdapterTransport {
                 self.session = Some(session);
                 Err(Error::Other(format!("adapter {name}: {message}")))
             }
-            // Armadilha (pânico, memória, prazo): a instância não serve mais.
             Err(trap) => {
                 if matches!(
                     trap.downcast_ref::<wasmtime::Trap>(),
@@ -435,7 +440,7 @@ impl Transport for AdapterTransport {
                 ) {
                     return Err(Error::Timeout(timeout));
                 }
-                Err(Error::Other(format!("adapter {name} falhou: {trap:#}")))
+                Err(Error::Other(format!("adapter {name} failed: {trap:#}")))
             }
         }
     }

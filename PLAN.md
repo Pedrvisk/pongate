@@ -1,68 +1,66 @@
-# pongate — Plano
+# pongate: Plano
 
-Automação para equipamentos de rede multi-fabricante, escrita em Rust, com
-suporte a vários protocolos (SSH, Telnet, NETCONF, SNMP e outros), API HTTP,
-agendamento por cron e scripts totalmente customizáveis.
+Automation for multi-manufacturer network device, written in Rust, with support for
+various protocols (SSH, Telnet, NETCONF, SNMP and others), HTTP API, cron scheduling and
+fully customizable scripts.
 
-## 1. Objetivo
+## 1. Objective
 
-- Cadastrar equipamentos (inventário) e as credenciais de login de cada um.
-- Escrever **scripts de execução** que misturam blocos de protocolo
-  (`<ssh>`, `<telnet>`, `<netconf>`, `<snmp>` ...) e usam a saída de cada
-  bloco como **variável** nos blocos seguintes.
-- Rodar scripts sob demanda (CLI ou API) ou **agendados por cron**.
-- Executar em muitos equipamentos em paralelo, com histórico de execuções.
-- Ser extensível com **adapters**: vários adapters instalados ao
-  mesmo tempo, cada um podendo adicionar tags de script, protocolos, drivers,
-  filtros, rotas de API e dados próprios (seção 8).
+- Register device (inventory) and each person’s login credentials.
+- Write **execution scripts** that mix protocol blocks (`<ssh>`, `<telnet>`,
+  `<netconf>`, `<snmp>` ...) and use the output of each block as a **variable** in the
+  following blocks.
+- Run scripts on demand (CLI or API) or **scheduled by cron**.
+- Run on many devices in parallel, with execution history.
+- Be extensible with **adapters**: multiple adapters installed at the same time, each
+  one being able to add script tags, protocols, drivers, filters, API routes and own
+  data (section 8).
 
-## 2. Arquitetura (workspace de crates)
+## 2. Architecture (crates workspace)
 
 ```
 pongate/
 ├── Cargo.toml                 # [workspace], versões compartilhadas
 ├── crates/
-│   ├── pongate-core/          # tipos de domínio, erros, trait Transport
-│   ├── pongate-script/        # parser dos scripts (<ssh>, <netconf> ...) + AST
-│   ├── pongate-template/      # variáveis e templates ({{ var }}), filtros
-│   ├── pongate-engine/        # executor: roda o AST nos dispositivos
-│   ├── pongate-inventory/     # equipamentos, grupos, credenciais (cofre)
-│   ├── pongate-store/         # trait Store + SQLite (padrão), PostgreSQL, MySQL/MariaDB, MongoDB
-│   ├── pongate-history/       # histórico de execuções no banco
-│   ├── pongate-schedule/      # agendamentos: seletor + cron + paralelismo limitado
-│   ├── pongate-runner/        # execução de rodadas (CLI, agendador e API)
-│   ├── pongate-auth/          # chaves da API (escopos, hash, expiração)
-│   ├── pongate-api/           # API REST (axum) + OpenAPI
+│   ├── pongate-core/          # domain types, errors, trait Transport
+│   ├── pongate-script/        # script parser (<ssh>, <netconf> ...) + AST
+│   ├── pongate-template/      # variables and templates ({{ var }}), filters
+│   ├── pongate-engine/        # executor: runs AST on devices
+│   ├── pongate-inventory/     # device, groups, credentials (vault)
+│   ├── pongate-store/         # trait Store + SQLite (default), PostgreSQL, MySQL/MariaDB, MongoDB
+│   ├── pongate-history/       # bank execution history
+│   ├── pongate-schedule/      # schedules: selector + cron + limited parallelism
+│   ├── pongate-runner/        # round execution (CLI, scheduler and API)
+│   ├── pongate-auth/          # API keys (scopes, hash, expiration)
+│   ├── pongate-api/           # REST API (axum) + OpenAPI
 │   ├── transports/
-│   │   ├── pongate-ssh/       # SSH CLI interativo (russh)
-│   │   ├── pongate-telnet/    # Telnet (implementação própria sobre tokio)
-│   │   ├── pongate-netconf/   # NETCONF sobre subsistema SSH (RFC 6241/6242)
+│   │   ├── pongate-ssh/       # Interactive SSH CLI (russh)
+│   │   ├── pongate-telnet/    # Telnet (own implementation on Tokyo)
+│   │   ├── pongate-netconf/   # NETCONF over SSH subsystem (RFC 6241/6242)
 │   │   └── pongate-snmp/      # SNMP v1/v2c/v3
-│   ├── pongate-drivers/       # perfis por fabricante + CliSession (prompt, paginação, enable)
-│   └── pongate-testkit/       # equipamentos e servidores falsos para os testes (não publicado)
+│   ├── pongate-drivers/       # profiles by manufacturer + CliSession (prompt, pagination, enable)
+│   └── pongate-testkit/       # fake device and servers for testing (unpublished)
 └── bins/
-    └── pongate/               # pacote dos binários: CLI `pongate` (run, validate, inventory,
-                               # schedule, apikey ...) e `src/bin/pongated.rs` (API + agendador)
+    └── pongate/               # binary package: CLI `pongate` (run, validate, inventory,
+                               # schedule, apikey...) and `src/bin/pongated.rs` (API + scheduler)
 ```
 
-Regras de dependência (de baixo para cima, sem ciclos):
+Dependency rules (bottom to top, no cycles):
 
-- `pongate-core` não depende de nenhum outro crate do projeto.
-- Os transports dependem só de `core` (e `drivers` para SSH/Telnet).
-- `engine` depende de `core`, `script`, `template` e dos transports por
-  *feature flags* (`ssh`, `telnet`, `netconf`, `snmp`), assim dá para compilar
-  só o que precisa.
-- `store` só depende de crates externos; `inventory` depende de `core` e
-  `store`.
-- `api` e `scheduler` dependem de `engine`, `inventory` e `store`.
-- `adapter-host` depende de `core` e expõe um `Registry` que o `engine`, a
-  `api` e o `scheduler` consultam. Os protocolos nativos se registram no mesmo
-  `Registry`, então adapter e built-in são tratados igual.
-- Os binários só fazem a "colagem".
+- `pongate-core` does not depend on any other crate in the project.
+- Transports only depend on `core` (and `drivers` for SSH/Telnet).
+- `engine` depends on `core`, `script`, `template` and transports by *feature flags*
+  (`ssh`, `telnet`, `netconf`, `snmp`), so you can compile only what you need.
+- `store` only depends on external crates; `inventory` depends on `core` and `store`.
+- `api` and `scheduler` depend on `engine`, `inventory` and `store`.
+- `adapter-host` depends on `core` and exposes a `Registry` that `engine`, `api`, and
+  `scheduler` query. Native protocols register on the same `Registry`, so adapter and
+  built-in are treated the same.
+- Binaries only do the "gluing".
 
-### 2.1 Trait de transporte
+### 2.1 Transport Trait
 
-Todo protocolo implementa a mesma interface, o engine não sabe qual é:
+Every protocol implements the same interface, the engine doesn't know which one it is:
 
 ```rust
 #[async_trait]
@@ -73,17 +71,17 @@ pub trait Transport: Send {
 }
 ```
 
-`Output` guarda `raw: String`, `lines`, `structured: Option<serde_json::Value>`
-(XML do NETCONF e varbinds do SNMP viram JSON), `duration` e `status`.
+`Output` stores `raw: String`, `lines`, `structured: Option<serde_json::Value>` (NETCONF
+XML and SNMP varbinds become JSON), `duration` and `status`.
 
-Uma sessão por (dispositivo, protocolo) é aberta sob demanda e reaproveitada
-durante o script inteiro.
+One session per (device, protocol) is opened on demand and reused throughout the entire
+script.
 
-## 3. Formato do script
+## 3. Script Format
 
-Arquivo `.pg` (texto). Tags de protocolo com conteúdo **cru**: tudo entre
-`<ssh>` e `</ssh>` é enviado como está (após interpolar `{{ }}`), então
-comandos com `<`, `>` ou `|` não quebram o parser.
+`.pg` file (text). Protocol tags with **raw** content: everything between `<ssh>` and
+`</ssh>` is sent as is (after interpolating `{{ }}`), so commands with `<`, `>` or `|`
+do not break the parser.
 
 ```xml
 <vars>
@@ -122,396 +120,394 @@ vlan {{ vlan }}
 <log>{{ device.name }}: {{ model }}, uptime {{ uptime.value }}</log>
 ```
 
-Atributos comuns em todo bloco: `as` (nome da variável de saída),
-`device`/`group` (alvo, padrão = dispositivo atual), `timeout`,
-`on_error="fail|continue|retry(3)"`, `expect` (regex de prompt, SSH/Telnet),
-`parse="textfsm:template|regex|json|xml"`.
+Common attributes throughout block: `as` (output variable name), `device`/`group`
+(target, default = current device), `timeout`, `on_error="fail|continue|retry(3)"`,
+`expect` (prompt regex, SSH/Telnet), `parse="textfsm:template|regex|json|xml"`.
 
-Variáveis disponíveis: `device.*` (dados do inventário), `vars.*`, saídas
-anteriores por nome (`ver.raw`, `ver.lines[0]`, `ifaces.structured...`),
-`env.*` e `run.*` (id, horário, quem disparou).
+Available variables: `device.*` (inventory data), `vars.*`, previous exits by name
+(`ver.raw`, `ver.lines[0]`, `ifaces.structured...`), `env.*` and `run.*` (id, time, who
+fired).
 
-Escape por destino (v0.12.1): no corpo de `<ssh>`, `<telnet>` e `<snmp>`
-(uma linha por comando) um valor com quebra de linha ou caractere de
-controle é erro, para uma variável não virar comando extra; no corpo de
-`<netconf>` o valor é escapado como XML. `| safe` libera de propósito.
-Atributos, `<log>` e `<set>` não mudam.
+Escape by destination (v0.12.1): in the body of `<ssh>`, `<telnet>` and `<snmp>` (one
+line per command) a value with a line break or control character is an error, so a
+variable does not become an extra command; in the body of `<netconf>` the value is
+escaped as XML. `| safe` releases on purpose. Attributes, `<log>` and `<set>` do not
+change.
 
-Transação: `<transaction>` com passos, `<rollback>` logo depois de cada
-passo que se desfaz e `<verify>` opcional no fim (seção 12).
+Transaction: `<transaction>` with steps, `<rollback>` immediately after each unraveling
+step, and optional `<verify>` at the end (section 12).
 
-Espera: `<wait seconds="N"/>` pausa; `<wait> blocos </wait>` repete os
-blocos até responderem sem erro e, se houver `until="texto"` ou
-`regex="..."`, até a saída (do último bloco ou da variável em `from`)
-bater. `interval`, `timeout`, `on_error="fail|continue"` e `as`. Erro de
-bloco dentro do `<wait>` vira nova tentativa com sessão reaberta.
+Wait: `<wait seconds="N"/>` pause; `<wait> blocos </wait>` repeats the blocks until they
+respond without error and, if there is `until="texto"` or `regex="..."`, until the
+output (of the last block or of the variable in `from`) hits. `interval`, `timeout`,
+`on_error="fail|continue"` and `as`. Block error within `<wait>` becomes a new attempt
+with the session reopened.
 
-Lógica: `<if>`, `<for>`, `<set>` cobrem o básico. Para lógica mais pesada,
-um bloco `<rhai>...</rhai>` (linguagem embutida Rhai) com acesso às mesmas
-variáveis. Assim não inventamos uma linguagem de programação dentro das tags.
+Logic: `<if>`, `<for>`, `<set>` cover the basics. For heavier logic, a
+`<rhai>...</rhai>` block (Rhai built-in language) with access to the same variables. So
+we don't invent a programming language inside the tags.
 
-## 4. Inventário e credenciais
+## 4. Inventory and credentials
 
-- `Device { name, host, platform, kind, ports, groups, tags, vars }` +
-  credencial própria opcional (por nome).
+- `Device { name, host, platform, kind, ports, groups, tags, vars }` + optional own
+  credential (by name).
 - `Group { name, description, credential, kind, vars }`.
-- **Tipos de dispositivo** (v0.10): `DeviceKind { name, label, description,
-  source }`, onde `source` é `builtin` (router, switch, firewall, olt, onu,
-  access_point, wireless_controller, load_balancer, bras, radio, cpe,
-  server, ups, other) ou `custom` (coleção `device_kinds` no banco, criado
-  pela CLI/API/import). Embutidos são só leitura. O tipo é do cadastro e
-  não vem de adapter: a lógica por tipo de equipamento fica no script. O equipamento herda o `kind` do primeiro
-  grupo que tiver um quando não tem o próprio; `kind` desconhecido é
-  recusado; tipo em uso não pode ser removido. Fica em `device.kind` no
-  script e no histórico, e é o principal seletor de alvos dos
-  agendamentos (seção 7).
+- **Device types** (v0.10): `DeviceKind { name, label, description, source }`, where
+  `source` is `builtin` (router, switch, firewall, olt, onu, access_point,
+  wireless_controller, load_balancer, bras, radio, cpe, server, ups, other) or `custom`
+  (`device_kinds` collection in the database, created by CLI/API/import). Built-ins are
+  read-only. Device kinds belong to inventory, not adapters. Scripts handle
+  kind-specific logic. A device without its own `kind` inherits it from the first
+  group that defines one. Unknown kinds are rejected. Kinds in use cannot be removed.
+  It is located at `device.kind` in the script and history, and is the main target
+  selector for schedules (section 7).
 - `Credential { name, kind: Password | Key | SnmpCommunity | SnmpV3{...} }`
-- Herança grupo → equipamento: variáveis dos grupos na ordem da lista (o
-  último vence), variáveis do equipamento vencem as dos grupos; credencial
-  do equipamento ou do primeiro grupo que tiver uma.
-- `platform` escolhe o driver (`cisco_ios`, `huawei_vrp`, `juniper_junos`,
-  `mikrotik_routeros`, `generic` ...).
-- Segredos cifrados em repouso com AES-256-GCM: nonce aleatório por valor,
-  formato versionado (`1 || nonce || cifrado`) e o nome da credencial como
-  dado associado. Chave mestra de 256 bits fora do banco (arquivo 0600 ou
-  `PONGATE_MASTER_KEY`), com um valor de verificação no banco para recusar
-  chave errada. Nunca aparecem em logs, no export nem na API.
-- As referências (grupo de um equipamento, credencial de um grupo) são
-  conferidas no `pongate-inventory`, não por chave estrangeira, para valer
-  igual em todos os bancos.
-- Import/export em YAML (sem segredos) para versionar o inventário em git.
+- Group inheritance → device: group variables in the order of the list (the last one
+  wins), device variables beat those of the groups; device credential or the first group
+  that has one.
+- `platform` chooses the driver (`cisco_ios`, `huawei_vrp`, `juniper_junos`,
+  `mikrotik_routeros`, `generic`...).
+- Secrets encrypted at rest with AES-256-GCM: random nonce by value, versioned format
+  (`1 || nonce || cifrado`) and the credential name as associated data. 256-bit master
+  key out of the database (file 0600 or `PONGATE_MASTER_KEY`), with an verification value in the database
+  to reject wrong key. They never appear in logs, export or the API.
+- References (device group, group credential) are checked in `pongate-inventory`, not by
+  foreign key, to be valid equally in all databases.
+- Import/export in YAML (without secrets) to version the inventory in git.
 
-### 4.1 Bancos de dados
+### 4.1 Databases
 
-`pongate-store` define a trait `Store`: registros JSON identificados por
-nome dentro de uma coleção (`devices`, `groups`, `credentials`, `meta`, e
-depois `runs`, `schedules`, dados de adapters). Toda regra de negócio fica
-acima dela, então qualquer banco que guarde um documento por chave serve.
+`pongate-store` defines the trait `Store`: JSON records identified by name within a
+collection (`devices`, `groups`, `credentials`, `meta`, and then `runs`, `schedules`,
+adapter data). Every business rule is above it, so any database that keeps a document by key
+will do.
 
-| Banco | Implementação | Feature |
+| Database | Implementation | Feature |
 | --- | --- | --- |
-| SQLite (padrão) | `sqlx`, SQLite embutido, arquivo local em WAL | `sqlite` |
+| SQLite (default) | `sqlx`, embedded SQLite, local file in WAL | `sqlite` |
 | PostgreSQL | `sqlx` + rustls | `postgres` |
-| MySQL / MariaDB | `sqlx` + rustls, nomes com `utf8mb4_bin` | `mysql` |
-| MongoDB | driver oficial `mongodb`, documento nativo | `mongodb` |
+| MySQL/MariaDB | `sqlx` + rustls, names with `utf8mb4_bin` | `mysql` |
+| MongoDB | official driver `mongodb`, native document | `mongodb` |
 
-SQL usa uma tabela `pongate_records (collection, name, data)`; o MongoDB usa
-uma coleção `pongate_<coleção>` com o nome em `_id`. O histórico de
-execuções tem tabela própria, `pongate_runs (id, started_at, device,
-script, status, trigger, data)`, com índices nas colunas de filtro e o
-documento completo em `data` (no MongoDB, a coleção `pongate_runs`). O banco é escolhido
-pela URL (`--db`/`PONGATE_DB`). A mesma bateria de testes roda nos quatro
-(SQLite sempre; os outros no CI com serviços reais).
+SQL uses a `pongate_records (collection, name, data)` table; MongoDB uses a
+`pongate_<coleção>` collection with the name `_id`. The execution history has its own
+table, `pongate_runs (id, started_at, device, script, status, trigger, data)`, with
+indexes on the filter columns and the complete document in `data` (in MongoDB, the
+`pongate_runs` collection). The database is chosen by URL (`--db`/`PONGATE_DB`). The same
+battery of tests runs on all four (SQLite always; the others on CI with real services).
 
-No Unix o arquivo SQLite é criado com permissão 0600 (só o dono); um
-arquivo que já existe é apertado para 0600 quando possível (v0.13).
+In Unix, the SQLite file is created with permission 0600 (only the owner); a file that
+already exists is tightened to 0600 when possible (v0.13).
 
-## 5. Drivers de fabricante (SSH/Telnet)
+## 5. Manufacturer Drivers (SSH/Telnet)
 
-O ponto mais difícil de CLI interativa é saber quando o comando terminou.
-Cada driver define:
+The hardest part of interactive CLI is knowing when the command has finished. Each
+driver defines:
 
-- regex de prompt (normal, enable, config);
-- comando para desligar paginação (`terminal length 0`, `screen-length 0 temporary` ...);
-- como entrar/sair do modo enable/config;
-- padrões de erro (`% Invalid input`, `Error:`) que viram falha do bloco.
+- prompt regex (normal, enable, config);
+- command to turn off paging (`terminal length 0`, `screen-length 0 temporary` ...);
+- how to enter/exit enable/config mode;
+- error patterns (`% Invalid input`, `Error:`) that result in block failure.
 
-Drivers em TOML embutidos (`crates/pongate-drivers/drivers/*.toml`) +
-possibilidade de o usuário cadastrar os próprios sem recompilar
-(`--drivers-dir`). A lógica de diálogo com a CLI (`CliSession`) fica no
-`pongate-drivers` e funciona sobre qualquer fluxo de bytes, então SSH e
-Telnet usam o mesmo código.
+Built-in TOML drivers (`crates/pongate-drivers/drivers/*.toml`) + possibility for the
+user to register their own without recompiling (`--drivers-dir`). The dialog logic with
+the CLI (`CliSession`) is in `pongate-drivers` and works over any stream of bytes, so
+SSH and Telnet use the same code.
 
 ## 6. API (pongated) (v0.12)
 
-`pongated` serve a API REST (axum) e roda o agendador no mesmo processo,
-com a mesma trava por equipamento (`DeviceLocks`): API e cron nunca mexem
-no mesmo equipamento ao mesmo tempo. A execução fica no crate
-`pongate-runner`, usado pela CLI, pelo agendador e pela API.
+`pongated` serves the REST API (axum) and runs the scheduler in the same process, with
+the same lock per device (`DeviceLocks`): API and cron never touch the same device at
+the same time. The execution is in the `pongate-runner` crate, used by the CLI, the
+scheduler and the API.
 
-- Tudo em `/api/v1`, JSON nos dois sentidos, erros como `{"error": "..."}`.
-- Autenticação por chave (`pongate-auth`): `pgk_<prefixo>_<segredo>` em
-  `Authorization: Bearer` ou `X-API-Key`. O banco guarda nome, escopo,
-  prefixo, SHA-256, expiração, último uso e revogação (coleção `api_keys`);
-  a chave só aparece na criação (`pongate apikey create`).
-- Escopos: `read` (consulta), `run` (consulta + `POST /runs` e
-  `POST /schedules/{name}/run`), `admin` (tudo, inclusive cadastro,
-  credenciais e scripts).
-- Rotas: `/health` e `/openapi.json` (sem chave), `/me`,
-  `/devices`, `/groups`, `/kinds`, `/credentials` (CRUD; segredos entram e
-  nunca saem), `/scripts` (pasta de scripts do daemon; `PUT` valida antes de
-  gravar) e `/scripts/validate`, `/runs` (script da pasta ou texto + alvos
-  por nome ou seletor; `wait` ou 202 e andamento em `/runs/{batch}`),
-  `/schedules` (CRUD com próximo disparo e alvos atuais) e
-  `/schedules/{name}/run`, `/history` (filtros e paginação) e
-  `/history/{id}`.
-- Toda rodada da API roda numa tarefa própria (também com `wait`), então
-  o cliente desistir não corta a execução; o `pongated` para no Ctrl+C ou
-  SIGTERM esperando as rodadas da API e do agendador, e ao subir fecha
-  como interrompidas as execuções da API desta máquina que ficaram
-  `running` (v0.12.1).
-- O último uso de uma chave fica em `meta` (`api_key_used:<nome>`), fora do
-  registro da chave: a conferência nunca regrava a chave e não desfaz uma
-  revogação feita ao mesmo tempo (v0.12.1).
-- Execuções da API vão para o histórico com origem `api` e o nome da chave
-  como usuário; o disparo manual de um agendamento fica com origem
-  `schedule` e o nome da chave como usuário.
-- v0.13: a chave `run` só roda scripts da pasta do daemon; `source` (texto
-  livre) e `host_key: accept-any` exigem `admin`. `secret_vars` entram no
-  template mas saem mascaradas (`***`) do histórico. A conferência da chave
-  busca pelo prefixo num índice em memória (renovado a cada 5 s), sem ler
-  todas as chaves a cada pedido. API e agendador dividem um pool só de
-  conexões. `--known-hosts`/`PONGATE_KNOWN_HOSTS` define o arquivo de chaves
-  de host; leitura e escrita dele rodam fora do runtime, uma escrita por vez.
-  Gravação de script é atômica (arquivo temporário + rename).
-- OpenAPI 3.1 escrita à mão (`crates/pongate-api/src/openapi.json`); um
-  teste confere que toda rota da especificação existe no router.
-- Depois: eventos ao vivo (SSE) em `/runs/{batch}/events`, RBAC por grupo
-  de equipamentos, rotas de adapters.
+- All in `/api/v1`, JSON both ways, errors like `{"error": "..."}`.
+- Key authentication (`pongate-auth`): `pgk_<prefixo>_<segredo>` on `Authorization:
+  Bearer` or `X-API-Key`. The database stores name, scope, prefix, SHA-256, expiration, last
+  use and revocation (`api_keys` collection); the key only appears at creation (`pongate
+  apikey create`).
+- Scopes: `read` (query), `run` (query + `POST /runs` and `POST /schedules/{name}/run`),
+  `admin` (everything, including registration, credentials and scripts).
+- Routes: `/health` and `/openapi.json` (keyless), `/me`, `/devices`, `/groups`,
+  `/kinds`, `/credentials` (CRUD; secrets in and never out), `/scripts` (daemon scripts
+  folder; `PUT` validates before writing), and `/scripts/validate`, `/runs` (folder
+  script or text + targets by name or selector; `wait` or 202 and progress in
+  `/runs/{batch}`), `/schedules` (CRUD with next trigger and current targets) and
+  `/schedules/{name}/run`, `/history` (filters and pagination) and `/history/{id}`.
+- Every batch of the API runs in its own task (also with `wait`), so the client giving
+  up does not interrupt execution; `pongated` stops at Ctrl+C or SIGTERM waiting for the
+  API and scheduler runs, and when it goes up, it closes the API executions of this
+  machine that remained `running` (v0.12.1) as interrupted.
+- The last use of a key is in `meta` (`api_key_used:<nome>`), outside the key registry:
+  the conference never rewrites the key and does not undo a revocation made at the same
+  time (v0.12.1).
+- API executions go into history with origin `api` and key name as user; manual
+  triggering of a schedule has the origin `schedule` and the name of the key as user.
+- v0.13: the `run` key only runs scripts from the daemon folder; `source` (free text)
+  and `host_key: accept-any` require `admin`. `secret_vars` enter the template but are
+  masked (`***`) from the history. The key check searches for the prefix in an index in
+  memory (renewed every 5 s), without reading all the keys with each request. API and
+  scheduler share a pool of connections only. `--known-hosts`/`PONGATE_KNOWN_HOSTS`
+  defines the host key file; reading and writing it runs outside the runtime, one write
+  at a time. Script recording is atomic (temporary file + rename).
+- OpenAPI 3.1 handwritten (`crates/pongate-api/src/openapi.json`); a test checks that
+  every route in the specification exists on the router.
+- After: live events (SSE) in `/runs/{batch}/events`, RBAC per device group, adapter
+  routes.
 
-## 7. Agendamento (v0.11)
+## 7. Scheduling (v0.11)
 
-- Um agendamento liga **um script** a **um seletor de equipamentos** e a
-  **uma expressão cron** (crate `pongate-schedule`, coleção `schedules`
-  no banco do inventário). O seletor (`pongate_inventory::Selector`) é
-  resolvido no banco a cada disparo, então um equipamento novo entra
-  sozinho na próxima rodada: `kind` (efetivo, com herança do grupo),
-  `platform`, `group`, `tag` e nome. Critérios diferentes se somam (E), o
-  mesmo critério repetido vale qualquer valor (OU), e os valores aceitam
-  `*` (`huawei*`). Tipo, grupo e equipamento escritos errado são
-  recusados no cadastro.
-- Concorrência limitada por agendamento (`max_parallel`, padrão 3, até
-  64): `buffer_unordered` sobre a lista de equipamentos; quando um termina,
-  o próximo entra. Falha num equipamento (sem credencial, plataforma
-  desconhecida, bloco com erro, rede) vira resultado `failed` e não para
-  os outros.
-- Cron de 5 campos (minuto) ou 6 (segundo primeiro), `@daily` etc., com
-  fuso opcional (`chrono-tz`); sem fuso vale o horário local da máquina.
-- `pongate schedule daemon` relê a lista a cada volta (no máximo 30 s),
-  então edições valem sem reiniciar. Disparos perdidos com a máquina
-  parada viram uma rodada só (a mais recente). Um agendamento que ainda
-  está rodando tem o disparo pulado (sem fila). Uma trava por equipamento
-  impede dois agendamentos de mexerem no mesmo equipamento ao mesmo
-  tempo. Ctrl+C espera as rodadas em andamento.
-- v0.13: uma tarefa por equipamento (com semáforo de `max_parallel`), então
-  o paralelismo é real; a trava do equipamento é tomada antes de contar o
-  tempo, e `device_timeout` corta um equipamento travado sem parar os
-  outros. Com `pongated` e `schedule daemon` no mesmo banco, só um líder
-  dispara (registro `scheduler_leader` em `meta`, renovado a cada volta,
-  assumido por outro depois de 90 s sem renovação; é uma trava de melhor
-  esforço, sem compare-and-swap). Com o banco fora, o agendador não avança
-  o último disparo e tenta de novo na próxima volta.
-- Cada equipamento da rodada vira uma execução no histórico com origem
-  `schedule`, `trigger_name` = nome do agendamento e `batch` = id da
-  rodada; o resumo da última rodada fica no próprio agendamento
-  (`last_run`).
+- A schedule links **a script** to **an device selector** and **a cron expression**
+  (crate `pongate-schedule`, collection `schedules` in the inventory database). The selector
+  (`pongate_inventory::Selector`) is resolved in the database with each trigger, so a new piece
+  of device enters alone in the next batch: `kind` (effective, with group inheritance),
+  `platform`, `group`, `tag` and name. Different criteria add up (AND), the same
+  repeated criteria is worth any value (OR), and the values accept `*` (`huawei*`).
+  Wrongly written type, group and device are rejected in the registration.
+- Limited competition by schedule (`max_parallel`, pattern 3, up to 64):
+  `buffer_unordered` on the device list; when one finishes, the next comes in. Failure
+  of a device (no credential, unknown platform, block with error, network) becomes a
+  `failed` result and not for others.
+- 5 (minute) or 6 (second first) fields cron, `@daily` etc., with optional time zone
+  (`chrono-tz`); without a time zone, the machine's local time is valid.
+- `pongate schedule daemon` rereads the list every turn (maximum 30 s), so edits are
+  valid without restarting. Missed triggers when the machine is stopped become a single
+  batch (the most recent). A schedule that is still running has the trigger skipped (no
+  queue). A per-device lock prevents two schedules from using the same device at the
+  same time. Ctrl+C waits for batches in progress.
+- v0.13: one task per device (with semaphore of `max_parallel`), so parallelism is real;
+  the device lock is taken before counting time, and `device_timeout` cuts a locked
+  device without stopping the others. With `pongated` and `schedule daemon` on the same
+  database, only one leader fires (record `scheduler_leader` in `meta`, renewed every tick,
+  taken over by another after 90 s without renewal; it is a best-effort lock, without
+  compare-and-swap). With the database out, the scheduler does not advance the last trigger and
+  tries again on the next tick.
+- Each piece of device in the batch becomes an execution in the history with origin
+  `schedule`, `trigger_name` = schedule name and `batch` = batch id; the summary of the
+  last batch is in the schedule itself (`last_run`).
 - CLI: `pongate schedule add|edit|list|show|enable|disable|remove|run-now|daemon`;
-  `run-now --dry-run` mostra quem entraria.
-- Depois: serviço `pongated` com a API; política de sobreposição
-  configurável (`skip`/`queue`); `<inventory kind="olt" as="olts"/>` +
-  `<for>` dentro do script para casos avançados.
+  `run-now --dry-run` shows who would enter.
+- After: `pongated` service with the API; configurable overlay policy (`skip`/`queue`);
+  `<inventory kind="olt" as="olts"/>` + `<for>` inside the script for advanced cases.
 
-## 7.1 Histórico de execuções (v0.8)
+## 7.1 Execution history (v0.8)
 
-`pongate-history` grava cada execução no banco do inventário, nos quatro
-bancos. A execução entra com status `running` antes do primeiro bloco e é
-atualizada no fim, então uma execução interrompida continua visível.
+`pongate-history` writes each run to the inventory database across all four databases. The
+execution enters status `running` before the first block and is updated at the end, so
+an interrupted execution remains visible.
 
-- Origem: `manual` (CLI), `schedule` (cron) ou `api`, com nome do
-  agendamento/cliente, usuário e máquina.
-- Script (nome, caminho e conteúdo na hora), equipamento, nomes das
-  credenciais (geral e por protocolo; nunca o segredo), variáveis de
-  entrada, início, fim, duração, status (`running`, `ok`, `failed`) e erro.
-- Passos na ordem: blocos (o que foi enviado já com as variáveis,
-  atributos, saída bruta e estruturada, erro, tentativas que falharam,
-  duração), variáveis definidas, `<log>` e andamento do `<wait>`. Saídas
-  acima de 1 MiB são cortadas com aviso, e a execução inteira fica com no
-  máximo 8 MiB (as maiores saídas são reduzidas), para caber no limite de
-  16 MB do MongoDB (v0.12.1).
-- Status `rolled_back` (v0.14) quando uma `<transaction>` foi desfeita
-  por completo; `backups` com a configuração guardada antes das mudanças
-  e `rollback_of` na execução que restaurou um backup (seção 12).
-- Segredos fora do histórico (v0.13): senhas, enable, community e
-  passphrases da credencial usada, valores de `--secret-var`/`secret_vars`
-  e o que passar pelo filtro `| secret` viram `***` em comandos, saídas,
-  variáveis e erros antes de gravar (valores com menos de 3 caracteres não
-  são mascarados).
-- Filtros diferenciam maiúsculas e acentos em todos os bancos (no MySQL as
-  colunas `device`/`script` são `utf8mb4_bin`, com migração automática).
-- Ids ordenáveis pelo tempo (`<ms em hexa>-<aleatório>`); consulta por id,
-  começo do id ou `last`; filtros por equipamento, script, status, origem e
-  período, com paginação. É a mesma consulta que a API vai expor em
-  `GET /api/v1/runs`.
-- CLI: `pongate history list|show|prune`; `pongate run` grava por padrão
+- Source: `manual` (CLI), `schedule` (cron) or `api`, with name of the schedule/client,
+  user and machine.
+- Script (name, path and content at the time), device, credential names (general and per
+  protocol; never the secret), input variables, start, end, duration, status (`running`,
+  `ok`, `failed`) and error.
+- Steps in order: blocks (what was sent with variables, attributes, raw and structured
+  output, error, failed attempts, duration), defined variables, `<log>` and progress of
+  `<wait>`. Outputs above 1 MiB are trimmed with warning, and the entire run is left
+  with a maximum of 8 MiB (larger outputs are trimmed), to fit within MongoDB's
+  (v0.12.1) 16 MB limit.
+- Status `rolled_back` (v0.14) when a `<transaction>` was completely undone; `backups`
+  with the configuration saved before the changes and `rollback_of` in the run that
+  restored a backup (section 12).
+- Secrets outside the history (v0.13): passwords, enable, community and passphrases of
+  the credential used, `--secret-var`/`secret_vars` values and what passes through the
+  `| secret` filter become `***` in commands, outputs, variables and errors before
+  recording (values with less than 3 characters are not masked).
+- Filters differentiate case and accents in all databases (in MySQL the columns
+  `device`/`script` are `utf8mb4_bin`, with automatic migration).
+- Ids sortable by time (`<ms em hexa>-<aleatório>`); query by id, start of id or `last`;
+  filters by device, script, status, origin and period, with pagination. It's the same
+  query that the API will expose in `GET /api/v1/runs`.
+- CLI: `pongate history list|show|prune`; `pongate run` writes by default
   (`--no-history`, `--trigger`, `--trigger-name`, `--user`).
 
-## 8. Adapters (v0.15)
+## 8. Adapters
 
-O núcleo executa blocos; o que é "extra" chega por adapter, e vários
-adapters rodam juntos. Um adapter traz **tags de script** (protocolo novo,
-API de outro sistema, tratamento de texto) e **drivers de fabricante**. O
-tipo do equipamento NÃO vem de adapter: fica no cadastro (seção 4).
+The kernel executes blocks; what is "extra" arrives per adapter, and several adapters
+run together. An adapter brings **script tags** (new protocol, API from another system,
+text processing) and **vendor drivers**. The type of device does NOT come from the
+adapter: it is in the registration (section 4).
 
-### 8.1 Feito na v0.15
+### 8.1 WASM adapters in v0.15
 
-- Crate `pongate-adapter-host`: manifesto (`pongate-adapter.toml`), pasta
-  dos instalados (`Registry`, um `state.toml` por adapter com ligado,
-  permissões liberadas e configuração) e execução no wasmtime 48 LTS
-  (Component Model). Interface WIT `pongate:adapter@0.1.0`
-  (`wit/adapter.wit`): o adapter exporta `execute(block-request) ->
-  result<block-output, block-error>` e importa `log`, `config`, `secret`
-  e `http`.
-- Cada tag vira um transporte registrado no engine
-  (`Engine::register_transport`), pela tag curta e por `adapter:tag`.
-  Tag repetida entre adapters ligados é erro na carga; tags dos blocos
-  embutidos são recusadas no manifesto.
-- Isolamento: uma instância por execução do script (memória própria),
-  `StoreLimits` de 64 MiB, interrupção por época (relógio de 20 ms) com o
-  `timeout` do bloco, WASI sem sockets, disco ou ambiente; HTTP feito pelo
-  host (ureq + rustls/ring) só para `permissions.net` (`host:porta`,
-  `*.dominio:443`, porta `*`), sem redirecionamento, corpo até 8 MiB.
-  Armadilha (pânico, memória, prazo) descarta a instância.
-- Segredos: só os nomes em `permissions.secrets`; o valor é o primeiro
-  segredo da credencial de mesmo nome no cofre, buscado a cada rodada e
-  mascarado no histórico.
+- Crate `pongate-adapter-host`: manifest (`pongate-adapter.toml`), installed folder
+  (`Registry`, one `state.toml` per adapter with the enabled state, granted permissions and
+  configuration) and execution in wasmtime 48 LTS (Component Model). WIT
+  `pongate:adapter@0.1.0` (`wit/adapter.wit`) interface: the adapter exports
+  `execute(block-request) -> result<block-output, block-error>` and imports `log`,
+  `config`, `secret` and `http`.
+- Each tag becomes a transport registered in the engine (`Engine::register_transport`),
+  by the short tag and by `adapter:tag`. Tag repeated between enabled adapters is a
+  load error; Built-in tags are rejected in the manifest.
+- Isolation: one instance per script execution (own memory), 64 MiB `StoreLimits`,
+  interrupt per epoch (20 ms clock) with the block's `timeout`, WASI without sockets,
+  disk or environment; HTTP made by the host (ureq + rustls/ring) only for
+  `permissions.net` (`host:porta`, `*.dominio:443`, port `*`), without redirection, body
+  up to 8 MiB. Trap (panic, memory, deadline) dismisses the instance.
+- Secrets: only the names in `permissions.secrets`; the value is the first secret of the
+  credential of the same name in the vault, resolved for each batch and masked in
+  history.
 - CLI `pongate adapter install|list|show|enable|disable|config|remove`;
   `--adapters-dir`/`PONGATE_ADAPTERS_DIR`; `GET /api/v1/adapters`.
-- Exemplo em `adapters/examples/texto` (Rust + wit-bindgen, alvo
-  `wasm32-wasip2`), com o `.wasm` no repositório para os testes.
+- Example in `adapters/examples/texto` (Rust + wit-bindgen, target `wasm32-wasip2`),
+  with `.wasm` in the repository for testing.
 
-### 8.1.1 Feito na v0.16
+### 8.1.1 Adapter catalog in v0.16
 
-- Catálogo embutido no binário (`bins/pongate/catalog`, copiado de
-  `adapters/<nome>` por `adapters/build-catalog.sh`; um teste confere que
-  as cópias batem): `pongate adapter available` e `install <nome>`.
-- Adapter oficial `datacom`: driver `datacom_dmos` (com `config_abort`) e
-  tag `<datacom>` que lê saídas do DmOS (tabelas pela linha de traços,
-  `chave : valor`, RSSI) em JSON. O adapter não fala com o equipamento
-  (WASM sem sockets): os comandos vão pelo `<ssh>`/`<netconf>` e o adapter
-  trata o texto (`from="var"`).
+- Catalog embedded in the binary (`bins/pongate/catalog`, copied from `adapters/<nome>`
+  by `adapters/build-catalog.sh`; a test checks that the copies match): `pongate adapter
+  available` and `install <nome>`.
+- Official `datacom` adapter: `datacom_dmos` driver (with `config_abort`) and
+  `<datacom>` tag that reads DmOS outputs (dashline tables, `chave : valor`, RSSI) in
+  JSON. The adapter does not talk to the device (WASM without sockets): the commands go
+  through `<ssh>`/`<netconf>` and the adapter handles the text (`from="var"`).
 
-### 8.1.2 Feito na v0.17
+### 8.1.2 Host SQL in v0.17
 
-- Função `sql` do host (`query`/`execute`, sqlx MySQL), só para os bancos
-  de `permissions.db`. Login: credencial liberada do cofre (usuário e
-  senha) > `user`/`password` > URL. Conexão guardada por rodada; limites de
-  linhas, bytes e tempo. O SQL é o que o autor escreveu; valores só como
-  parâmetros.
-- `State.allowed`: o admin libera rede, bancos e segredos depois de
-  instalar (`pongate adapter allow|deny`).
-- Adapter oficial `mysql` (tag `<mysql>`). PostgreSQL e outros bancos
-  podem entrar na mesma função `sql` pelo esquema da URL.
+- Host function `sql` (`query`/`execute`, sqlx MySQL), only for `permissions.db`
+  databases. Login: credential released from the vault (username and password) >
+  `user`/`password` > URL. Connection saved per batch; Line, byte and time limits. The
+  SQL is what the author wrote; values only as parameters.
+- `State.allowed`: the admin releases network, databases and secrets after installing
+  (`pongate adapter allow|deny`).
+- Official adapter `mysql` (tag `<mysql>`). PostgreSQL and other databases can enter the
+  same `sql` function via the URL scheme.
 
-### 8.2 Próximos pontos de extensão
+### 8.1.3 Native adapters in v0.18
 
-| Ponto de extensão | Exemplo |
+- The registry loads WASM components or trusted native executables. A native
+  package names a platform-specific executable beside `pongate-adapter.toml`
+  with `native = "worker"` under `[adapter]`. Installation and updates require
+  `--trust-native`, even with `--yes`. The registry records this trust in
+  `state.toml` and rejects untrusted native packages at load time.
+- The host starts up to four persistent workers on demand per loaded adapter.
+  Each worker serves one request at a time. The block deadline
+  covers waiting for a worker and the exchange. A timeout, cancelled exchange
+  or broken protocol discards the worker. Later calls can spawn a replacement.
+- Protocol version `1`: every request on stdin and reply on stdout starts with
+  a four-byte unsigned big-endian payload length, followed by UTF-8 JSON. Each
+  payload is at most 16 MiB. Reserve stdout for frames and flush each reply.
+  A request contains `version`, `session` (an opaque unsigned 64-bit ID),
+  `tag`, `target` (`host`, `port`, `platform`),
+  `body`, `attrs`, `vars`, `config`, `db` (allowed database destinations) and
+  `credential` (the selected, permitted vault credential or `null`). A reply
+  contains `version` and exactly one of `output` (`raw` and optional `parsed`)
+  or `error` (string). `parsed` is exposed as `structured` in scripts. The host
+  does not surface worker error strings or stderr, which might contain secrets.
+  Workers have no session affinity and timed-out calls are not retried.
+- The worker runs without a shell and does not inherit the host's environment
+  (except `SystemRoot` on Windows). This is not a sandbox: filesystem and
+  network access are limited only by the OS permissions of the host account.
+  Manifest permissions control what pongate passes to the worker, not the
+  worker's operating system access. The worker implements its own data access.
+- `adapters/mysql-native` is a standalone MySQL/MariaDB worker. It implements
+  `<mysql>` with the same adapter name as the WASM catalog package and enforces
+  the database allowlist supplied with each request.
+
+### 8.2 Next extension points
+
+| Extension point | Example |
 |---|---|
-| **Filtro/função de template** | `{{ ver.raw \| parse_huawei_version }}` |
+| **Filter/template function** | `{{ ver.raw \| parse_huawei_version }}` |
 | **Parser** | `parse="myadapter:interfaces"` |
-| **Hook de execução** | `before_run`, `after_block`, `on_error` (ex.: notificar Telegram) |
-| **Rotas de API** | `/api/v1/adapters/backup/...` |
-| **Dados próprios** | coleções com prefixo do adapter |
-| **Fonte de inventário** | sincronizar equipamentos de um IPAM, CMDB ou planilha |
-| **Instalação pela API** | `POST /api/v1/adapters` com o pacote |
-| **Cache do compilado** | guardar o código nativo do cranelift por versão |
+| **Execution hook** | `before_run`, `after_block`, `on_error` (e.g. notify Telegram) |
+| **API Routes** | `/api/v1/adapters/backup/...` |
+| **Own data** | collections with adapter prefix |
+| **Inventory Source** | synchronize device from an IPAM, CMDB or spreadsheet |
+| **Installation via API** | `POST /api/v1/adapters` with package |
+| **Compiled cache** | save cranelift native code by version |
 
-### 8.3 Regras
+### 8.3 Rules
 
-- Versão da interface WIT semântica; mudança incompatível sobe o pacote
-  (`pongate:adapter@0.2.0`) e o host recusa componente que não fala a
-  interface na instalação.
-- Cada chamada tem prazo e limite de memória; adapter com bug não derruba
-  o daemon.
-- O adapter recebe as variáveis do script; segredo de cofre só por
-  `secret()` com permissão.
+- Semantic WIT interface version; incompatible change uploads the package
+  (`pongate:adapter@0.2.0`) and the host rejects a component that does not speak the
+  interface during installation.
+- Both backends have call deadlines. WASM also enforces a per-instance memory
+  limit and mediates access to the vault through `secret()`. Native workers
+  enforce a frame limit, not a process memory limit.
 
-## 9. Stack sugerida
+## 9. Suggested Stack
 
-| Área | Crate |
+| Area | Crate |
 |---|---|
 | Async | `tokio` |
-| SSH / NETCONF | `russh` (puro Rust) |
-| Telnet | implementação própria (negociação IAC simples) |
+| SSH/NETCONF | `russh` (pure Rust) |
+| Telnet | own implementation (simple IAC negotiation) |
 | SNMP | `snmp2` (v1/v2c/v3) |
 | XML | `quick-xml` |
 | Templates | `minijinja` |
-| Lógica embutida | `rhai` |
-| Adapters | `wasmtime` (Component Model, WIT) |
+| Embedded logic | `rhai` |
+| Adapters | `wasmtime` (Component Model, WIT) or `tokio::process` (framed JSON over stdio) |
 | API | `axum` + `utoipa` |
-| Banco | `sqlx` (SQLite / PostgreSQL / MySQL) e `mongodb` |
-| Cofre | `aes-gcm` (AES-256-GCM), `zeroize` |
+| Database | `sqlx` (SQLite/PostgreSQL/MySQL) and `mongodb` |
+| Safe | `aes-gcm` (AES-256-GCM), `zeroize` |
 | Cron | `croner` |
 | CLI | `clap` |
 | Logs | `tracing` |
-| Erros | `thiserror` (libs), `anyhow` (bins) |
+| Errors | `thiserror` (libs), `anyhow` (bins) |
 
 ## 10. Roadmap
 
-1. ✅ **Fundação**: workspace, `core`, CI (fmt, clippy, test), parser de
-   script com testes de snapshot.
-2. ✅ **SSH CLI**: `pongate-ssh` + drivers `generic` e `cisco_ios`; `pongate run
-   script.pg --host x` funcionando com variáveis.
-3. ✅ **Inventário e cofre**: CRUD, grupos com herança, credenciais
-   cifradas, import/export YAML; SQLite, PostgreSQL, MySQL/MariaDB e MongoDB.
-4. ✅ **Telnet** (v0.5): `pongate-telnet` com negociação de opções e
-   login, reaproveitando a `CliSession` do SSH; um script pode misturar
-   `<ssh>` e `<telnet>` no mesmo equipamento.
-5. ✅ **NETCONF** (v0.6): `pongate-netconf` sobre o subsistema SSH `netconf`,
-   framing 1.0 e 1.1, `get`, `get-config`, `edit-config`, `commit`,
-   `lock`/`unlock` e RPC livre, com a resposta convertida para JSON.
-6. ✅ **SNMP** (v0.7): `pongate-snmp` v1/v2c com `get`, `get-next`, `walk`,
-   `bulk-walk` e `set`; credencial por protocolo no inventário.
-7. ✅ **Histórico de execuções** (v0.8): cada execução e cada passo gravados
-   no banco (origem manual/agendada/API, usuário, tempos, status, saídas e
-   variáveis, sem segredos) e `pongate history`.
-8. ✅ **Motor de scripts à prova de falhas** (v0.9): testes de propriedade
-   e fuzzing do parser e dos templates, teste por modelo do engine com
-   transporte simulado, terminal com saída picotada e sequências ANSI,
-   cobertura medida no CI.
-9. ✅ **Tipos de dispositivo** (v0.10): OLT, switch, roteador, firewall...
-   no cadastro (próprio ou herdado do grupo), filtráveis
-   (`pongate device list --kind olt`); tipos personalizados no banco.
-10. ✅ **Agendamentos** (v0.11, seção 7): script + seletor de
-    equipamentos (tipo, plataforma, grupo, tag) + cron, com no máximo N
-    equipamentos ao mesmo tempo, `pongate schedule daemon` e histórico com
-    origem `schedule`.
-11. ✅ **Rollback** (v0.14, seção 12): `<transaction>`/`<rollback>`/
-    `<verify>`, candidate e confirmed-commit no NETCONF, backup antes da
-    mudança e `pongate rollback`.
-12. **Engine**: `if/for`, `<inventory>`; mais drivers (Huawei, Juniper,
-    MikroTik).
-13. ✅ **API + daemon** (v0.12, seção 6): API REST com chaves por escopo,
-    OpenAPI e o `pongated` com o agendador junto.
-14. **Agents distribuídos** (seção 13): execução a partir de servidores
-    diferentes, com atualização automática.
-15. ✅ **Adapters** (v0.15, seção 8): `pongate-adapter-host` (WIT,
-    wasmtime, permissões), tags e drivers de adapter e `pongate adapter`;
-    depois filtros, hooks, rotas de API e dados próprios.
+1. ✅ **Foundation**: workspace, `core`, CI (fmt, clippy, test), script parser with
+   snapshot tests.
+2. ✅ **SSH CLI**: `pongate-ssh` + `generic` and `cisco_ios` drivers; `pongate run
+   script.pg --host x` working with variables.
+3. ✅ **Inventory and vault**: CRUD, groups with inheritance, encrypted credentials,
+   import/export YAML; SQLite, PostgreSQL, MySQL/MariaDB and MongoDB.
+4. ✅ **Telnet** (v0.5): `pongate-telnet` with option negotiation and login, reusing
+   `CliSession` from SSH; a script can mix `<ssh>` and `<telnet>` on the same device.
+5. ✅ **NETCONF** (v0.6): `pongate-netconf` over the SSH subsystem `netconf`, framing 1.0
+   and 1.1, `get`, `get-config`, `edit-config`, `commit`, `lock`/`unlock` and free RPC,
+   with the response converted to JSON.
+6. ✅ **SNMP** (v0.7): `pongate-snmp` v1/v2c with `get`, `get-next`, `walk`, `bulk-walk`
+   and `set`; credential per protocol in the inventory.
+7. ✅ **Execution history** (v0.8): each execution and each step recorded in the database
+   (manual/scheduled/API source, user, times, status, outputs and variables, without
+   secrets) and `pongate history`.
+8. ✅ **Fail-safe script engine** (v0.9): property tests and fuzzing of the parser and
+   templates, test by engine model with simulated transport, terminal with perforated
+   output and ANSI sequences, coverage measured in the CI.
+9. ✅ **Device types** (v0.10): OLT, switch, router, firewall... in registration (own or
+   inherited from the group), filterable (`pongate device list --kind olt`); custom
+   types in the database.
+10. ✅ **Schedules** (v0.11, section 7): script + device selector (type, platform, group,
+    tag) + cron, with a maximum of N device at the same time, `pongate schedule daemon`
+    and history with origin `schedule`.
+11. ✅ **Rollback** (v0.14, section 12): `<transaction>`/`<rollback>`/ `<verify>`,
+    candidate and confirmed-commit in NETCONF, backup before the change and `pongate
+    rollback`.
+12. **Engine**: `if/for`, `<inventory>`; more drivers (Huawei, Juniper, MikroTik).
+13. ✅ **API + daemon** (v0.12, section 6): REST API with scope keys, OpenAPI and
+    `pongated` with the scheduler together.
+14. **Distributed agents** (section 13): running from different servers, with automatic
+    updating.
+15. ✅ **Adapters** (v0.15, section 8): `pongate-adapter-host` (WIT, wasmtime,
+    permissions), tags and adapter drivers and `pongate adapter`; then filters, hooks,
+    API routes and own data.
 16. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
-17. Extras (muitos como adapters): SFTP/SCP para backup, gNMI, RESTCONF, UI web, notificações (webhook, e-mail).
+17. Extras (many as adapters): SFTP/SCP for backup, gNMI, RESTCONF, web UI,
+    notifications (webhook, email).
 
-## 11. Regras do repositório
+## 11. Repository Rules
 
-- Todo commit com autor `Pedrvisk <pedrobrbrpedro@gmail.com>`.
-- Idioma: variáveis, funções, tipos, nomes de crates, tags e atributos de
-  script em **inglês**. Comentários no código, `README.md` e mensagens de
-  commit em **português**.
-- `agents.md` é local e está no `.gitignore`.
-- `cargo fmt` e `cargo clippy -D warnings` limpos antes de commitar.
+- Every commit with author `Pedrvisk <pedrobrbrpedro@gmail.com>`.
+- Language: variables, functions, types, crate names, tags and script attributes in
+  **English**. Code comments, `README.md` and commit messages in **Portuguese**.
+- `agents.md` is local and is in `.gitignore`.
+- Cleaned `cargo fmt` and `cargo clippy -D warnings` before committing.
 
 ## 12. Rollback (v0.14)
 
-Desfazer uma mudança que deu errado, em três níveis.
+Undo a change that went wrong, on three levels.
 
-1. **`<transaction>` com `<rollback>` e `<verify>`** no script. Cada passo
-   pode ter o seu desfazer logo depois; se um passo (ou o `<verify>` do
-   fim) falha, o engine roda os `<rollback>` dos passos que já tinham dado
-   certo, em ordem inversa, e a execução termina como `rolled_back` no
-   histórico (`failed` se algum `<rollback>` falhar; todos são tentados).
-   O `<rollback>` do passo que falhou e o de um passo `on_error="continue"`
-   que falhou não rodam. Sem transação dentro de transação nem dentro de
-   `<wait>` (lá falha vira tentativa). O AST tem `Node::Transaction` com
-   `steps: Vec<TxStep { node, rollback }>` e `verify`.
+1. **`<transaction>` with `<rollback>` and `<verify>`** in the script. Each step can be
+   undone soon after; if a step (or the `<verify>` at the end) fails, the engine runs
+   the `<rollback>` of the steps that had already succeeded, in reverse order, and the
+   execution ends as `rolled_back` in the history (`failed` if any `<rollback>` fails;
+   all are tried). The failed step `<rollback>` and the failed step
+   `on_error="continue"` do not run. No transaction within a transaction or within
+   `<wait>` (failure becomes an attempt). AST has `Node::Transaction` with `steps:
+   Vec<TxStep { node, rollback }>` and `verify`.
 
    ```xml
    <transaction backup="true">
@@ -526,68 +522,61 @@ Desfazer uma mudança que deu errado, em três níveis.
    </transaction>
    ```
 
-2. **Transação nativa no transporte.** A trait `Transport` ganhou
-   `tx_begin`/`tx_prepare`/`tx_commit`/`tx_abort` (padrão: sem transação
-   nativa). O engine chama `tx_begin` na primeira vez que um protocolo é
-   usado dentro da transação. No NETCONF com `:candidate`: `lock` em
-   `running` e `candidate`, `discard-changes` para começar limpo,
-   `edit-config` sem `target` vai para a `candidate`; antes do `<verify>`,
-   `commit confirmed` com `confirm_timeout` (padrão 120 s) quando há
-   `:confirmed-commit`, senão `commit`; no fim, `commit` de confirmação e
-   `unlock`. Falha antes do commit = `discard-changes`; depois do commit
-   confirmado = `cancel-commit` (1.1) ou fechar a sessão (1.0, o
-   equipamento volta sozinho). Os `<rollback>` dos passos num protocolo
-   desfeito nativamente são pulados; se o protocolo não conseguiu desfazer
-   (commit sem confirmed), eles rodam. Dentro da transação, `op="commit"`,
-   `discard-changes`, `cancel-commit`, `lock` e `unlock` são recusados.
-   Sessão que cai no meio da transação nativa vira erro (as mudanças
-   pendentes se perderam) e a transação volta.
+2. **Native transaction on transport.** Trait `Transport` gained
+   `tx_begin`/`tx_prepare`/`tx_commit`/`tx_abort` (default: no native transaction). The
+   engine calls `tx_begin` the first time a protocol is used within the transaction. In
+   NETCONF with `:candidate`: `lock` in `running` and `candidate`, `discard-changes` to
+   start clean, `edit-config` without `target` goes to `candidate`; before `<verify>`,
+   `commit confirmed` with `confirm_timeout` (default 120 s) when there is
+   `:confirmed-commit`, otherwise `commit`; at the end, confirmation `commit` and
+   `unlock`. Failed before commit = `discard-changes`; after the confirmed commit =
+   `cancel-commit` (1.1) or close the session (1.0, the device returns alone). The
+   `<rollback>` of steps in a natively broken protocol are skipped; if the protocol was
+   unable to undo (commit without confirmed), they run. Within the transaction,
+   `op="commit"`, `discard-changes`, `cancel-commit`, `lock` and `unlock` are declined.
+   A session that crashes in the middle of the native transaction becomes an error
+   (pending changes are lost) and the transaction returns.
 
-3. **Backup e restauração.** `Transport::backup` (NETCONF: `get-config`
-   da `running`, só o conteúdo de `<data>`; SSH/Telnet: `backup_command`
-   do driver, `show running-config` no `cisco_ios`) e
-   `Transport::restore` (NETCONF: `edit-config` com
-   `default-operation=replace`, pela `candidate` + `commit` quando existe;
-   os outros ainda não restauram). Pedido por `--backup` (CLI, agendamento,
-   `backup` na API: antes do primeiro bloco) ou `<transaction
-   backup="true">` (antes do primeiro passo); o protocolo é o NETCONF se o
-   script usa, senão o primeiro bloco que não é SNMP. Fica em
-   `Run.backups` (até 4 MiB cada, mascarado como o resto) com o evento
-   `Event::Backup`. `pongate rollback <execução>` lê o backup, busca a
-   configuração atual (`Engine::fetch_config`), mostra o diff e, com
-   confirmação (`--yes` fora de terminal), chama
-   `Engine::restore_config`, que guarda a configuração do momento antes e
-   grava a restauração como execução nova com `rollback_of` apontando
-   para a original. Backup cortado ou com `***` não é aplicado.
+3. **Backup and restore.** `Transport::backup` (NETCONF: `get-config` from `running`,
+   only the contents of `<data>`; SSH/Telnet: `backup_command` from driver, `show
+   running-config` from `cisco_ios`) and `Transport::restore` (NETCONF: `edit-config`
+   with `default-operation=replace`, from `candidate` + `commit` when it exists; the
+   others still do not restore). Request by `--backup` (CLI, scheduling, `backup` in
+   API: before the first block) or `<transaction backup="true">` (before the first
+   step); the protocol is NETCONF if the script uses it, otherwise the first block is
+   not SNMP. It's in `Run.backups` (up to 4 MiB each, masked like the rest) with the
+   event `Event::Backup`. `pongate rollback <execução>` reads the backup, searches for
+   the current configuration (`Engine::fetch_config`), shows the diff and, with
+   confirmation (`--yes` outside the terminal), calls `Engine::restore_config`, which
+   saves the configuration from the moment before and records the restoration as a new
+   execution with `rollback_of` pointing to the original. Backup cut or with `***` is
+   not applied.
 
-Depois: restauração por CLI com `configure replace` por fabricante (o
-driver dizendo como), rollback pela API (`POST /history/{id}/rollback`) e
-diff semântico de XML.
+After: restore via CLI with `configure replace` by manufacturer (the driver telling you
+how), rollback via API (`POST /history/{id}/rollback`) and XML semantic diff.
 
-## 13. Agents distribuídos (planejado)
+## 13. Distributed agents (planned)
 
-O servidor central (`pongated`) não precisa alcançar todos os
-equipamentos. Agents rodam em servidores espalhados (um por site, por
-cliente, dentro de cada rede isolada) e executam a partir dali.
+The central server (`pongated`) does not need to reach all devices. Agents run on
+scattered servers (one per site, per client, within each isolated network) and execute
+from there.
 
-- **Agent** = o mesmo binário em modo `pongate agent`, com o engine e os
-  transportes. Ele **abre a conexão** para o central (WebSocket/gRPC sobre
-  TLS, com mTLS ou token de registro), então não precisa de porta aberta
-  no site.
-- **Atribuição**: cada dispositivo ou grupo tem um campo `agent` (com
-  herança igual à da credencial). Sem agent, roda no próprio central.
-  Um grupo de agents pode dividir a carga e servir de reserva.
-- **Despacho**: o central monta o job (script, variáveis, credenciais
-  decifradas só para aquele job, cifradas com a chave do agent) e envia; o
-  agent devolve os eventos ao vivo, que vão para o histórico do central.
-  Segredos nunca ficam gravados no agent.
-- **Agendamento**: o cron do central despacha para o agent certo; se o
-  agent estiver offline, o job espera numa fila com prazo ou falha com
-  `agent_offline`, conforme a política do agendamento.
-- **Atualização automática**: o agent informa versão e plataforma; o
-  central oferece a versão nova (binário assinado das GitHub Releases ou
-  espelho interno), o agent baixa, confere a assinatura, troca o binário e
-  reinicia fora de uma execução, com volta automática se não subir.
-  Canal `stable`/`beta` e janela de manutenção configuráveis.
-- **Saúde**: heartbeat, versão, carga e alcance (testes de conexão) de
-  cada agent na API e na CLI (`pongate agent list`).
+- **Agent** = the same binary in `pongate agent` mode, with the engine and transports.
+  It **opens the connection** to the hub (WebSocket/gRPC over TLS, with mTLS or
+  registration token), so there is no need for an open port on the website.
+- **Assignment**: each device or group has a `agent` field (with inheritance the same as
+  the credential). Without an agent, it runs at the center itself. A group of agents can
+  share the load and serve as a reserve.
+- **Dispatch**: the central assembles the job (script, variables, credentials decrypted
+  only for that job, encrypted with the agent's key) and sends it; the agent returns
+  live events, which go to the central history. Secrets are never recorded on the agent.
+- **Scheduling**: the central cron dispatches it to the right agent; if the agent is
+  offline, the job waits in a queue with a deadline or fails with `agent_offline`,
+  depending on the scheduling policy.
+- **Automatic update**: the agent informs version and platform; the central offers the
+  new version (signed binary from GitHub Releases or internal mirror), the agent
+  downloads it, checks the signature, changes the binary and restarts after an
+  execution, with an automatic return if it doesn't go up. Configurable `stable`/`beta`
+  channel and maintenance window.
+- **Health**: heartbeat, version, load and range (connection tests) of each agent in the
+  API and CLI (`pongate agent list`).

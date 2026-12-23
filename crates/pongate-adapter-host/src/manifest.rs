@@ -1,4 +1,4 @@
-//! `pongate-adapter.toml`: o que o adapter é, o que traz e o que pede.
+//! `pongate-adapter.toml`: adapter metadata, capabilities, and permissions.
 
 use std::collections::BTreeMap;
 
@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::AdapterError;
 
-/// Nome do arquivo de manifesto dentro da pasta do adapter.
+/// Manifest filename in the adapter package.
 pub const MANIFEST_FILE: &str = "pongate-adapter.toml";
 
-/// Tags que pertencem ao pongate e nenhum adapter pode usar.
+/// Built-in tags that adapters cannot claim.
 pub const RESERVED_TAGS: &[&str] = &[
     "ssh",
     "telnet",
@@ -28,7 +28,7 @@ pub const RESERVED_TAGS: &[&str] = &[
     "verify",
 ];
 
-/// Manifesto completo.
+/// Complete adapter manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -37,7 +37,7 @@ pub struct Manifest {
     pub provides: Provides,
     #[serde(default)]
     pub permissions: Permissions,
-    /// Configuração aceita, com tipo e se é obrigatória.
+    /// Accepted settings, with types and required flags.
     #[serde(default)]
     pub config: BTreeMap<String, ConfigField>,
 }
@@ -45,55 +45,87 @@ pub struct Manifest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdapterInfo {
-    /// Letras minúsculas, dígitos e `-`; começa com letra.
+    /// Lowercase letters, digits, `-` and `_`, starting with a letter.
     pub name: String,
-    /// SemVer do adapter.
+    /// Adapter SemVer.
     pub version: String,
     #[serde(default)]
     pub description: String,
-    /// Versões do pongate aceitas, ex.: `">=0.15"`.
+    /// Required pongate version range, e.g. `">=0.15"`.
     #[serde(default = "any_version")]
     pub pongate: String,
-    /// Arquivo do componente WebAssembly, relativo à pasta do adapter.
+    /// WebAssembly component path relative to the adapter directory.
     #[serde(default = "default_wasm")]
     pub wasm: String,
+    /// Native executable filename, relative to the adapter directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native: Option<String>,
 }
 
 fn any_version() -> String {
     "*".to_owned()
 }
 
+const DEFAULT_WASM: &str = "adapter.wasm";
+
 fn default_wasm() -> String {
-    "adapter.wasm".to_owned()
+    DEFAULT_WASM.to_owned()
 }
 
-/// O que o adapter acrescenta ao pongate.
+pub(crate) fn validate_native_filename(name: &str) -> Result<(), AdapterError> {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(
+            stem.as_bytes(),
+            [b'C', b'O', b'M', b'0'..=b'9'] | [b'L', b'P', b'T', b'0'..=b'9']
+        );
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        || reserved
+        || name.eq_ignore_ascii_case(MANIFEST_FILE)
+        || name.eq_ignore_ascii_case("state.toml")
+        || name.eq_ignore_ascii_case("drivers")
+    {
+        return Err(AdapterError::Manifest(format!(
+            "native = {name:?} must be a portable executable filename, not a path or reserved name"
+        )));
+    }
+    Ok(())
+}
+
+/// Capabilities the adapter provides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provides {
-    /// Tags de bloco (`<zabbix>`). Também valem qualificadas
-    /// (`<adapter:zabbix>`).
+    /// Block tags (`<zabbix>`), also available qualified (`<adapter:zabbix>`).
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Drivers de fabricante, em `drivers/<nome>.toml` dentro do adapter.
+    /// Vendor drivers in `drivers/<name>.toml` inside the adapter package.
     #[serde(default)]
     pub drivers: Vec<String>,
 }
 
-/// O que o adapter pede além do isolamento padrão (sem rede, disco nem
-/// segredos).
+/// Requested permissions for host services that are denied by default.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Permissions {
-    /// Destinos HTTP(S) liberados: `host:porta`, com `*` no começo do host
-    /// (`*.exemplo.com:443`) ou na porta (`10.0.0.5:*`).
+    /// Allowed HTTP(S) destinations: `host:port`, with a wildcard host prefix
+    /// (`*.example.com:443`) or port (`10.0.0.5:*`).
     #[serde(default)]
     pub net: Vec<String>,
-    /// Credenciais do cofre que o adapter pode ler pelo nome.
+    /// Named vault credentials the adapter can read.
     #[serde(default)]
     pub secrets: Vec<String>,
-    /// Bancos de dados liberados para a função `sql` do host, no mesmo
-    /// formato de `net` (`10.0.0.5:3306`, `*.db.local:3306`).
+    /// Databases allowed for the host `sql` function, in the same format as
+    /// `net` (`10.0.0.5:3306`, `*.db.local:3306`).
     #[serde(default)]
     pub db: Vec<String>,
 }
@@ -103,7 +135,7 @@ impl Permissions {
         self.net.is_empty() && self.secrets.is_empty() && self.db.is_empty()
     }
 
-    /// Junta as duas listas sem repetir.
+    /// Combines permissions without duplicates.
     pub fn union(&self, other: &Permissions) -> Permissions {
         let join = |a: &[String], b: &[String]| {
             let mut out = a.to_vec();
@@ -121,7 +153,7 @@ impl Permissions {
         }
     }
 
-    /// Confere as regras (`host:porta`) e os nomes.
+    /// Validates `host:port` rules and credential names.
     pub fn validate(&self) -> Result<(), AdapterError> {
         for (kind, rules) in [("rede", &self.net), ("banco", &self.db)] {
             for rule in rules {
@@ -141,7 +173,7 @@ impl Permissions {
     }
 }
 
-/// Um campo de configuração.
+/// An adapter setting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigField {
@@ -189,7 +221,7 @@ fn valid_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-/// `host:porta` com `*` permitido no começo do host ou na porta inteira.
+/// `host:port` with `*` allowed as a host prefix or an entire port.
 pub fn valid_net_rule(rule: &str) -> bool {
     let Some((host, port)) = rule.rsplit_once(':') else {
         return false;
@@ -205,7 +237,7 @@ pub fn valid_net_rule(rule: &str) -> bool {
     host_ok && port_ok
 }
 
-/// O destino `host:porta` cabe na regra?
+/// Checks whether the `host:port` destination matches the rule.
 pub fn net_allows(rule: &str, host: &str, port: u16) -> bool {
     let Some((rule_host, rule_port)) = rule.rsplit_once(':') else {
         return false;
@@ -221,7 +253,7 @@ pub fn net_allows(rule: &str, host: &str, port: u16) -> bool {
 }
 
 impl Manifest {
-    /// Lê e confere o manifesto.
+    /// Parses and validates the manifest.
     pub fn parse(text: &str) -> Result<Self, AdapterError> {
         let manifest: Manifest =
             toml::from_str(text).map_err(|e| AdapterError::Manifest(e.to_string()))?;
@@ -250,7 +282,17 @@ impl Manifest {
                 info.pongate
             ));
         }
-        if info.wasm.contains("..") || info.wasm.starts_with(['/', '\\']) || info.wasm.is_empty() {
+        if let Some(native) = &info.native {
+            validate_native_filename(native)?;
+            // An omitted `wasm` field is indistinguishable from the explicit default.
+            if info.wasm != DEFAULT_WASM {
+                return bad("native and a non-default wasm entry cannot be combined".into());
+            }
+        } else if info.wasm.contains("..")
+            || info.wasm.starts_with(['/', '\\'])
+            || (cfg!(windows) && info.wasm.contains(':'))
+            || info.wasm.is_empty()
+        {
             return bad(format!(
                 "wasm = `{}` tem que ficar dentro da pasta",
                 info.wasm
@@ -286,7 +328,7 @@ impl Manifest {
         Ok(())
     }
 
-    /// O adapter roda nesta versão do pongate?
+    /// Checks whether the adapter supports this pongate version.
     pub fn supports(&self, pongate_version: &str) -> bool {
         match (
             semver::VersionReq::parse(&self.adapter.pongate),
@@ -301,6 +343,48 @@ impl Manifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_manifest_requires_portable_leaf_and_excludes_custom_wasm() {
+        let parse = |fields: &str| {
+            Manifest::parse(&format!(
+                "[adapter]\nname = 'native'\nversion = '1.0.0'\n{fields}\n[provides]\ntags = ['native']"
+            ))
+        };
+        let legacy = parse("").unwrap();
+        assert_eq!(legacy.adapter.wasm, "adapter.wasm");
+        assert!(legacy.adapter.native.is_none());
+        let native = parse("native = 'pongate-sql.EXE'").unwrap();
+        assert_eq!(native.adapter.native.as_deref(), Some("pongate-sql.EXE"));
+        assert!(parse("native = 'pongate-sql.exe'\nwasm = 'custom.wasm'").is_err());
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../run.exe",
+            "a/run.exe",
+            r"a\run.exe",
+            r"\run.exe",
+            r"\\host\share\run.exe",
+            r"C:\run.exe",
+            "C:run.exe",
+            "run.exe:stream",
+            "run.exe ",
+            "run.exe.",
+            "CON.exe",
+            "lPt1.exe",
+            "COM¹.exe",
+            "STATE.TOML",
+            "pongate-adapter.toml",
+            "DRIVERS",
+            "RUN~1.EXE",
+        ] {
+            assert!(
+                parse(&format!("native = '{invalid}'")).is_err(),
+                "{invalid:?}"
+            );
+        }
+    }
 
     #[test]
     fn net_rules() {

@@ -1,6 +1,6 @@
 [package]
 name = "pongate-runner"
-description = "Execução do pongate: rodadas em vários equipamentos com paralelismo limitado, histórico e o agendador"
+description = "pongate multi-device runs with bounded parallelism, history, and scheduling"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

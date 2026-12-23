@@ -1,7 +1,3 @@
-//! Função `sql` do host com o adapter oficial `adapters/mysql`.
-//!
-//! Os testes que falam com um MySQL de verdade só rodam com
-//! `PONGATE_TEST_MYSQL=mysql://root:senha@127.0.0.1:3306/banco`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
@@ -84,18 +80,16 @@ async fn database_must_be_allowed() {
     .await
     .unwrap_err();
     let text = err.to_string();
-    assert!(text.contains("não liberado"), "{text}");
+    assert!(text.contains("not allowed"), "{text}");
     assert!(text.contains("--db 192.0.2.10:3306"), "{text}");
 
-    // Liberar outro banco não libera este.
     registry.allow("mysql", &db(&["192.0.2.11:3306"])).unwrap();
     let adapters = load(&registry);
     let err = call(&adapters, "SELECT 1", &[("url", "mysql://192.0.2.10/x")])
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("não liberado"), "{err}");
+    assert!(err.to_string().contains("not allowed"), "{err}");
 
-    // Credencial fora da lista nunca chega à função sql.
     let err = call(
         &adapters,
         "SELECT 1",
@@ -116,12 +110,9 @@ fn allow_and_deny_keep_the_manifest() {
     };
     let installed = registry.allow("mysql", &extra).unwrap();
     assert_eq!(installed.permissions(), extra);
-    // Repetir não duplica.
     let installed = registry.allow("mysql", &extra).unwrap();
     assert_eq!(installed.permissions().db, ["10.0.0.5:3306"]);
-    // Regra inválida é recusada sem mexer no estado.
     assert!(registry.allow("mysql", &db(&["sem-porta"])).is_err());
-    // A atualização mantém o que o admin liberou.
     registry.install(&source(), VERSION).unwrap();
     assert_eq!(registry.get("mysql").unwrap().permissions(), extra);
     let installed = registry.deny("mysql", &db(&["10.0.0.5:3306"])).unwrap();
@@ -129,14 +120,17 @@ fn allow_and_deny_keep_the_manifest() {
     assert_eq!(installed.permissions().secrets, ["banco"]);
 }
 
-/// URL do MySQL de teste, sem a parte de usuário e senha, mais usuário e
-/// senha separados.
 fn test_mysql() -> Option<(String, String, String, String)> {
     let url = std::env::var("PONGATE_TEST_MYSQL").ok()?;
     let rest = url.strip_prefix("mysql://")?;
     let (login, place) = rest.rsplit_once('@')?;
     let (user, password) = login.split_once(':')?;
-    let host_port = place.split('/').next()?.to_owned();
+    let host = place.split('/').next()?;
+    let host_port = if host.contains(':') {
+        host.to_owned()
+    } else {
+        format!("{host}:3306")
+    };
     Some((
         format!("mysql://{place}"),
         user.to_owned(),
@@ -148,7 +142,7 @@ fn test_mysql() -> Option<(String, String, String, String)> {
 #[tokio::test(flavor = "multi_thread")]
 async fn queries_and_writes_on_real_mysql() {
     let Some((url, user, password, host_port)) = test_mysql() else {
-        eprintln!("PONGATE_TEST_MYSQL não definido; pulando");
+        eprintln!("PONGATE_TEST_MYSQL not set; skipping");
         return;
     };
     let (_dir, registry) = installed();
@@ -178,7 +172,6 @@ async fn queries_and_writes_on_real_mysql() {
     .unwrap();
     assert_eq!(out.raw, "0 linha(s) afetada(s)");
 
-    // Parâmetros: o valor nunca entra no texto do comando.
     let insert = "INSERT INTO pg_onus (serial, rx, visto, extra, ativa) VALUES (?, ?, ?, ?, ?)";
     let mut attrs = cred.to_vec();
     attrs.extend([
@@ -194,7 +187,6 @@ async fn queries_and_writes_on_real_mysql() {
         out.structured,
         Some(serde_json::json!({"affected": 1, "last_insert_id": 1}))
     );
-    // Injeção vira só texto.
     let mut attrs = cred.to_vec();
     attrs.extend([
         ("p1", "x'); DROP TABLE pg_onus; --"),
@@ -205,7 +197,6 @@ async fn queries_and_writes_on_real_mysql() {
     ]);
     call(&adapters, insert, &attrs).await.unwrap();
 
-    // Usuário e senha no atributo também valem.
     let attrs = [
         ("url", url.as_str()),
         ("user", user.as_str()),
@@ -229,7 +220,6 @@ async fn queries_and_writes_on_real_mysql() {
     assert_eq!(data["rows"][1]["serial"], "x'); DROP TABLE pg_onus; --");
     assert!(out.raw.starts_with("id | serial"), "{}", out.raw);
 
-    // Limite de linhas.
     let mut attrs = cred.to_vec();
     attrs.push(("limit", "1"));
     let out = call(&adapters, "SELECT serial FROM pg_onus", &attrs)
@@ -239,7 +229,6 @@ async fn queries_and_writes_on_real_mysql() {
     assert_eq!(data["count"], 1);
     assert_eq!(data["truncated"], true);
 
-    // Senha errada: o erro não traz a senha.
     let attrs = [
         ("url", url.as_str()),
         ("user", user.as_str()),
@@ -248,11 +237,75 @@ async fn queries_and_writes_on_real_mysql() {
     let err = call(&adapters, "SELECT 1", &attrs).await.unwrap_err();
     assert!(!err.to_string().contains("senha-errada-123"), "{err}");
 
-    // Erro de SQL chega como erro do bloco.
     let err = call(&adapters, "SELECT * FROM nao_existe", &cred)
         .await
         .unwrap_err();
     assert!(err.to_string().contains("nao_existe"), "{err}");
 
     call(&adapters, "DROP TABLE pg_onus", &cred).await.unwrap();
+}
+
+#[tokio::test]
+async fn native_queries_and_writes_on_real_mysql() {
+    let (Some(binary), Some((url, user, password, host_port))) =
+        (std::env::var_os("PONGATE_NATIVE_MYSQL_BIN"), test_mysql())
+    else {
+        return;
+    };
+    let package = tempfile::tempdir().unwrap();
+    let executable = if cfg!(windows) { "mysql.exe" } else { "mysql" };
+    std::fs::copy(binary, package.path().join(executable)).unwrap();
+    std::fs::write(package.path().join("pongate-adapter.toml"), format!(
+        "[adapter]\nname = 'mysql'\nversion = '0.1.0'\nnative = '{executable}'\n[provides]\ntags = ['mysql']\n"
+    )).unwrap();
+    let installed = tempfile::tempdir().unwrap();
+    let registry = Registry::new(installed.path());
+    assert!(registry.install(package.path(), VERSION).is_err());
+    registry
+        .install_with_trust(package.path(), VERSION, true)
+        .unwrap();
+    registry
+        .allow(
+            "mysql",
+            &Permissions {
+                db: vec![host_port],
+                secrets: vec!["mysql-test".into()],
+                ..Permissions::default()
+            },
+        )
+        .unwrap();
+    let adapters = load(&registry);
+    adapters.set_credential("mysql", "mysql-test", Some(user), password);
+    let attrs = [("url", url.as_str()), ("credential", "mysql-test")];
+    call(&adapters, "DROP TABLE IF EXISTS pg_native_test", &attrs)
+        .await
+        .unwrap();
+    call(
+        &adapters,
+        "CREATE TABLE pg_native_test (v INT NOT NULL)",
+        &attrs,
+    )
+    .await
+    .unwrap();
+    let mut insert = attrs.to_vec();
+    insert.push(("p1", "42"));
+    assert_eq!(
+        call(&adapters, "INSERT INTO pg_native_test VALUES (?)", &insert)
+            .await
+            .unwrap()
+            .structured
+            .unwrap()["affected"],
+        1
+    );
+    assert_eq!(
+        call(&adapters, "SELECT v FROM pg_native_test", &attrs)
+            .await
+            .unwrap()
+            .structured
+            .unwrap()["first"]["v"],
+        42
+    );
+    call(&adapters, "DROP TABLE pg_native_test", &attrs)
+        .await
+        .unwrap();
 }

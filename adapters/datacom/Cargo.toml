@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-description = "Adapter Datacom (DmOS) do pongate: driver CLI e leitura das saídas em JSON"
+description = "Datacom DmOS adapter for pongate: CLI driver and JSON parsing of command output"
 
 # Fora do workspace do pongate: compila para wasm32-wasip2.
 [workspace]

@@ -1,6 +1,6 @@
 [package]
 name = "pongate-inventory"
-description = "Inventário de equipamentos, grupos e cofre de credenciais cifradas do pongate"
+description = "pongate device inventory, groups, and encrypted credential vault"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

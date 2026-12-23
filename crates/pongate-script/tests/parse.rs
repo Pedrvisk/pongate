@@ -3,7 +3,7 @@ use pongate_script::{BlockKind, Node, parse};
 #[test]
 fn full_example_snapshot() {
     let source = include_str!("../../../examples/vlan.pg");
-    let script = parse(source).expect("exemplo deve ser válido");
+    let script = parse(source).expect("example must be valid");
     insta::assert_debug_snapshot!(script);
 }
 
@@ -53,7 +53,7 @@ fn unknown_tag_becomes_adapter_block() {
 fn set_keeps_other_attributes() {
     let script = parse(r#"<set var="m" from="ver" regex="(\S+)"/>"#).unwrap();
     let Node::Set(set) = &script.nodes[0] else {
-        panic!("esperava <set>");
+        panic!("expected <set>");
     };
     assert_eq!(set.var, "m");
     assert_eq!(set.attrs.get("from").map(String::as_str), Some("ver"));
@@ -62,41 +62,44 @@ fn set_keeps_other_attributes() {
 #[test]
 fn errors_have_line_and_column() {
     let cases = [
-        ("<ssh>show version", "linha 1, coluna 1: faltou </ssh>"),
+        ("<ssh>show version", "line 1, column 1: missing </ssh>"),
         (
             "\n\n  show version",
-            "linha 3, coluna 3: texto solto fora de uma tag; coloque comandos dentro de <ssh>, <telnet> ...",
+            "line 3, column 3: unexpected text outside a tag; put commands inside <ssh>, <telnet>, or another block",
         ),
         (
             "<if>\n</if>",
-            "linha 1, coluna 1: <if> precisa do atributo 'cond'",
+            "line 1, column 1: <if> requires the attribute 'cond'",
         ),
         (
             "<if cond=\"a\"><ssh>x</ssh></for>",
-            "linha 1, coluna 26: esperava </if>, encontrou </for>",
+            "line 1, column 26: expected </if>, found </for>",
         ),
-        ("</ssh>", "linha 1, coluna 1: </ssh> sem tag de abertura"),
+        ("</ssh>", "line 1, column 1: </ssh> has no opening tag"),
         (
             "<ssh as=ver>x</ssh>",
-            "linha 1, coluna 9: valor de atributo deve estar entre aspas",
+            "line 1, column 9: attribute value must be quoted",
         ),
         (
             "<ssh as=\"a\" as=\"b\">x</ssh>",
-            "linha 1, coluna 13: atributo 'as' repetido",
+            "line 1, column 13: duplicate 'as' attribute",
         ),
         (
             "<set var=\"x\"></set>",
-            "linha 1, coluna 1: <set> deve ser fechada na própria tag: <set ... />",
+            "line 1, column 1: <set> must be self-closing: <set ... />",
         ),
         (
             "<else/>",
-            "linha 1, coluna 1: <else/> só pode aparecer dentro de <if>",
+            "line 1, column 1: <else/> is only allowed inside <if>",
         ),
         (
             "<vars>\n a = 1\n oops\n</vars>",
-            "linha 3, coluna 1: esperava 'nome = valor', encontrou 'oops'",
+            "line 3, column 1: expected 'name = value', found 'oops'",
         ),
-        ("<!-- sem fim", "linha 1, coluna 1: comentário <!-- sem -->"),
+        (
+            "<!-- sem fim",
+            "line 1, column 1: comment starts with <!-- but is missing -->",
+        ),
     ];
     for (source, expected) in cases {
         let err = parse(source).expect_err(source);
@@ -125,21 +128,21 @@ fn wait_forms() {
     };
     assert_eq!(poll.line, 3);
     assert_eq!(poll.attrs["until"], "Success rate is 100");
-    assert_eq!(script.blocks().len(), 1, "blocks() entra no <wait>");
+    assert_eq!(script.blocks().len(), 1, "blocks() descends into <wait>");
 
     for (bad, expected) in [
-        ("<wait/>", "precisa de `seconds`"),
-        (r#"<wait until="x"/>"#, "precisa de `seconds`"),
+        ("<wait/>", "requires `seconds`"),
+        (r#"<wait until="x"/>"#, "requires `seconds`"),
         (
             r#"<wait seconds="1" until="x"/>"#,
-            "só vale em <wait> com blocos",
+            "requires a <wait> with a body",
         ),
-        ("<wait></wait>", "<wait> vazio"),
+        ("<wait></wait>", "empty <wait>"),
         (
             r#"<wait until="a" regex="b"><ssh>x</ssh></wait>"#,
-            "não os dois",
+            "not both",
         ),
-        ("<wait><ssh>x</ssh>", "faltou fechar <wait>"),
+        ("<wait><ssh>x</ssh>", "missing closing tag for <wait>"),
     ] {
         let err = parse(bad).unwrap_err();
         assert!(err.message.contains(expected), "{bad}: {}", err.message);

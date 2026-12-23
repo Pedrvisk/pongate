@@ -114,7 +114,7 @@ async fn single_get_has_value_and_missing_oid() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "o equipamento retornou erro: noSuchName no OID 1.3.6.1.2.1.1.5.7"
+        "device returned an error: noSuchName at OID 1.3.6.1.2.1.1.5.7"
     );
 }
 
@@ -207,7 +207,7 @@ async fn set_needs_write_community() {
         .unwrap_err();
     assert!(
         err.to_string()
-            .contains("notWritable no OID 1.3.6.1.2.1.1.3.0"),
+            .contains("notWritable at OID 1.3.6.1.2.1.1.3.0"),
         "{err}"
     );
 }
@@ -246,7 +246,7 @@ async fn invalid_blocks_and_credentials() {
     let mut snmp = connected(&agent, "public").await;
     for (body, attrs, expected) in [
         ("", vec![], "pelo menos um OID"),
-        ("1.3.x", vec![], "OID inválido"),
+        ("1.3.x", vec![], "invalid OID"),
         ("1.3.6.1", vec![("op", "explode")], "desconhecida"),
         (
             "1.3.6.1",

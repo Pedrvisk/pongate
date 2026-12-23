@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-description = "Adapter MySQL/MariaDB do pongate: consultas e gravações a partir do script"
+description = "MySQL and MariaDB adapter for pongate scripts: queries and writes"
 
 # Fora do workspace do pongate: compila para wasm32-wasip2.
 [workspace]

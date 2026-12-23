@@ -38,8 +38,8 @@ fn validation() {
     check(&|s| s.timezone = Some("Marte/Olympus".to_owned()), "fuso");
     check(&|s| s.max_parallel = 0, "max_parallel");
     check(&|s| s.max_parallel = 65, "max_parallel");
-    check(&|s| s.targets = Selector::default(), "sem alvos");
-    check(&|s| s.name = "com espaço".to_owned(), "nome");
+    check(&|s| s.targets = Selector::default(), "no targets");
+    check(&|s| s.name = "com espaço".to_owned(), "name");
     check(&|s| s.script = " ".to_owned(), "script");
     check(&|s| s.host_key = Some("talvez".to_owned()), "host_key");
 
@@ -172,7 +172,7 @@ async fn bounded_parallelism_never_exceeds_the_limit() {
         .await;
         assert_eq!(results.len(), 20, "todos rodam, mesmo com falhas");
         assert_eq!(results.iter().filter(|r| r.is_err()).count(), 3);
-        assert_eq!(peak.load(Ordering::SeqCst), limit, "limite {limit}");
+        assert_eq!(peak.load(Ordering::SeqCst), limit, "limit {limit}");
     }
 }
 

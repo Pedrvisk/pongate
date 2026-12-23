@@ -49,7 +49,7 @@ fn create_list_revoke_delete() {
 
     let out = pongate(d, &["apikey", "create", "grafana"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("já existe"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already exists"));
     let out = pongate(d, &["apikey", "create", "x", "--scope", "root"]);
     assert!(!out.status.success());
     let out = pongate(d, &["apikey", "create", "x", "--expires", "ontem"]);

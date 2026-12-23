@@ -24,7 +24,7 @@ const END_OF_MIB_VIEW: u8 = 0x82;
 
 /// Erro ao ler uma mensagem SNMP.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("mensagem SNMP inválida: {0}")]
+#[error("invalid SNMP message: {0}")]
 pub struct BerError(pub String);
 
 fn err<T>(why: impl Into<String>) -> Result<T, BerError> {
@@ -60,9 +60,9 @@ impl FromStr for Oid {
             .split('.')
             .map(|a| a.parse::<u32>())
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| format!("OID inválido: {s:?} (use números separados por ponto)"))?;
+            .map_err(|_| format!("invalid OID: {s:?} (use dot-separated numbers)"))?;
         if arcs.len() < 2 || arcs[0] > 2 || (arcs[0] < 2 && arcs[1] >= 40) {
-            return Err(format!("OID inválido: {s:?}"));
+            return Err(format!("invalid OID: {s:?}"));
         }
         Ok(Oid(arcs))
     }
@@ -183,11 +183,9 @@ pub fn error_status_name(status: i64) -> &'static str {
         16 => "authorizationError",
         17 => "notWritable",
         18 => "inconsistentName",
-        _ => "erro desconhecido",
+        _ => "unknown error",
     }
 }
-
-// ---------------------------------------------------------------- escrita
 
 fn push_len(out: &mut Vec<u8>, len: usize) {
     if len < 0x80 {
@@ -320,15 +318,15 @@ impl Message {
         let version = match msg.integer()? {
             0 => Version::V1,
             1 => Version::V2c,
-            3 => return err("SNMPv3 não é suportado nesta versão"),
-            other => return err(format!("versão {other} desconhecida")),
+            3 => return err("SNMPv3 is not supported in this version"),
+            other => return err(format!("unknown version {other}")),
         };
         let community = msg.expect(OCTET_STRING)?.rest().to_vec();
         let (tag, content) = msg.any()?;
         let kind = PduType::from_tag(tag).ok_or_else(|| BerError(format!("PDU 0x{tag:02x}")))?;
         let mut pdu = Reader::new(content);
         let request_id = i32::try_from(pdu.integer()?)
-            .map_err(|_| BerError("request-id fora do intervalo".to_owned()))?;
+            .map_err(|_| BerError("request-id out of range".to_owned()))?;
         let error_status = pdu.integer()?;
         let error_index = pdu.integer()?;
         let mut list = pdu.expect(SEQUENCE)?;
@@ -353,8 +351,6 @@ impl Message {
     }
 }
 
-// ---------------------------------------------------------------- leitura
-
 struct Reader<'a> {
     data: &'a [u8],
 }
@@ -376,16 +372,16 @@ impl<'a> Reader<'a> {
         let (&tag, rest) = self
             .data
             .split_first()
-            .ok_or_else(|| BerError("mensagem cortada".to_owned()))?;
+            .ok_or_else(|| BerError("truncated message".to_owned()))?;
         let (&first, mut rest) = rest
             .split_first()
-            .ok_or_else(|| BerError("tamanho ausente".to_owned()))?;
+            .ok_or_else(|| BerError("missing length".to_owned()))?;
         let len = if first < 0x80 {
             usize::from(first)
         } else {
             let count = usize::from(first & 0x7f);
             if count == 0 || count > 4 || rest.len() < count {
-                return err("tamanho inválido");
+                return err("invalid length");
             }
             let mut len = 0usize;
             for &b in &rest[..count] {
@@ -395,7 +391,7 @@ impl<'a> Reader<'a> {
             len
         };
         if rest.len() < len {
-            return err("conteúdo menor que o tamanho declarado");
+            return err("content is shorter than its declared length");
         }
         let (content, after) = rest.split_at(len);
         self.data = after;
@@ -405,7 +401,7 @@ impl<'a> Reader<'a> {
     fn expect(&mut self, tag: u8) -> Result<Reader<'a>, BerError> {
         let (got, content) = self.any()?;
         if got != tag {
-            return err(format!("esperava 0x{tag:02x}, veio 0x{got:02x}"));
+            return err(format!("expected 0x{tag:02x}, got 0x{got:02x}"));
         }
         Ok(Reader::new(content))
     }
@@ -417,7 +413,7 @@ impl<'a> Reader<'a> {
 
 fn decode_signed(bytes: &[u8]) -> Result<i64, BerError> {
     if bytes.is_empty() || bytes.len() > 8 {
-        return err("inteiro com tamanho inválido");
+        return err("invalid integer length");
     }
     let mut value: i64 = if bytes[0] & 0x80 != 0 { -1 } else { 0 };
     for &b in bytes {
@@ -432,14 +428,14 @@ fn decode_unsigned(bytes: &[u8], max: u64) -> Result<u64, BerError> {
         other => other,
     };
     if trimmed.is_empty() || trimmed.len() > 8 {
-        return err("inteiro sem sinal com tamanho inválido");
+        return err("invalid unsigned integer length");
     }
     let mut value: u64 = 0;
     for &b in trimmed {
         value = (value << 8) | u64::from(b);
     }
     if value > max {
-        return err("inteiro sem sinal fora do intervalo");
+        return err("unsigned integer out of range");
     }
     Ok(value)
 }
@@ -450,7 +446,7 @@ fn decode_oid(bytes: &[u8]) -> Result<Oid, BerError> {
     for (i, &b) in bytes.iter().enumerate() {
         value = (value << 7) | u64::from(b & 0x7f);
         if value > u64::from(u32::MAX) {
-            return err("OID com número grande demais");
+            return err("OID component is too large");
         }
         if b & 0x80 == 0 {
             if arcs.is_empty() {
@@ -466,11 +462,11 @@ fn decode_oid(bytes: &[u8]) -> Result<Oid, BerError> {
             }
             value = 0;
         } else if i == bytes.len() - 1 {
-            return err("OID cortado");
+            return err("truncated OID");
         }
     }
     if arcs.is_empty() {
-        return err("OID vazio");
+        return err("empty OID");
     }
     Ok(Oid(arcs))
 }
@@ -485,7 +481,7 @@ fn decode_value(tag: u8, content: &[u8]) -> Result<Value, BerError> {
         IP_ADDRESS => {
             let ip: [u8; 4] = content
                 .try_into()
-                .map_err(|_| BerError("IpAddress sem 4 bytes".to_owned()))?;
+                .map_err(|_| BerError("IpAddress must be 4 bytes".to_owned()))?;
             Value::IpAddress(ip)
         }
         COUNTER32 => Value::Counter32(decode_unsigned(content, u32_max)? as u32),
@@ -496,7 +492,7 @@ fn decode_value(tag: u8, content: &[u8]) -> Result<Value, BerError> {
         NO_SUCH_OBJECT => Value::NoSuchObject,
         NO_SUCH_INSTANCE => Value::NoSuchInstance,
         END_OF_MIB_VIEW => Value::EndOfMibView,
-        other => return err(format!("tipo de valor 0x{other:02x} desconhecido")),
+        other => return err(format!("unknown value type 0x{other:02x}")),
     })
 }
 

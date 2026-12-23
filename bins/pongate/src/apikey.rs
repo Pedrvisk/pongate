@@ -11,31 +11,31 @@ use crate::context::StoreArgs;
 
 #[derive(Subcommand)]
 pub enum ApiKeyCommand {
-    /// Cria uma chave e mostra ela UMA vez (o banco guarda só o hash)
+    /// Create a key and display it once (the database stores only the hash)
     Create {
-        /// Nome da chave (aparece no histórico das execuções que ela dispara)
+        /// Key name (recorded in the history of the runs it triggers)
         name: String,
-        /// read = só consulta; run = consulta e executa; admin = tudo
+        /// Access level: read-only (read), read and execute (run), or full access (admin)
         #[arg(long, default_value = "read")]
         scope: Scope,
-        /// Vencimento: duração (30d, 12h, 2w) ou data UTC (2027-01-31)
-        #[arg(long, value_name = "QUANDO")]
+        /// Expiration: duration (30d, 12h, 2w) or UTC date (2027-01-31)
+        #[arg(long, value_name = "WHEN")]
         expires: Option<String>,
-        /// Para que serve a chave
+        /// Purpose of the key
         #[arg(long)]
         description: Option<String>,
     },
-    /// Lista as chaves (sem o segredo)
+    /// List keys without their secrets
     List {
-        /// Saída em JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Mostra uma chave (sem o segredo)
+    /// Show a key without its secret
     Show { name: String },
-    /// Revoga: a chave para de funcionar e o registro fica
+    /// Revoke a key without deleting its record
     Revoke { name: String },
-    /// Apaga o registro da chave
+    /// Delete a key record
     Delete { name: String },
 }
 
@@ -44,18 +44,18 @@ fn when(ms: Option<i64>) -> String {
 }
 
 fn print_key(key: &ApiKey, now: i64) {
-    println!("nome:        {}", key.name);
-    println!("escopo:      {}", key.scope);
-    println!("situação:    {}", key.status(now));
-    println!("prefixo:     {}", key.prefix);
+    println!("name:        {}", key.name);
+    println!("scope:       {}", key.scope);
+    println!("status:      {}", key.status(now));
+    println!("prefix:      {}", key.prefix);
     if let Some(description) = &key.description {
-        println!("descrição:   {description}");
+        println!("description: {description}");
     }
-    println!("criada:      {}", time::display(key.created_at_ms));
-    println!("vence:       {}", when(key.expires_at_ms));
-    println!("último uso:  {}", when(key.last_used_at_ms));
+    println!("created:     {}", time::display(key.created_at_ms));
+    println!("expires:     {}", when(key.expires_at_ms));
+    println!("last used:   {}", when(key.last_used_at_ms));
     if key.revoked_at_ms.is_some() {
-        println!("revogada:    {}", when(key.revoked_at_ms));
+        println!("revoked:     {}", when(key.revoked_at_ms));
     }
 }
 
@@ -63,7 +63,7 @@ pub async fn apikey(command: ApiKeyCommand, store: &StoreArgs) -> anyhow::Result
     let url = store.db_url()?;
     let keys = ApiKeys::connect(&url).await.with_context(|| {
         format!(
-            "não consegui abrir o banco {}",
+            "could not open database {}",
             pongate_store::redact_url(&url)
         )
     })?;
@@ -78,12 +78,12 @@ pub async fn apikey(command: ApiKeyCommand, store: &StoreArgs) -> anyhow::Result
             let expires = expires.map(|e| parse_expiry(&e, now)).transpose()?;
             let (key, secret) = keys.create(&name, scope, expires, description).await?;
             eprintln!(
-                "chave `{}` criada (escopo {}, vence: {}).",
+                "Created key `{}` (scope {}, expires: {}).",
                 key.name,
                 key.scope,
                 when(key.expires_at_ms)
             );
-            eprintln!("guarde agora: ela não aparece de novo.");
+            eprintln!("Save the key now. It will not be shown again.");
             println!("{secret}");
         }
         ApiKeyCommand::List { json } => {
@@ -91,11 +91,13 @@ pub async fn apikey(command: ApiKeyCommand, store: &StoreArgs) -> anyhow::Result
             if json {
                 println!("{}", serde_json::to_string_pretty(&list)?);
             } else if list.is_empty() {
-                eprintln!("nenhuma chave (crie com `pongate apikey create NOME --scope read`)");
+                eprintln!(
+                    "No keys found (create one with `pongate apikey create NAME --scope read`)"
+                );
             } else {
                 println!(
-                    "{:<20} {:<6} {:<8} {:<14} {:<17} ÚLTIMO USO",
-                    "NOME", "ESCOPO", "SITUAÇÃO", "PREFIXO", "VENCE"
+                    "{:<20} {:<6} {:<8} {:<14} {:<17} LAST USED",
+                    "NAME", "SCOPE", "STATUS", "PREFIX", "EXPIRES"
                 );
                 for key in list {
                     println!(
@@ -113,11 +115,11 @@ pub async fn apikey(command: ApiKeyCommand, store: &StoreArgs) -> anyhow::Result
         ApiKeyCommand::Show { name } => print_key(&keys.get(&name).await?, now),
         ApiKeyCommand::Revoke { name } => {
             keys.revoke(&name).await?;
-            eprintln!("chave `{name}` revogada");
+            eprintln!("Revoked key `{name}`");
         }
         ApiKeyCommand::Delete { name } => {
             keys.delete(&name).await?;
-            eprintln!("chave `{name}` apagada");
+            eprintln!("Deleted key `{name}`");
         }
     }
     Ok(ExitCode::SUCCESS)

@@ -320,7 +320,7 @@ async fn orphan_runs_are_closed() {
     assert_eq!(closed, 1);
     let saved = history.get(&orphan.id).await.unwrap();
     assert_eq!(saved.status, RunStatus::Failed);
-    assert!(saved.error.unwrap().contains("interrompida"));
+    assert!(saved.error.unwrap().contains("interrupted"));
     assert!(saved.finished_at.is_some());
     for id in [&elsewhere.id, &cli.id] {
         assert_eq!(history.get(id).await.unwrap().status, RunStatus::Running);
@@ -408,7 +408,7 @@ async fn rolled_back_transactions_and_backups() {
     });
     run.record(&Event::Transaction {
         line: 2,
-        message: "início da transação".to_owned(),
+        message: "transaction started".to_owned(),
     });
     let cause = pongate_engine::EngineError::Attr {
         line: 5,
@@ -450,8 +450,8 @@ async fn rolled_back_transactions_and_backups() {
             line: 5,
             message: "falhou".to_owned(),
         }),
-        failures: vec!["<rollback> da linha 7: caiu".to_owned()],
+        failures: vec!["<rollback> on line 7: caiu".to_owned()],
     }));
     assert_eq!(run.status, RunStatus::Failed);
-    assert!(run.error.as_deref().unwrap().contains("mas com falhas"));
+    assert!(run.error.as_deref().unwrap().contains("with failures"));
 }

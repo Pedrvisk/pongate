@@ -1,6 +1,6 @@
 [package]
 name = "pongate-telnet"
-description = "Transporte Telnet (CLI interativa) do pongate"
+description = "Interactive Telnet transport for pongate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

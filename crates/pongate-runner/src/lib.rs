@@ -38,7 +38,7 @@ pub enum RunnerError {
     #[error("{0}")]
     Script(String),
 
-    #[error("não consegui ler {path}: {source}")]
+    #[error("failed to read {path}: {source}")]
     Io {
         path: String,
         source: std::io::Error,
@@ -375,7 +375,7 @@ pub async fn run_job(
         resolve_adapter_secrets(&services.adapters, &services.inventory, &services.vault).await
     {
         observer.warn(&format!(
-            "segredo `{name}` liberado para um adapter não existe no cofre"
+            "secret `{name}` granted to an adapter is missing from the vault"
         ));
     }
     let engine = build_engine(
@@ -413,7 +413,7 @@ pub async fn run_job(
     while let Some(joined) = tasks.join_next().await {
         match joined {
             Ok(result) => results.push(result),
-            Err(err) => observer.warn(&format!("tarefa de equipamento falhou: {err}")),
+            Err(err) => observer.warn(&format!("device task failed: {err}")),
         }
     }
     results.sort_by(|a, b| a.device.cmp(&b.device));
@@ -473,10 +473,7 @@ impl DeviceCtx {
         if !self.platforms.contains(&resolved.device.platform) {
             return finish(
                 "failed",
-                Some(format!(
-                    "plataforma desconhecida `{}`",
-                    resolved.device.platform
-                )),
+                Some(format!("unknown platform `{}`", resolved.device.platform)),
                 None,
             );
         }
@@ -499,7 +496,7 @@ impl DeviceCtx {
             && let Err(err) = history.begin(&run).await
         {
             self.observer
-                .warn(&format!("[{name}] não consegui gravar no histórico: {err}"));
+                .warn(&format!("[{name}] failed to save to history: {err}"));
         }
         self.observer.device_started(&name);
         let work = self.engine.run(&self.job.script, &input, |event| {
@@ -523,7 +520,7 @@ impl DeviceCtx {
             }
             None => {
                 let reason = format!(
-                    "passou do tempo máximo do equipamento ({} s)",
+                    "exceeded the device time limit ({} s)",
                     limit.unwrap_or_default()
                 );
                 run.interrupt(&reason);
@@ -535,7 +532,7 @@ impl DeviceCtx {
                 Ok(()) => Some(run.id.clone()),
                 Err(err) => {
                     self.observer
-                        .warn(&format!("[{name}] não consegui gravar no histórico: {err}"));
+                        .warn(&format!("[{name}] failed to save to history: {err}"));
                     None
                 }
             },
@@ -545,7 +542,7 @@ impl DeviceCtx {
             Ok(Ok(report)) if report.all_ok() => finish("ok", None, history_id),
             Ok(Ok(_)) => finish(
                 "failed",
-                Some("um ou mais blocos falharam".to_owned()),
+                Some("one or more blocks failed".to_owned()),
                 history_id,
             ),
             Ok(Err(err)) => {
@@ -620,7 +617,7 @@ pub async fn record_last_run(services: &Services, report: &BatchReport, observer
     };
     if let Err(err) = services.schedules.record_last_run(&report.name, last).await {
         observer.warn(&format!(
-            "não consegui gravar o resumo no agendamento {}: {err}",
+            "failed to save the summary for schedule {}: {err}",
             report.name
         ));
     }
@@ -673,7 +670,7 @@ pub async fn scheduler(
             Err(err) => {
                 // Banco fora do ar: `last_check` fica onde estava, para os
                 // disparos deste intervalo saírem quando ele voltar.
-                observer.warn(&format!("não consegui ler os agendamentos: {err}"));
+                observer.warn(&format!("failed to read schedules: {err}"));
                 tokio::select! {
                     _ = tokio::time::sleep(Duration::from_secs(30)) => {}
                     () = &mut shutdown => {
@@ -686,7 +683,7 @@ pub async fn scheduler(
         };
         if leading != Some(lead) {
             if lead {
-                observer.info("este agendador está ativo neste banco");
+                observer.info("this scheduler is active for this database");
             } else {
                 let holder = services
                     .schedules
@@ -696,7 +693,7 @@ pub async fn scheduler(
                     .flatten()
                     .unwrap_or_default();
                 observer.warn(&format!(
-                    "outro agendador já está ativo neste banco ({holder}); este fica de reserva"
+                    "another scheduler is active for this database ({holder}); this instance is on standby"
                 ));
             }
             leading = Some(lead);
@@ -715,7 +712,7 @@ pub async fn scheduler(
                 let mut set = running.lock().unwrap_or_else(|e| e.into_inner());
                 if !set.insert(name.clone()) {
                     observer.warn(&format!(
-                        "{name}: a rodada anterior ainda não terminou; pulando o disparo de {}",
+                        "{name}: the previous batch is still running; skipping the run scheduled for {}",
                         at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S")
                     ));
                     continue;
@@ -770,7 +767,7 @@ pub async fn scheduler(
 /// Solta a trava do agendador para outro assumir na hora.
 async fn release(services: &Services, owner: &str, observer: &dyn Observer) {
     if let Err(err) = services.schedules.release(owner).await {
-        observer.warn(&format!("não consegui soltar a trava do agendador: {err}"));
+        observer.warn(&format!("failed to release the scheduler lock: {err}"));
     }
 }
 

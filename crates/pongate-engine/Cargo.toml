@@ -1,6 +1,6 @@
 [package]
 name = "pongate-engine"
-description = "Executor dos scripts .pg do pongate"
+description = "Execution engine for pongate .pg scripts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

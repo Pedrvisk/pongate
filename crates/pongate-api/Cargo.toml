@@ -1,6 +1,6 @@
 [package]
 name = "pongate-api"
-description = "API REST do pongate (axum): inventário, scripts, execuções, agendamentos e histórico"
+description = "pongate REST API (axum): inventory, scripts, runs, schedules, and history"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

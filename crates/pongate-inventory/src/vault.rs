@@ -35,11 +35,11 @@ impl MasterKey {
         let decoded = Zeroizing::new(
             BASE64
                 .decode(text.trim())
-                .map_err(|_| InventoryError::InvalidKey("não é base64".to_owned()))?,
+                .map_err(|_| InventoryError::InvalidKey("not valid base64".to_owned()))?,
         );
         if decoded.len() != KEY_LEN {
             return Err(InventoryError::InvalidKey(format!(
-                "tem {} bytes, precisa de {KEY_LEN}",
+                "got {} bytes, expected {KEY_LEN}",
                 decoded.len()
             )));
         }
@@ -127,11 +127,13 @@ impl Vault {
     /// [`InventoryError::WrongKey`].
     pub fn open(&self, aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         let Some((&version, rest)) = sealed.split_first() else {
-            return Err(InventoryError::Corrupt("valor cifrado vazio".to_owned()));
+            return Err(InventoryError::Corrupt(
+                "encrypted value is empty".to_owned(),
+            ));
         };
         if version != FORMAT_V1 || rest.len() < NONCE_LEN {
             return Err(InventoryError::Corrupt(format!(
-                "valor cifrado (formato {version})"
+                "encrypted value (format {version})"
             )));
         }
         let (nonce, ciphertext) = rest.split_at(NONCE_LEN);
@@ -196,7 +198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("master.key");
         key.write_new(&path).unwrap();
-        assert!(key.write_new(&path).is_err(), "não pode sobrescrever");
+        assert!(key.write_new(&path).is_err(), "must not overwrite");
         let loaded = MasterKey::load(&path).unwrap();
         assert_eq!(key.0.as_slice(), loaded.0.as_slice());
         #[cfg(unix)]

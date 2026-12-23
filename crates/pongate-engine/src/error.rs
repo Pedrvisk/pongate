@@ -3,20 +3,22 @@ use pongate_template::TemplateError;
 /// Erros que interrompem a execução de um script.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    #[error("linha {line}: {what} ainda não é suportado pelo engine")]
+    #[error("line {line}: the engine does not yet support {what}")]
     Unsupported { line: usize, what: String },
 
-    #[error("linha {line}: {message}")]
+    #[error("line {line}: {message}")]
     Attr { line: usize, message: String },
 
-    #[error("linha {line}: erro no template: {source}")]
+    #[error("line {line}: template error: {source}")]
     Template {
         line: usize,
         #[source]
         source: TemplateError,
     },
 
-    #[error("linha {line}: <wait> esgotou {timeout_secs}s após {attempts} tentativa(s): {reason}")]
+    #[error(
+        "line {line}: <wait> timed out after {timeout_secs}s and {attempts} attempt(s): {reason}"
+    )]
     WaitTimeout {
         line: usize,
         timeout_secs: f64,
@@ -24,22 +26,22 @@ pub enum EngineError {
         reason: String,
     },
 
-    #[error("linha {line}: {message}")]
+    #[error("line {line}: {message}")]
     Transaction { line: usize, message: String },
 
-    #[error("linha {line}: backup: {message}")]
+    #[error("line {line}: backup: {message}")]
     Backup { line: usize, message: String },
 
     /// Um passo de `<transaction>` falhou e o que já tinha sido feito foi
     /// desfeito. `failures` lista o que não conseguiu ser desfeito.
-    #[error("{cause} (transação da linha {line} desfeita{})", failures_text(.failures))]
+    #[error("{cause} (transaction on line {line} rolled back{})", failures_text(.failures))]
     RolledBack {
         line: usize,
         cause: Box<EngineError>,
         failures: Vec<String>,
     },
 
-    #[error("linha {line}: bloco <{tag}> falhou: {source}")]
+    #[error("line {line}: <{tag}> block failed: {source}")]
     Block {
         line: usize,
         tag: String,
@@ -63,6 +65,6 @@ fn failures_text(failures: &[String]) -> String {
     if failures.is_empty() {
         String::new()
     } else {
-        format!(", mas com falhas: {}", failures.join("; "))
+        format!(", with failures: {}", failures.join("; "))
     }
 }

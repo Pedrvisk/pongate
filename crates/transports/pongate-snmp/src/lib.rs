@@ -126,7 +126,7 @@ impl SnmpTransport {
                     .parse::<u64>()
                     .ok()
                     .filter(|n| *n <= max)
-                    .ok_or_else(|| Error::Other(format!("{name}=\"{v}\" inválido (0 a {max})"))),
+                    .ok_or_else(|| Error::Other(format!("invalid {name}=\"{v}\" (0 to {max})"))),
             }
         };
         let version = match request.attrs.get("version").map(|v| v.trim()) {
@@ -134,12 +134,12 @@ impl SnmpTransport {
             Some("1") => Version::V1,
             Some("3") => {
                 return Err(Error::Unsupported(
-                    "SNMPv3 ainda não é suportado (use version=\"1\" ou \"2c\")".to_owned(),
+                    "SNMPv3 is not yet supported (use version=\"1\" or \"2c\")".to_owned(),
                 ));
             }
             Some(other) => {
                 return Err(Error::Other(format!(
-                    "version=\"{other}\" inválida (use 1 ou 2c)"
+                    "invalid version=\"{other}\" (use 1 or 2c)"
                 )));
             }
         };
@@ -175,7 +175,7 @@ impl SnmpTransport {
         let session = self
             .session
             .as_ref()
-            .ok_or_else(|| Error::Other("sessão SNMP não aberta".to_owned()))?;
+            .ok_or_else(|| Error::Other("SNMP session is not open".to_owned()))?;
         let (error_status, error_index) = if kind == PduType::GetBulk {
             bulk
         } else {
@@ -219,12 +219,12 @@ impl SnmpTransport {
                     {
                         return Ok(reply.pdu);
                     }
-                    Ok(_) => tracing::debug!("resposta SNMP de outro pedido ignorada"),
-                    Err(e) => tracing::debug!(%e, "pacote SNMP ignorado"),
+                    Ok(_) => tracing::debug!("ignored SNMP response for a different request"),
+                    Err(e) => tracing::debug!(%e, "ignored SNMP packet"),
                 }
             }
             if attempt < options.retries {
-                tracing::debug!(attempt = attempt + 1, "sem resposta SNMP, tentando de novo");
+                tracing::debug!(attempt = attempt + 1, "no SNMP response, retrying");
             }
         }
         // Comunidade errada costuma dar silêncio, não erro.
@@ -241,7 +241,7 @@ impl SnmpTransport {
             .ok()
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| pdu.varbinds.get(i))
-            .map(|(oid, _)| format!(" no OID {oid}"))
+            .map(|(oid, _)| format!(" at OID {oid}"))
             .unwrap_or_default();
         Err(Error::Device(format!("{name}{oid}")))
     }
@@ -286,13 +286,13 @@ impl SnmpTransport {
                 }
                 if oid <= current {
                     return Err(Error::Device(format!(
-                        "o agente devolveu OIDs fora de ordem ({oid} depois de {current})"
+                        "agent returned OIDs out of order ({oid} after {current})"
                     )));
                 }
                 current = oid.clone();
                 rows.push((oid, value));
                 if rows.len() >= options.max_rows {
-                    tracing::warn!(base = %base, max = options.max_rows, "walk cortado em max_rows");
+                    tracing::warn!(base = %base, max = options.max_rows, "walk stopped at max_rows");
                     break 'outer;
                 }
             }
@@ -325,7 +325,7 @@ fn parse_oids(body: &str) -> Result<Vec<Oid>> {
         .collect::<Result<Vec<_>>>()?;
     if oids.is_empty() {
         return Err(Error::Other(
-            "<snmp> precisa de pelo menos um OID no corpo (um por linha)".to_owned(),
+            "<snmp> requires at least one OID in its body (one per line)".to_owned(),
         ));
     }
     Ok(oids)
@@ -333,7 +333,7 @@ fn parse_oids(body: &str) -> Result<Vec<Oid>> {
 
 /// Uma linha do `set`: `OID TIPO VALOR`.
 fn parse_set_line(line: &str) -> Result<(Oid, Value)> {
-    let bad = |why: &str| Error::Other(format!("linha do set {line:?}: {why}"));
+    let bad = |why: &str| Error::Other(format!("set line {line:?}: {why}"));
     let mut parts = line.splitn(3, char::is_whitespace);
     let oid: Oid = parts
         .next()
@@ -350,11 +350,11 @@ fn parse_set_line(line: &str) -> Result<(Oid, Value)> {
         text.parse::<u64>()
             .ok()
             .filter(|n| *n <= max)
-            .ok_or_else(|| bad("número inválido"))
+            .ok_or_else(|| bad("invalid number"))
     };
     let u32_max = u64::from(u32::MAX);
     let value = match kind {
-        "i" => Value::Integer(text.parse().map_err(|_| bad("inteiro inválido"))?),
+        "i" => Value::Integer(text.parse().map_err(|_| bad("invalid integer"))?),
         "u" => Value::Gauge32(number(u32_max)? as u32),
         "c" => Value::Counter32(number(u32_max)? as u32),
         "t" => Value::TimeTicks(number(u32_max)? as u32),
@@ -365,23 +365,23 @@ fn parse_set_line(line: &str) -> Result<(Oid, Value)> {
                 .filter(|c| !c.is_whitespace() && *c != ':')
                 .collect();
             if !hex.len().is_multiple_of(2) {
-                return Err(bad("hexadecimal com número ímpar de dígitos"));
+                return Err(bad("odd number of hexadecimal digits"));
             }
             let bytes = (0..hex.len())
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
                 .collect::<std::result::Result<Vec<_>, _>>()
-                .map_err(|_| bad("hexadecimal inválido"))?;
+                .map_err(|_| bad("invalid hexadecimal value"))?;
             Value::OctetString(bytes)
         }
         "a" => {
-            let ip: std::net::Ipv4Addr = text.parse().map_err(|_| bad("IPv4 inválido"))?;
+            let ip: std::net::Ipv4Addr = text.parse().map_err(|_| bad("invalid IPv4 address"))?;
             Value::IpAddress(ip.octets())
         }
         "o" => Value::ObjectId(text.parse().map_err(|e: String| bad(&e))?),
         _ => {
             return Err(bad(
-                "tipo desconhecido (use i, u, c, t, s, x, a ou o, como no net-snmp)",
+                "unknown type (use i, u, c, t, s, x, a, or o, as in net-snmp)",
             ));
         }
     };
@@ -510,13 +510,13 @@ impl Transport for SnmpTransport {
             CredentialKind::SnmpCommunity { community } => community.clone(),
             CredentialKind::SnmpV3 { .. } => {
                 return Err(Error::Unsupported(
-                    "SNMPv3 ainda não é suportado; use uma credencial snmp_community".to_owned(),
+                    "SNMPv3 is not yet supported; use an snmp_community credential".to_owned(),
                 ));
             }
             _ => {
                 return Err(Error::Unsupported(format!(
-                    "a credencial `{}` não é SNMP; cadastre uma snmp_community e associe ao \
-                     protocolo snmp (--credential-for snmp=NOME)",
+                    "credential `{}` is not an SNMP credential; create an snmp_community credential and assign it to \
+                     SNMP (--credential-for snmp=NAME)",
                     credential.name
                 )));
             }
@@ -531,7 +531,7 @@ impl Transport for SnmpTransport {
             .next()
             .ok_or_else(|| Error::Connect {
                 target: label.clone(),
-                reason: "endereço não encontrado".to_owned(),
+                reason: "address not found".to_owned(),
             })?;
         let local: SocketAddr = if addr.is_ipv6() {
             (std::net::Ipv6Addr::UNSPECIFIED, 0).into()
@@ -555,7 +555,7 @@ impl Transport for SnmpTransport {
     async fn execute(&mut self, request: &BlockRequest, _vars: &Vars) -> Result<Output> {
         if let Some(unknown) = request.attrs.keys().find(|k| !ATTRS.contains(&k.as_str())) {
             return Err(Error::Other(format!(
-                "<snmp> não conhece o atributo `{unknown}` (use {})",
+                "<snmp> does not recognize attribute `{unknown}` (use {})",
                 ATTRS.join(", ")
             )));
         }
@@ -585,7 +585,7 @@ impl Transport for SnmpTransport {
                 let bulk = op == "bulk-walk";
                 if bulk && options.version == Version::V1 {
                     return Err(Error::Other(
-                        "bulk-walk precisa de SNMP v2c (o v1 não tem get-bulk)".to_owned(),
+                        "bulk-walk requires SNMP v2c (v1 has no get-bulk)".to_owned(),
                     ));
                 }
                 let mut rows = Vec::new();
@@ -605,7 +605,7 @@ impl Transport for SnmpTransport {
                     .collect::<Result<Vec<_>>>()?;
                 if varbinds.is_empty() {
                     return Err(Error::Other(
-                        "<snmp op=\"set\"> precisa de linhas `OID TIPO VALOR`".to_owned(),
+                        "<snmp op=\"set\"> requires lines in `OID TYPE VALUE` format".to_owned(),
                     ));
                 }
                 let pdu = self.send(PduType::Set, varbinds, &options, (0, 0)).await?;
@@ -617,7 +617,7 @@ impl Transport for SnmpTransport {
             }
             other => {
                 return Err(Error::Other(format!(
-                    "op=\"{other}\" desconhecida (use get, get-next, walk, bulk-walk ou set)"
+                    "unknown op=\"{other}\" (use get, get-next, walk, bulk-walk, or set)"
                 )));
             }
         };

@@ -30,7 +30,7 @@ async fn exercise(store: &dyn Store) {
         "sw02",
         json!({"host": "10.0.0.2", "vars": {"vlan": 120, "x": [1, 2.5, null, true]}}),
     );
-    let sw01 = Record::new("sw01", json!({"host": "10.0.0.1", "nome": "ção"}));
+    let sw01 = Record::new("sw01", json!({"host": "10.0.0.1", "name": "ção"}));
     store.insert(Collection::Devices, &sw02).await.unwrap();
     store.insert(Collection::Devices, &sw01).await.unwrap();
 

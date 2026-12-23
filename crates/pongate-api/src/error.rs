@@ -33,10 +33,10 @@ impl ApiError {
     /// Erro interno: o detalhe vai para o log, a resposta fica genérica
     /// (pode ter URL de banco ou caminho de arquivo).
     pub fn internal(detail: impl std::fmt::Display) -> Self {
-        tracing::error!(%detail, "erro interno na API");
+        tracing::error!(%detail, "internal API error");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "erro interno; veja o log do pongated",
+            "internal error; see the pongated log",
         )
     }
 }

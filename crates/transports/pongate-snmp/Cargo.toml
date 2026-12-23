@@ -1,6 +1,6 @@
 [package]
 name = "pongate-snmp"
-description = "Transporte SNMP v1/v2c (get, walk, set) do pongate"
+description = "SNMP v1/v2c transport for pongate (get, walk, set)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

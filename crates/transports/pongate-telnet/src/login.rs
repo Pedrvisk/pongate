@@ -16,7 +16,7 @@ const PROMPT_SETTLE: Duration = Duration::from_millis(300);
 
 /// Compila uma regex fixa do código (todas são cobertas pelos testes).
 fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("regex embutida inválida {pattern:?}: {e}"))
+    Regex::new(pattern).unwrap_or_else(|e| panic!("invalid built-in regex {pattern:?}: {e}"))
 }
 
 pub(crate) fn default_username_prompt() -> Regex {
@@ -148,7 +148,7 @@ where
 }
 
 fn closed() -> Error {
-    Error::Other("o equipamento fechou a conexão durante o login".to_owned())
+    Error::Other("device closed the connection during login".to_owned())
 }
 
 async fn send<S>(stream: &mut S, value: &str, newline: &str) -> Result<()>

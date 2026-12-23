@@ -68,18 +68,16 @@ where
             if let Some((message, used)) = parsed {
                 self.buf.drain(..used);
                 return String::from_utf8(message)
-                    .map_err(|_| Error::Other("resposta NETCONF não é UTF-8".to_owned()));
+                    .map_err(|_| Error::Other("NETCONF response is not valid UTF-8".to_owned()));
             }
             if self.buf.len() > MAX_MESSAGE {
                 return Err(Error::Other(
-                    "resposta NETCONF maior que o limite de 256 MiB".to_owned(),
+                    "NETCONF response exceeds the 256 MiB limit".to_owned(),
                 ));
             }
             let n = self.stream.read(&mut chunk).await?;
             if n == 0 {
-                return Err(Error::Other(
-                    "o equipamento fechou a sessão NETCONF".to_owned(),
-                ));
+                return Err(Error::Other("device closed the NETCONF session".to_owned()));
             }
             self.buf.extend_from_slice(&chunk[..n]);
         }
@@ -100,7 +98,7 @@ fn parse_eom(buf: &[u8]) -> Option<(Vec<u8>, usize)> {
 
 /// Mensagem 1.1. `Ok(None)` quando ainda faltam bytes.
 fn parse_chunked(buf: &[u8]) -> Result<Option<(Vec<u8>, usize)>> {
-    let invalid = |why: &str| Error::Other(format!("framing NETCONF 1.1 inválido: {why}"));
+    let invalid = |why: &str| Error::Other(format!("invalid NETCONF 1.1 framing: {why}"));
     let mut message = Vec::new();
     let mut pos = 0;
     loop {
@@ -112,7 +110,7 @@ fn parse_chunked(buf: &[u8]) -> Result<Option<(Vec<u8>, usize)>> {
             return Ok(None);
         }
         if buf[pos] != b'#' {
-            return Err(invalid("esperava `#`"));
+            return Err(invalid("expected `#`"));
         }
         pos += 1;
         match buf.get(pos) {
@@ -121,7 +119,7 @@ fn parse_chunked(buf: &[u8]) -> Result<Option<(Vec<u8>, usize)>> {
                 return match buf.get(pos + 1) {
                     None => Ok(None),
                     Some(b'\n') => Ok(Some((message, pos + 2))),
-                    Some(_) => Err(invalid("fim de mensagem sem `\\n`")),
+                    Some(_) => Err(invalid("end of message is missing `\\n`")),
                 };
             }
             Some(_) => {}
@@ -131,13 +129,13 @@ fn parse_chunked(buf: &[u8]) -> Result<Option<(Vec<u8>, usize)>> {
             return Ok(None);
         }
         if digits == 0 || digits > 10 || buf[pos + digits] != b'\n' {
-            return Err(invalid("tamanho do pedaço"));
+            return Err(invalid("invalid chunk size"));
         }
         let size: usize = std::str::from_utf8(&buf[pos..pos + digits])
             .ok()
             .and_then(|s| s.parse().ok())
             .filter(|&n| n > 0 && n <= MAX_MESSAGE)
-            .ok_or_else(|| invalid("tamanho do pedaço"))?;
+            .ok_or_else(|| invalid("invalid chunk size"))?;
         pos += digits + 1;
         if buf.len() < pos + size {
             return Ok(None);

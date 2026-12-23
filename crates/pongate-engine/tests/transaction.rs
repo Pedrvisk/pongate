@@ -118,16 +118,16 @@ async fn failed_step_undoes_the_previous_ones_in_reverse() {
     let messages = tx_messages(&events);
     assert_eq!(
         messages.first().map(String::as_str),
-        Some("início da transação")
+        Some("transaction started")
     );
     assert_eq!(
         messages.last().map(String::as_str),
-        Some("transação desfeita")
+        Some("transaction rolled back")
     );
     assert_eq!(
         messages
             .iter()
-            .filter(|m| *m == "rodando <rollback>")
+            .filter(|m| *m == "running <rollback>")
             .count(),
         2
     );
@@ -154,7 +154,7 @@ async fn success_runs_verify_and_no_rollback() {
     let report = result.unwrap();
     assert!(report.all_ok());
     assert_eq!(bodies(&log), ["vlan 120", "show vlan 120"]);
-    assert!(tx_messages(&events).contains(&"transação confirmada".to_owned()));
+    assert!(tx_messages(&events).contains(&"transaction committed".to_owned()));
 }
 
 #[tokio::test]
@@ -221,14 +221,14 @@ async fn rollback_failure_is_reported_and_the_rest_still_runs() {
     .await;
     let err = result.unwrap_err();
     assert_eq!(err.rolled_back(), Some(false));
-    assert!(err.to_string().contains("mas com falhas"), "{err}");
+    assert!(err.to_string().contains("with failures"), "{err}");
     assert_eq!(
         bodies(&log),
         ["a", "b", "c falha", "desfaz b com falha", "desfaz a"]
     );
     assert_eq!(
         tx_messages(&events).last().map(String::as_str),
-        Some("transação desfeita com falhas")
+        Some("transaction rolled back with failures")
     );
 }
 
@@ -239,7 +239,7 @@ async fn transaction_rules_are_checked_before_connecting() {
     for (source, expected) in [
         (
             "<wait timeout=\"5\"><transaction><ssh>a</ssh></transaction></wait>",
-            "<transaction> dentro de <wait>",
+            "<transaction> inside <wait>",
         ),
         (
             "<transaction confirm_timeout=\"0\"><ssh>a</ssh></transaction>",
@@ -251,7 +251,7 @@ async fn transaction_rules_are_checked_before_connecting() {
         ),
         (
             "<transaction name=\"x\"><ssh>a</ssh></transaction>",
-            "não conhece o atributo `name`",
+            "does not recognize attribute `name`",
         ),
     ] {
         let script = pongate_script::parse(source).unwrap();
@@ -271,7 +271,7 @@ async fn backup_without_a_capable_protocol_fails_before_changes() {
     )
     .await;
     let err = result.unwrap_err().to_string();
-    assert!(err.contains("não sabe fazer backup"), "{err}");
+    assert!(err.contains("does not support backups"), "{err}");
     assert!(bodies(&log).is_empty());
 }
 
@@ -394,7 +394,7 @@ desc = acesso-120
         assert!(
             messages
                 .iter()
-                .any(|m| m.contains("mudanças vão para a candidate")),
+                .any(|m| m.contains("changes are staged in the candidate datastore")),
             "{messages:?}"
         );
         assert_eq!(description(&server).await, "acesso-120");
@@ -430,7 +430,7 @@ desc = nunca-fica
         assert!(
             tx_messages(&events)
                 .iter()
-                .any(|m| m == "netconf: mudanças descartadas")
+                .any(|m| m == "netconf: changes discarded")
         );
         assert_eq!(description(&server).await, "");
     }
@@ -490,7 +490,7 @@ desc = sem-confirmed
         assert!(
             tx_messages(&events)
                 .iter()
-                .any(|m| m.contains("já confirmado")),
+                .any(|m| m.contains("already committed")),
             "{:?}",
             tx_messages(&events)
         );
@@ -507,7 +507,7 @@ desc = sem-confirmed
         )
         .await;
         let err = result.unwrap_err().to_string();
-        assert!(err.contains("automáticos"), "{err}");
+        assert!(err.contains("commits and locks are automatic"), "{err}");
     }
 
     #[tokio::test]
@@ -582,6 +582,6 @@ desc = sem-confirmed
             .await
             .unwrap_err()
             .to_string();
-        assert!(err.contains("não sabe restaurar"), "{err}");
+        assert!(err.contains("does not support restoring"), "{err}");
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "pongate-ssh"
-description = "Transporte SSH (CLI interativa) do pongate"
+description = "Interactive SSH transport for pongate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

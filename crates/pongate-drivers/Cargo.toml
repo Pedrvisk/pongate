@@ -1,6 +1,6 @@
 [package]
 name = "pongate-drivers"
-description = "Drivers de fabricante (prompt, paginação, enable/config) e sessão de CLI interativa do pongate"
+description = "Vendor drivers and interactive CLI sessions for pongate, including prompts, pagination, and enable/config modes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -121,7 +121,7 @@ async fn wrong_password_exits_with_failure() {
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("falha de autenticação"), "{stderr}");
+    assert!(stderr.contains("authentication failed"), "{stderr}");
     assert!(!stderr.contains("errada"));
 
     // A falha também fica no histórico, com a origem informada.
@@ -137,7 +137,7 @@ async fn wrong_password_exits_with_failure() {
         run["error"]
             .as_str()
             .unwrap()
-            .contains("falha de autenticação")
+            .contains("authentication failed")
     );
 }
 
@@ -370,7 +370,7 @@ async fn passwords_in_the_script_never_show_up() {
     );
     let id = stderr
         .lines()
-        .find_map(|l| l.strip_prefix("histórico: execução "))
+        .find_map(|l| l.strip_prefix("history: run "))
         .and_then(|l| l.split_whitespace().next())
         .unwrap()
         .to_owned();

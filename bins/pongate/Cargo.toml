@@ -1,6 +1,6 @@
 [package]
 name = "pongate"
-description = "Automação de equipamentos de rede (SSH, Telnet, NETCONF, SNMP): CLI pongate e daemon pongated com API REST e agendador"
+description = "Network device automation (SSH, Telnet, NETCONF, SNMP): pongate CLI and pongated daemon with a REST API and scheduler"
 readme = "../../README.md"
 default-run = "pongate"
 version.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "pongate-netconf"
-description = "Transporte NETCONF (RFC 6241/6242, sobre SSH) do pongate"
+description = "NETCONF transport over SSH for pongate (RFC 6241/6242)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

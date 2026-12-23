@@ -1,6 +1,3 @@
-//! Função `sql` do host: o pongate conecta no banco (MySQL/MariaDB), roda o
-//! comando com os parâmetros ligados e devolve as linhas ao adapter.
-
 use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::time::Duration;
@@ -16,30 +13,25 @@ use crate::runtime::{
     bindings_sql::{SqlRequest, SqlResult},
 };
 
-/// Linhas devolvidas quando o adapter não diz.
 const DEFAULT_ROWS: u32 = 1000;
-/// Teto de linhas, mesmo que o adapter peça mais.
 const MAX_ROWS: u32 = 100_000;
-/// Teto do JSON das linhas devolvidas.
 const MAX_RESULT_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Conexões abertas numa execução do script, por destino e login.
 #[derive(Default)]
 pub(crate) struct SqlConnections {
     open: BTreeMap<String, MySqlConnection>,
 }
 
-/// Host e porta de `mysql://usuario:senha@host:porta/banco`.
 fn host_port(url: &str) -> Result<(String, u16), String> {
     let rest = url
         .strip_prefix("mysql://")
         .or_else(|| url.strip_prefix("mariadb://"))
-        .ok_or("URL do banco tem que começar com mysql:// ou mariadb://")?;
+        .ok_or("database URL must start with mysql:// or mariadb://")?;
     let authority = rest.split(['/', '?']).next().unwrap_or_default();
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
     let (host, port) = if let Some(v6) = host_port.strip_prefix('[') {
-        let (host, after) = v6.split_once(']').ok_or("endereço IPv6 sem `]`")?;
+        let (host, after) = v6.split_once(']').ok_or("missing `]` after IPv6 address")?;
         (host.to_owned(), after.strip_prefix(':'))
     } else {
         match host_port.rsplit_once(':') {
@@ -53,7 +45,7 @@ fn host_port(url: &str) -> Result<(String, u16), String> {
     let port = match port {
         Some(p) => p
             .parse::<u16>()
-            .map_err(|_| format!("porta `{p}` inválida"))?,
+            .map_err(|_| format!("invalid port `{p}`"))?,
         None => 3306,
     };
     Ok((host, port))
@@ -69,19 +61,19 @@ impl SqlConnections {
         let (host, port) = host_port(&request.url)?;
         if !adapter.db.iter().any(|rule| net_allows(rule, &host, port)) {
             return Err(format!(
-                "banco {host}:{port} não liberado para o adapter {} (pongate adapter allow {} --db {host}:{port})",
+                "database {host}:{port} not allowed for adapter {} (pongate adapter allow {} --db {host}:{port})",
                 adapter.name, adapter.name
             ));
         }
         let url = request.url.replacen("mariadb://", "mysql://", 1);
         let mut options = MySqlConnectOptions::from_str(&url)
-            .map_err(|e| format!("URL do banco inválida: {e}"))?
+            .map_err(|e| format!("invalid database URL: {e}"))?
             .disable_statement_logging();
         let mut login = String::new();
         if let Some(name) = &request.credential {
             let secret = adapter.secret(name).ok_or_else(|| {
                 format!(
-                    "credencial `{name}` não liberada ou não existe no cofre (pongate adapter allow {} --secret {name})",
+                    "credential `{name}` not allowed or not found in the vault (pongate adapter allow {} --secret {name})",
                     adapter.name
                 )
             })?;
@@ -115,14 +107,12 @@ impl SqlConnections {
         } else {
             match serde_json::from_str(&request.params) {
                 Ok(Value::Array(items)) => items,
-                _ => return Err("params tem que ser uma lista JSON".into()),
+                _ => return Err("params must be a JSON array".into()),
             }
         };
         let statement = request.statement.clone();
-        // A chamada vem de uma thread de bloqueio do tokio (o adapter roda
-        // em spawn_blocking), então dá para esperar o futuro aqui.
         let handle = tokio::runtime::Handle::try_current()
-            .map_err(|_| "função sql fora do runtime do pongate".to_owned())?;
+            .map_err(|_| "sql called outside the Pongate runtime".to_owned())?;
         let conn = &mut self.open;
         handle
             .block_on(async move {
@@ -132,10 +122,8 @@ impl SqlConnections {
                         conn.insert(key.clone(), c);
                     }
                     let Some(c) = conn.get_mut(&key) else {
-                        return Err("conexão perdida".to_owned());
+                        return Err("connection lost".to_owned());
                     };
-                    // O comando é o que o autor do script escreveu; os valores
-                    // vão como parâmetros (`?`), nunca colados no texto.
                     let mut query = sqlx::query(sqlx::AssertSqlSafe(statement.clone()));
                     for p in &params {
                         query = match p {
@@ -194,20 +182,17 @@ impl SqlConnections {
                 match tokio::time::timeout(timeout, work).await {
                     Ok(result) => result,
                     Err(_) => Err(format!(
-                        "o banco não respondeu em {} s",
+                        "database did not respond within {} s",
                         timeout.as_secs_f64()
                     )),
                 }
             })
             .inspect_err(|_| {
-                // Erro pode deixar a conexão num estado ruim: a próxima abre de
-                // novo.
                 self.open.clear();
             })
     }
 }
 
-/// Uma linha em JSON, coluna por coluna, pelo tipo do MySQL.
 fn row_values(row: &MySqlRow) -> Vec<Value> {
     (0..row.columns().len())
         .map(|i| {
@@ -300,7 +285,6 @@ mod tests {
             host_port("mariadb://u:p@[::1]:3306/x?ssl-mode=required").unwrap(),
             ("::1".to_owned(), 3306)
         );
-        // Senha com @ e : não confunde o host.
         assert_eq!(
             host_port("mysql://u:a@b:c@h:1/x").unwrap(),
             ("h".to_owned(), 1)

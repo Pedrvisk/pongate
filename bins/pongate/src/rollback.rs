@@ -16,40 +16,39 @@ use crate::run::{HostKeyMode, build_engine, host_key_policy, load_drivers, write
 
 #[derive(Args)]
 pub struct RollbackArgs {
-    /// Execução com o backup: id, o começo dele ou `last`
+    /// Run containing the backup: ID, unique prefix, or `last`
     id: String,
 
-    /// Qual backup da execução, quando há mais de um (1 = o primeiro, o de
-    /// antes de qualquer mudança)
+    /// Backup to use when the run has multiple backups (1 = the first,
+    /// taken before any change)
     #[arg(long, default_value_t = 1)]
     index: usize,
 
-    /// Só mostra a diferença entre o backup e a configuração atual, sem
-    /// mudar nada
+    /// Show the difference between the backup and current configuration without applying it
     #[arg(long)]
     diff: bool,
 
-    /// Aplica sem perguntar (obrigatório fora de um terminal)
+    /// Apply without prompting (required outside a terminal)
     #[arg(short, long)]
     yes: bool,
 
-    /// Tempo máximo por comando ou RPC, em segundos
+    /// Command or RPC timeout in seconds
     #[arg(long, default_value_t = 60)]
     timeout: u64,
 
-    /// Tempo máximo para conectar, em segundos
+    /// Connection timeout in seconds
     #[arg(long, default_value_t = 15)]
     connect_timeout: u64,
 
-    /// Verificação da chave do host
+    /// Host key verification
     #[arg(long, value_enum, default_value_t = HostKeyMode::AcceptNew)]
     host_key: HostKeyMode,
 
-    /// Arquivo known_hosts. Padrão: ~/.ssh/known_hosts
-    #[arg(long, value_name = "ARQUIVO")]
+    /// known_hosts file. Defaults to ~/.ssh/known_hosts
+    #[arg(long, value_name = "FILE")]
     known_hosts: Option<PathBuf>,
 
-    /// Diretório com drivers próprios em TOML
+    /// Directory containing custom TOML drivers
     #[arg(long, value_name = "DIR")]
     drivers_dir: Option<PathBuf>,
 }
@@ -58,7 +57,7 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
     let url = store.db_url()?;
     let history = History::connect(&url).await.with_context(|| {
         format!(
-            "não consegui abrir o banco {}",
+            "could not open database {}",
             pongate_store::redact_url(&url)
         )
     })?;
@@ -66,7 +65,7 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
     let backup = crate::history::pick_backup(&original, args.index)?.clone();
     if backup.truncated {
         bail!(
-            "o backup de {} foi cortado (passou de {} bytes) e não serve para restaurar",
+            "backup from run {} exceeded {} bytes and was truncated. It cannot be restored",
             original.id,
             pongate_history::MAX_BACKUP_BYTES
         );
@@ -79,14 +78,14 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
         .await
         .with_context(|| {
             format!(
-                "o equipamento {} precisa estar no inventário para o rollback",
+                "device {} must be in the inventory to roll back",
                 original.device.name
             )
         })?;
     let adapters = store.adapters()?;
     let drivers = load_drivers(args.drivers_dir.as_deref(), &adapters)?;
     if drivers.get(&resolved.device.platform).is_none() {
-        bail!("plataforma desconhecida `{}`", resolved.device.platform);
+        bail!("unknown platform `{}`", resolved.device.platform);
     }
     let input = RunInput {
         device: resolved.device,
@@ -109,29 +108,29 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
     let changes = print_diff(&backup.config, &current);
     if changes == 0 {
         println!(
-            "{} já está com a configuração do backup de {}; nada a fazer",
+            "{} already matches the backup from run {}. No changes needed",
             original.device.name, original.id
         );
         return Ok(ExitCode::SUCCESS);
     }
-    println!("{changes} linha(s) diferente(s) (- atual, + backup)");
+    println!("{changes} differing line(s) (- current, + backup)");
     if args.diff {
         return Ok(ExitCode::SUCCESS);
     }
 
     if protocol != "netconf" {
         bail!(
-            "a restauração automática por {protocol} ainda não existe; o diff acima mostra o que mudou desde o backup"
+            "automatic restore over {protocol} is not supported. The diff above shows what changed since the backup"
         );
     }
     if backup.config.contains(MASK) {
         bail!(
-            "o backup tem segredos mascarados ({MASK}) e não pode ser aplicado como está; restaure à mão a partir de `pongate history backup {}`",
+            "the backup contains masked secrets ({MASK}) and cannot be applied as is. Restore it manually using `pongate history backup {}`",
             original.id
         );
     }
     if !args.yes && !confirm(&original.device.name, &original.id)? {
-        println!("nada foi alterado");
+        println!("No changes made");
         return Ok(ExitCode::FAILURE);
     }
 
@@ -143,7 +142,7 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
     let mut run = Run::start(script, &input, Origin::manual());
     run.rollback_of = Some(original.id.clone());
     if let Err(err) = history.begin(&run).await {
-        eprintln!("aviso: restauração não será gravada no histórico: {err}");
+        eprintln!("warning: the restore will not be saved in history: {err}");
     }
     let result = engine
         .restore_config(&input, protocol, &backup.config, |event| {
@@ -153,19 +152,19 @@ pub async fn rollback(args: RollbackArgs, store: &StoreArgs) -> anyhow::Result<E
         .await;
     run.finish(&result);
     match history.save(&run).await {
-        Ok(()) => eprintln!("histórico: execução {} ({})", run.id, run.status.as_str()),
-        Err(err) => eprintln!("aviso: não consegui gravar a restauração no histórico: {err}"),
+        Ok(()) => eprintln!("history: run {} ({})", run.id, run.status.as_str()),
+        Err(err) => eprintln!("warning: could not save the restore in history: {err}"),
     }
     match result {
         Ok(_) => {
             println!(
-                "{} voltou à configuração do backup de {}",
+                "{} restored from the backup of run {}",
                 original.device.name, original.id
             );
             Ok(ExitCode::SUCCESS)
         }
         Err(err) => {
-            eprintln!("erro: {err}");
+            eprintln!("error: {err}");
             Ok(ExitCode::FAILURE)
         }
     }
@@ -203,11 +202,14 @@ fn print_diff(backup: &str, current: &str) -> usize {
 
 fn confirm(device: &str, id: &str) -> anyhow::Result<bool> {
     if !std::io::stdin().is_terminal() {
-        bail!("fora de um terminal, confirme com --yes");
+        bail!("confirm with --yes when running outside a terminal");
     }
-    print!("Aplicar o backup de {id} em {device}? [s/N] ");
+    print!("Apply the backup from run {id} to {device}? [y/N] ");
     std::io::stdout().flush()?;
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
-    Ok(matches!(answer.trim(), "s" | "S" | "sim" | "y" | "yes"))
+    Ok(matches!(
+        answer.trim(),
+        "y" | "Y" | "yes" | "s" | "S" | "sim"
+    ))
 }

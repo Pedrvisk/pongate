@@ -79,7 +79,7 @@ impl SshTransport {
     async fn open(&self, target: &Target, credential: &Credential) -> Result<Connected> {
         let driver = self.drivers.get(&target.platform).ok_or_else(|| {
             Error::Other(format!(
-                "plataforma desconhecida `{}` (drivers disponíveis: {})",
+                "unknown platform `{}` (available drivers: {})",
                 target.platform,
                 self.drivers.names().collect::<Vec<_>>().join(", ")
             ))
@@ -104,7 +104,7 @@ impl SshTransport {
         let mut cli = CliSession::new(channel.into_stream(), driver);
         cli.init(enable.as_ref(), self.config.connect_timeout)
             .await?;
-        tracing::debug!(target = %addr, prompt = cli.prompt(), "sessão SSH pronta");
+        tracing::debug!(target = %addr, prompt = cli.prompt(), "SSH session ready");
         Ok(Connected {
             handle: client.handle,
             cli,
@@ -179,7 +179,7 @@ impl SshClient {
                 Some(russh::ChannelMsg::Success) => break,
                 Some(russh::ChannelMsg::Failure) => {
                     return Err(Error::Unsupported(format!(
-                        "o equipamento recusou o subsistema SSH `{name}`"
+                        "device rejected SSH subsystem `{name}`"
                     )));
                 }
                 Some(
@@ -190,7 +190,7 @@ impl SshClient {
                 | None => {
                     return Err(Error::Connect {
                         target: self.addr.clone(),
-                        reason: format!("canal fechado ao pedir o subsistema `{name}`"),
+                        reason: format!("channel closed while requesting subsystem `{name}`"),
                     });
                 }
                 Some(_) => {}
@@ -251,7 +251,7 @@ async fn authenticate(
                 private_key.expose(),
                 passphrase.as_ref().map(Secret::expose),
             )
-            .map_err(|e| Error::Other(format!("chave privada inválida: {e}")))?;
+            .map_err(|e| Error::Other(format!("invalid private key: {e}")))?;
             let hash = handle
                 .best_supported_rsa_hash()
                 .await
@@ -271,7 +271,7 @@ async fn authenticate(
             }
         }
         CredentialKind::SnmpCommunity { .. } | CredentialKind::SnmpV3 { .. } => Err(
-            Error::Unsupported("credencial SNMP não serve para SSH".to_owned()),
+            Error::Unsupported("SNMP credentials cannot be used for SSH".to_owned()),
         ),
     }
 }
@@ -350,7 +350,7 @@ impl Transport for SshTransport {
         let session = self
             .session
             .as_mut()
-            .ok_or_else(|| Error::Other("sessão SSH não conectada".to_owned()))?;
+            .ok_or_else(|| Error::Other("SSH session is not connected".to_owned()))?;
 
         let started = Instant::now();
         let result = session

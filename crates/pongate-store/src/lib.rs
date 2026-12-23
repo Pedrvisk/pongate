@@ -125,19 +125,19 @@ pub struct RunFilter {
 /// Erros de persistência.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("já existe um registro `{name}` em {collection}")]
+    #[error("record `{name}` already exists in {collection}")]
     Duplicate {
         collection: &'static str,
         name: String,
     },
 
-    #[error("banco não suportado: {0}")]
+    #[error("unsupported database: {0}")]
     Unsupported(String),
 
-    #[error("erro no banco: {0}")]
+    #[error("database error: {0}")]
     Backend(String),
 
-    #[error("registro inválido em {collection}/{name}: {reason}")]
+    #[error("invalid record in {collection}/{name}: {reason}")]
     Corrupt {
         collection: &'static str,
         name: String,
@@ -302,7 +302,7 @@ pub async fn connect(url: &str) -> Result<Box<dyn Store>> {
     }
     #[allow(unreachable_code)]
     Err(StoreError::Unsupported(format!(
-        "suporte a `{scheme}` não foi compilado neste binário (disponíveis: {})",
+        "this binary was built without `{scheme}` support (available: {})",
         backends().join(", ")
     )))
 }

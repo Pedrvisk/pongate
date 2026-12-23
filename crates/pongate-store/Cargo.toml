@@ -1,6 +1,6 @@
 [package]
 name = "pongate-store"
-description = "Persistência do pongate: SQLite, PostgreSQL, MySQL/MariaDB e MongoDB"
+description = "Storage for pongate: SQLite, PostgreSQL, MySQL/MariaDB, and MongoDB"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

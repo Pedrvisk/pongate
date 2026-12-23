@@ -124,7 +124,7 @@ async fn verify_never_rewrites_the_key() {
 
     assert!(api.verify(&secret).await.unwrap().is_some());
     let after = store.get(Collection::ApiKeys, "ci").await.unwrap().unwrap();
-    assert_eq!(before.data, after.data, "verify não pode regravar a chave");
+    assert_eq!(before.data, after.data, "verify must not rewrite the key");
     let used = cli.get("ci").await.unwrap().last_used_at_ms;
     assert!(used.is_some());
     assert_eq!(cli.list().await.unwrap()[0].last_used_at_ms, used);

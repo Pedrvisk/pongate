@@ -53,10 +53,10 @@ fn utf8_bom_is_ignored_and_columns_still_match() {
     // leem o arquivo cru.
     assert_eq!(
         error("\u{feff}<ssh>sem fim"),
-        "linha 1, coluna 2: faltou </ssh>"
+        "line 1, column 2: missing </ssh>"
     );
     // BOM no meio do arquivo não é BOM: é texto solto.
-    assert!(error("<ssh>a</ssh>\u{feff}").contains("texto solto"));
+    assert!(error("<ssh>a</ssh>\u{feff}").contains("unexpected text"));
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn unicode_everywhere() {
         script
             .unwrap_err()
             .to_string()
-            .contains("nome de variável inválido")
+            .contains("invalid variable name")
     );
 
     let script = parse(
@@ -87,11 +87,11 @@ fn unicode_everywhere() {
     // Coluna conta caracteres, não bytes.
     assert_eq!(
         error("<log>ção</log>\nção <ssh>"),
-        "linha 2, coluna 1: texto solto fora de uma tag; coloque comandos dentro de <ssh>, <telnet> ..."
+        "line 2, column 1: unexpected text outside a tag; put commands inside <ssh>, <telnet>, or another block"
     );
     assert_eq!(
         error("<ssh a=\"ção\" a=\"x\">x</ssh>"),
-        "linha 1, coluna 14: atributo 'a' repetido"
+        "line 1, column 14: duplicate 'a' attribute"
     );
 }
 
@@ -140,21 +140,21 @@ fn quotes_and_attributes() {
     };
     assert_eq!(n.cond, "a and\n b");
 
-    assert!(error(r#"<ssh as="x>y</ssh>"#).contains("aspas não fechadas"));
-    assert!(error("<ssh as>x</ssh>").contains("esperava '='"));
-    assert!(error("<ssh 1a=\"x\">x</ssh>").contains("esperava um nome"));
-    assert!(error("<ssh").contains("não foi fechada"));
-    assert!(error("<").contains("esperava um nome"));
-    assert!(error("< ssh>x</ssh>").contains("esperava um nome"));
+    assert!(error(r#"<ssh as="x>y</ssh>"#).contains("unclosed quotes"));
+    assert!(error("<ssh as>x</ssh>").contains("expected '='"));
+    assert!(error("<ssh 1a=\"x\">x</ssh>").contains("expected a name"));
+    assert!(error("<ssh").contains("is missing its closing"));
+    assert!(error("<").contains("expected a name"));
+    assert!(error("< ssh>x</ssh>").contains("expected a name"));
 }
 
 #[test]
 fn closing_tags() {
     // Espaço antes do `>` no fechamento das tags de controle.
     assert!(parse("<if cond=\"a\"><log>x</log></if  >").is_ok());
-    assert!(error("<if cond=\"a\"><log>x</log></for>").contains("esperava </if>"));
-    assert!(error("<if cond=\"a\"><log>x</log>").contains("faltou fechar <if>"));
-    assert!(error("<for item=\"i\" in=\"l\"></if>").contains("esperava </for>"));
+    assert!(error("<if cond=\"a\"><log>x</log></for>").contains("expected </if>"));
+    assert!(error("<if cond=\"a\"><log>x</log>").contains("missing closing tag for <if>"));
+    assert!(error("<for item=\"i\" in=\"l\"></if>").contains("expected </for>"));
     // Bloco cru termina no primeiro </tag>, mesmo dentro de aspas.
     assert_eq!(body("<ssh>echo \"</sshx>\"</ssh>"), "echo \"</sshx>\"");
     // Outra tag de fechamento no corpo é só texto.
@@ -179,14 +179,14 @@ fn if_else_forms() {
 
     assert_eq!(
         error("<if cond=\"a\"><else/><log>x</log><else/></if>"),
-        "linha 1, coluna 33: <if> com mais de um <else/>"
+        "line 1, column 33: <if> has more than one <else/>"
     );
-    assert!(error("<if cond=\"a\"><else></else></if>").contains("<else/> só pode aparecer"));
+    assert!(error("<if cond=\"a\"><else></else></if>").contains("<else/> is only allowed"));
     assert!(
         error("<if cond=\"a\"><for item=\"i\" in=\"l\"><else/></for></if>")
-            .contains("<else/> só pode aparecer")
+            .contains("<else/> is only allowed")
     );
-    assert!(error("<if cond=\"a\"/>").contains("precisa de conteúdo"));
+    assert!(error("<if cond=\"a\"/>").contains("requires a body"));
 }
 
 #[test]
@@ -196,14 +196,14 @@ fn nesting_limit() {
 
     let deep = MAX_DEPTH + 1;
     let too_deep = "<if cond=\"a\">".repeat(deep) + &"</if>".repeat(deep);
-    assert!(error(&too_deep).contains("aninhadas demais"));
+    assert!(error(&too_deep).contains("nested too deeply"));
 
     // Muito mais fundo do que a pilha aguentaria sem o limite, inclusive
     // sem fechar nada: erro, não estouro de pilha.
     let huge = "<for item=\"i\" in=\"l\">".repeat(1_000_000);
-    assert!(error(&huge).contains("aninhadas demais"));
+    assert!(error(&huge).contains("nested too deeply"));
     let mixed = "<wait until=\"x\"><if cond=\"a\">".repeat(100_000);
-    assert!(error(&mixed).contains("aninhadas demais"));
+    assert!(error(&mixed).contains("nested too deeply"));
 }
 
 #[test]
@@ -238,13 +238,13 @@ fn error_line_numbers_deep_in_the_file() {
     source.push_str("  <ssh as=x>");
     assert_eq!(
         error(&source),
-        "linha 10000, coluna 11: valor de atributo deve estar entre aspas"
+        "line 10000, column 11: attribute value must be quoted"
     );
     // Erro dentro de <vars> aponta a linha certa do arquivo.
     let source = "<log>a</log>\n<vars>\n  a = 1\n\n  # comentário\n  b c\n</vars>";
     assert_eq!(
         error(source),
-        "linha 6, coluna 1: esperava 'nome = valor', encontrou 'b c'"
+        "line 6, column 1: expected 'name = value', found 'b c'"
     );
 }
 
@@ -256,7 +256,7 @@ fn comments() {
     assert!(parse("<!-- a -- b --><log>x</log>").is_ok());
     assert_eq!(
         error("<log>x</log>\n  <!-- sem fim"),
-        "linha 2, coluna 3: comentário <!-- sem -->"
+        "line 2, column 3: comment starts with <!-- but is missing -->"
     );
 }
 
@@ -290,8 +290,8 @@ fn vars_block_details() {
     ];
     let got: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     assert_eq!(got, expected);
-    assert!(error("<vars>\n  = 1\n</vars>").contains("nome de variável inválido: ''"));
-    assert!(error("<vars>\n  a-b = 1\n</vars>").contains("nome de variável inválido: 'a-b'"));
+    assert!(error("<vars>\n  = 1\n</vars>").contains("invalid variable name: ''"));
+    assert!(error("<vars>\n  a-b = 1\n</vars>").contains("invalid variable name: 'a-b'"));
     assert!(parse("<vars/>").is_ok());
 }
 
@@ -340,43 +340,46 @@ fn transaction_errors() {
     for (source, expected) in [
         (
             "<rollback><ssh>x</ssh></rollback>",
-            "só pode aparecer direto dentro de <transaction>",
+            "is only allowed directly inside <transaction>",
         ),
         (
             "<verify><ssh>x</ssh></verify>",
-            "só pode aparecer direto dentro de <transaction>",
+            "is only allowed directly inside <transaction>",
         ),
         (
             "<transaction><rollback><ssh>x</ssh></rollback></transaction>",
-            "logo depois do passo",
+            "immediately follow the step",
         ),
         (
             "<transaction><ssh>a</ssh><rollback><ssh>x</ssh></rollback><rollback><ssh>y</ssh></rollback></transaction>",
-            "dois <rollback> seguidos",
+            "consecutive <rollback> blocks",
         ),
         (
             "<transaction><ssh>a</ssh><rollback></rollback></transaction>",
-            "<rollback> vazio",
+            "empty <rollback>",
         ),
         (
             "<transaction><ssh>a</ssh><verify><ssh>b</ssh></verify><ssh>c</ssh></transaction>",
-            "<verify> tem que ser o último",
+            "<verify> must be the last",
         ),
         (
             "<transaction><transaction><ssh>a</ssh></transaction></transaction>",
-            "<transaction> dentro de outra",
+            "<transaction> cannot be nested",
         ),
         (
             "<transaction><ssh>a</ssh><rollback><transaction><ssh>b</ssh></transaction></rollback></transaction>",
-            "<transaction> dentro de outra",
+            "<transaction> cannot be nested",
         ),
-        ("<transaction></transaction>", "sem nenhum passo"),
-        ("<transaction/>", "precisa de conteúdo"),
-        ("<transaction><ssh>a</ssh>", "faltou fechar <transaction>"),
-        ("<transaction><ssh>a</ssh></if>", "esperava </transaction>"),
+        ("<transaction></transaction>", "has no steps"),
+        ("<transaction/>", "requires a body"),
+        (
+            "<transaction><ssh>a</ssh>",
+            "missing closing tag for <transaction>",
+        ),
+        ("<transaction><ssh>a</ssh></if>", "expected </transaction>"),
         (
             "<if cond=\"x\"><ssh>a</ssh><rollback><ssh>b</ssh></rollback></if>",
-            "só pode aparecer direto dentro de <transaction>",
+            "is only allowed directly inside <transaction>",
         ),
     ] {
         let err = error(source);

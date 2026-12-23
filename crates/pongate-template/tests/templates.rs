@@ -163,7 +163,7 @@ fn runaway_templates_stop_with_an_error() {
     assert!(err.contains("fuel"), "{err}");
     // Texto gigante: passa do limite de saída.
     let err = render(&format!("{{{{ 'x' * {} }}}}", MAX_OUTPUT + 1), json!({})).unwrap_err();
-    assert!(err.contains("limite"), "{err}");
+    assert!(err.contains("limit"), "{err}");
     // Recursão infinita de macro.
     let err = render("{% macro f() %}{{ f() }}{% endmacro %}{{ f() }}", json!({})).unwrap_err();
     assert!(!err.is_empty());

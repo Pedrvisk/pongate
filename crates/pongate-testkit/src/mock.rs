@@ -116,7 +116,7 @@ impl MockLog {
         assert!(self.violations.is_empty(), "{:#?}", self.violations);
         assert!(
             self.open.values().all(|n| *n == 0),
-            "sessões abertas no fim: {:?}",
+            "sessions still open at the end: {:?}",
             self.open
         );
     }
@@ -219,7 +219,7 @@ impl Transport for MockSession {
         if self.connection.is_some() {
             self.log()
                 .violations
-                .push(format!("{name}: connect com sessão já conectada"));
+                .push(format!("{name}: connect called with an active session"));
         }
         let number = {
             let mut c = match self.proto.counters.lock() {
@@ -251,10 +251,11 @@ impl Transport for MockSession {
     async fn execute(&mut self, request: &BlockRequest, vars: &Vars) -> Result<Output> {
         let name = self.proto.name.clone();
         let Some(connection) = self.connection else {
-            self.log()
-                .violations
-                .push(format!("{name}: execute sem conexão: {:?}", request.body));
-            return Err(Error::Other("não conectado".to_owned()));
+            self.log().violations.push(format!(
+                "{name}: execute called without a connection: {:?}",
+                request.body
+            ));
+            return Err(Error::Other("not connected".to_owned()));
         };
         let index = {
             let mut c = match self.proto.counters.lock() {
@@ -300,7 +301,7 @@ impl Transport for MockSession {
                 Reply::Timeout => return Err(Error::Timeout(Duration::from_secs(1))),
                 Reply::Drop => {
                     self.drop_connection();
-                    return Err(Error::Other("o equipamento fechou a conexão".to_owned()));
+                    return Err(Error::Other("device closed the connection".to_owned()));
                 }
             }
         }

@@ -310,7 +310,7 @@ async fn connection_drop_mid_output_is_an_error_not_a_hang() {
         started.elapsed() < TIMEOUT,
         "esperou o timeout em vez de ver a queda"
     );
-    assert!(err.to_string().contains("fechou a conexão"), "{err}");
+    assert!(err.to_string().contains("closed the connection"), "{err}");
 }
 
 #[tokio::test]

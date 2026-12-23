@@ -1,6 +1,3 @@
-//! Testes de ponta a ponta do host de adapters com o adapter de exemplo
-//! `adapters/examples/texto` (o `adapter.wasm` já compilado fica no
-//! repositório).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
@@ -113,12 +110,10 @@ async fn structured_vars_and_config() {
         .await
         .unwrap();
     assert_eq!(out.raw, "r1");
-    // Padrão do manifesto.
     let out = call(&adapters, "texto", "x\ny", &[("op", "prefix")])
         .await
         .unwrap();
     assert_eq!(out.raw, ">> x\n>> y");
-    // Configuração do admin vence o padrão.
     registry.set_config("texto", "prefixo", Some("# ")).unwrap();
     let adapters = load(&registry);
     let out = call(&adapters, "texto", "x", &[("op", "prefix")])
@@ -145,12 +140,10 @@ async fn secrets_only_when_granted_and_given() {
         .unwrap();
     assert_eq!(out.raw, "segredo com 8 caracteres");
     assert_eq!(adapters.secret_values(), ["abc12345"]);
-    // Segredo fora do manifesto nunca chega ao adapter.
     adapters.set_secret("texto", "outro", "x".into());
     assert_eq!(adapters.secret_values(), ["abc12345"]);
 }
 
-/// Servidor HTTP de uma resposta só.
 fn http_server(body: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -180,12 +173,11 @@ async fn http_only_to_allowed_destinations() {
     assert_eq!(out.raw, "pong");
     assert_eq!(out.structured, Some(serde_json::json!({"status": 200})));
 
-    // localhost não é 127.0.0.1 nas regras: negado sem abrir conexão.
     let url = format!("http://localhost:{port}/ping");
     let err = call(&adapters, "texto", "", &[("op", "http"), ("url", &url)])
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("não liberado"), "{err}");
+    assert!(err.to_string().contains("not allowed"), "{err}");
     let err = call(
         &adapters,
         "texto",
@@ -254,7 +246,6 @@ async fn session_survives_device_error() {
     assert_eq!(out.raw, "OK");
 }
 
-/// Cópia do exemplo com o manifesto alterado.
 fn variant(dir: &Path, edit: impl Fn(String) -> String) -> PathBuf {
     let source = example();
     let target = dir.join("variante");
@@ -287,7 +278,6 @@ fn tag_conflict_between_adapters() {
     registry.install(&source, VERSION).unwrap();
     let err = Adapters::load(&registry, VERSION, Limits::default()).unwrap_err();
     assert!(matches!(err, AdapterError::TagConflict { .. }), "{err}");
-    // Desligar um resolve.
     registry.set_enabled("texto2", false).unwrap();
     let adapters = load(&registry);
     assert_eq!(adapters.names().len(), 1);

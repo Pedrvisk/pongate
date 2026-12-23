@@ -165,7 +165,7 @@ impl NetconfTransport {
                     .call(&format!("<unlock><target><{target}/></target></unlock>"))
                     .await
             {
-                tracing::debug!(%target, %err, "unlock falhou");
+                tracing::debug!(%target, %err, "unlock failed");
             }
         }
     }
@@ -211,7 +211,7 @@ impl NetconfTransport {
             }
         };
         let parsed = xml::to_json(&server_hello)
-            .map_err(|e| Error::Other(format!("<hello> do equipamento inválido: {e}")))?;
+            .map_err(|e| Error::Other(format!("invalid <hello> from device: {e}")))?;
         let hello = &parsed["hello"];
         let capabilities: Vec<String> = match &hello["capabilities"]["capability"] {
             Value::String(one) => vec![one.trim().to_owned()],
@@ -225,7 +225,7 @@ impl NetconfTransport {
         if capabilities.is_empty() {
             client.disconnect().await;
             return Err(Error::Other(
-                "o equipamento não mandou um <hello> NETCONF com capabilities".to_owned(),
+                "device did not send a NETCONF <hello> with capabilities".to_owned(),
             ));
         }
         if capabilities.iter().any(|c| c == CAP_BASE_11) {
@@ -236,7 +236,7 @@ impl NetconfTransport {
             target = %client.addr(),
             session_id = session_id.as_deref().unwrap_or("-"),
             chunked = framer.is_chunked(),
-            "sessão NETCONF pronta"
+            "NETCONF session ready"
         );
         Ok(Session {
             client,
@@ -252,7 +252,7 @@ impl NetconfTransport {
         let session = self
             .session
             .as_mut()
-            .ok_or_else(|| Error::Other("sessão NETCONF não conectada".to_owned()))?;
+            .ok_or_else(|| Error::Other("NETCONF session is not connected".to_owned()))?;
         let message = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
              <rpc message-id=\"{id}\" xmlns=\"{BASE_NS}\">{operation}</rpc>"
@@ -262,16 +262,16 @@ impl NetconfTransport {
             loop {
                 let reply = session.framer.recv().await?;
                 let parsed = xml::to_json(&reply)
-                    .map_err(|e| Error::Other(format!("resposta NETCONF inválida: {e}")))?;
+                    .map_err(|e| Error::Other(format!("invalid NETCONF response: {e}")))?;
                 let Some(body) = parsed.get("rpc-reply") else {
                     // Notificação ou outra mensagem fora de ordem: ignora.
-                    tracing::debug!("mensagem NETCONF ignorada (não é <rpc-reply>)");
+                    tracing::debug!("ignored NETCONF message that was not an <rpc-reply>");
                     continue;
                 };
                 if let Some(got) = body.get("@message-id").and_then(Value::as_str)
                     && got != id
                 {
-                    tracing::debug!(%got, expected = %id, "<rpc-reply> de outro message-id");
+                    tracing::debug!(%got, expected = %id, "ignored <rpc-reply> with a different message-id");
                     continue;
                 }
                 return Ok((reply, body.clone()));
@@ -305,7 +305,7 @@ fn datastore(
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
     {
         return Err(Error::Other(format!(
-            "{name}=\"{value}\" inválido (use running, candidate, startup ...)"
+            "invalid {name}=\"{value}\" (use running, candidate, startup ...)"
         )));
     }
     Ok(format!("<{value}/>"))
@@ -333,7 +333,7 @@ fn choice(request: &BlockRequest, name: &str, allowed: &[&str], element: &str) -
         None => Ok(String::new()),
         Some(value) if allowed.contains(&value) => Ok(format!("<{element}>{value}</{element}>")),
         Some(value) => Err(Error::Other(format!(
-            "{name}=\"{value}\" inválido (use {})",
+            "invalid {name}=\"{value}\" (use {})",
             allowed.join(", ")
         ))),
     }
@@ -346,7 +346,7 @@ fn build_operation(op: &str, request: &BlockRequest) -> Result<String> {
     let needs_body = |what: &str| {
         if body.is_empty() {
             Err(Error::Other(format!(
-                "<netconf op=\"{op}\"> precisa de {what} no corpo"
+                "<netconf op=\"{op}\"> requires {what} in its body"
             )))
         } else {
             Ok(())
@@ -354,7 +354,7 @@ fn build_operation(op: &str, request: &BlockRequest) -> Result<String> {
     };
     Ok(match op {
         "rpc" => {
-            needs_body("a operação em XML")?;
+            needs_body("an XML operation")?;
             body.to_owned()
         }
         "get" => format!("<get>{}</get>", filter(request)),
@@ -364,7 +364,7 @@ fn build_operation(op: &str, request: &BlockRequest) -> Result<String> {
             filter(request)
         ),
         "edit-config" => {
-            needs_body("a configuração")?;
+            needs_body("a configuration")?;
             let config = if body.starts_with("<config") {
                 body.to_owned()
             } else {
@@ -414,7 +414,9 @@ fn build_operation(op: &str, request: &BlockRequest) -> Result<String> {
             }
             if let Some(seconds) = attrs.get("confirm_timeout") {
                 let seconds: u32 = seconds.trim().parse().map_err(|_| {
-                    Error::Other(format!("confirm_timeout=\"{seconds}\" inválido (segundos)"))
+                    Error::Other(format!(
+                        "invalid confirm_timeout=\"{seconds}\" (expected seconds)"
+                    ))
                 })?;
                 inner.push_str(&format!("<confirm-timeout>{seconds}</confirm-timeout>"));
             }
@@ -431,7 +433,7 @@ fn build_operation(op: &str, request: &BlockRequest) -> Result<String> {
         ),
         other => {
             return Err(Error::Other(format!(
-                "op=\"{other}\" desconhecida (use get, get-config, edit-config, copy-config, \
+                "unknown op=\"{other}\" (use get, get-config, edit-config, copy-config, \
                  delete-config, lock, unlock, commit, discard-changes, validate, capabilities ou rpc)"
             )));
         }
@@ -459,7 +461,7 @@ fn rpc_errors(reply: &Value) -> Vec<String> {
         .iter()
         .filter(|e| field(e, "error-severity").as_deref() != Some("warning"))
         .map(|e| {
-            let tag = field(e, "error-tag").unwrap_or_else(|| "erro".to_owned());
+            let tag = field(e, "error-tag").unwrap_or_else(|| "error".to_owned());
             match (field(e, "error-message"), field(e, "error-path")) {
                 (Some(msg), Some(path)) => format!("{tag}: {} ({})", msg.trim(), path.trim()),
                 (Some(msg), None) => format!("{tag}: {}", msg.trim()),
@@ -544,7 +546,7 @@ impl Transport for NetconfTransport {
     async fn execute(&mut self, request: &BlockRequest, _vars: &Vars) -> Result<Output> {
         if let Some(unknown) = request.attrs.keys().find(|k| !ATTRS.contains(&k.as_str())) {
             return Err(Error::Other(format!(
-                "<netconf> não conhece o atributo `{unknown}` (use {})",
+                "<netconf> does not recognize attribute `{unknown}` (use {})",
                 ATTRS.join(", ")
             )));
         }
@@ -555,7 +557,7 @@ impl Transport for NetconfTransport {
             let session = self
                 .session
                 .as_ref()
-                .ok_or_else(|| Error::Other("sessão NETCONF não conectada".to_owned()))?;
+                .ok_or_else(|| Error::Other("NETCONF session is not connected".to_owned()))?;
             let mut output = Output::ok(session.capabilities.join("\n"), started.elapsed());
             output.structured = Some(json!({
                 "session_id": session.session_id,
@@ -568,7 +570,7 @@ impl Transport for NetconfTransport {
         let request = match &self.tx {
             Some(_) if TX_OPS.contains(&op) => {
                 return Err(Error::Other(format!(
-                    "<netconf op=\"{op}\"> não vale dentro de <transaction>: o commit e as travas são automáticos"
+                    "<netconf op=\"{op}\"> is not allowed inside <transaction>: commits and locks are automatic"
                 )));
             }
             Some(_) if op == "edit-config" && !request.attrs.contains_key("target") => {

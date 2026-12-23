@@ -14,14 +14,14 @@ const BUILTIN: &[(&str, &str)] = &[
 /// Erro ao carregar a definição de um driver.
 #[derive(Debug, thiserror::Error)]
 pub enum DriverError {
-    #[error("driver {name}: TOML inválido: {source}")]
+    #[error("driver {name}: invalid TOML: {source}")]
     Toml {
         name: String,
         #[source]
         source: Box<toml::de::Error>,
     },
 
-    #[error("driver {driver}: regex inválida em `{field}`: {source}")]
+    #[error("driver {driver}: invalid regex in `{field}`: {source}")]
     Regex {
         driver: String,
         field: &'static str,
@@ -29,10 +29,10 @@ pub enum DriverError {
         source: Box<regex::Error>,
     },
 
-    #[error("driver {0}: o prompt precisa casar com a última linha da tela")]
+    #[error("driver {0}: the prompt must match the last line of the screen")]
     EmptyPrompt(String),
 
-    #[error("não consegui ler {path}: {source}")]
+    #[error("failed to read {path}: {source}")]
     Io {
         path: String,
         #[source]
@@ -367,7 +367,7 @@ mod tests {
     fn invalid_regex_is_reported() {
         let err = Driver::from_toml("name = 'x'\nprompt = '('").unwrap_err();
         assert!(
-            err.to_string().contains("regex inválida em `prompt`"),
+            err.to_string().contains("invalid regex in `prompt`"),
             "{err}"
         );
     }

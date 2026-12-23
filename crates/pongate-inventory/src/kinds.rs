@@ -19,8 +19,8 @@ pub enum KindSource {
 impl std::fmt::Display for KindSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            KindSource::Builtin => f.write_str("embutido"),
-            KindSource::Custom => f.write_str("personalizado"),
+            KindSource::Builtin => f.write_str("built-in"),
+            KindSource::Custom => f.write_str("custom"),
         }
     }
 }
@@ -62,32 +62,36 @@ impl DeviceKind {
 /// Tipos que já vêm com o pongate.
 pub fn builtin_kinds() -> Vec<DeviceKind> {
     const KINDS: &[(&str, &str, &str)] = &[
-        ("router", "Roteador", "Roteador de borda, core ou acesso"),
-        ("switch", "Switch", "Switch de acesso, distribuição ou core"),
-        ("firewall", "Firewall", "Firewall e appliances de segurança"),
-        (
-            "olt",
-            "OLT",
-            "Terminal de linha óptica (GPON, EPON, XGS-PON)",
-        ),
-        ("onu", "ONU/ONT", "Equipamento óptico do cliente"),
-        ("access_point", "Access point", "Ponto de acesso Wi-Fi"),
+        ("router", "Router", "Edge, core, or access router"),
+        ("switch", "Switch", "Access, distribution, or core switch"),
+        ("firewall", "Firewall", "Firewall or security appliance"),
+        ("olt", "OLT", "Optical line terminal (GPON, EPON, XGS-PON)"),
+        ("onu", "ONU/ONT", "Customer optical network unit"),
+        ("access_point", "Access point", "Wi-Fi access point"),
         (
             "wireless_controller",
-            "Controladora Wi-Fi",
-            "Controladora de access points",
+            "Wi-Fi controller",
+            "Wireless access point controller",
         ),
-        ("load_balancer", "Balanceador de carga", "Balanceador e ADC"),
-        ("bras", "BRAS/BNG", "Concentrador de assinantes PPPoE/IPoE"),
+        (
+            "load_balancer",
+            "Load balancer",
+            "Load balancer or application delivery controller",
+        ),
+        ("bras", "BRAS/BNG", "PPPoE/IPoE subscriber concentrator"),
         (
             "radio",
-            "Rádio",
-            "Enlace de rádio ponto a ponto ou multiponto",
+            "Radio",
+            "Point-to-point or point-to-multipoint radio link",
         ),
-        ("cpe", "CPE", "Roteador ou modem na casa do cliente"),
-        ("server", "Servidor", "Servidor ou máquina virtual"),
-        ("ups", "Nobreak", "Nobreak (UPS) e energia"),
-        ("other", "Outro", "Qualquer outro equipamento"),
+        ("cpe", "CPE", "Customer-premises router or modem"),
+        ("server", "Server", "Server or virtual machine"),
+        (
+            "ups",
+            "UPS",
+            "Uninterruptible power supply and power equipment",
+        ),
+        ("other", "Other", "Any other device"),
     ];
     KINDS
         .iter()

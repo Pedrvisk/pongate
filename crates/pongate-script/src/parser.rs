@@ -74,7 +74,9 @@ impl Parser<'_> {
             if rest.is_empty() {
                 return match parent {
                     None => Ok((nodes, End::Eof)),
-                    Some(name) => Err(self.error_at(self.pos, format!("faltou fechar <{name}>"))),
+                    Some(name) => {
+                        Err(self.error_at(self.pos, format!("missing closing tag for <{name}>")))
+                    }
                 };
             }
 
@@ -92,23 +94,23 @@ impl Parser<'_> {
                 return match parent {
                     Some(p) if p == name => Ok((nodes, End::Close)),
                     Some(p) => {
-                        Err(self.error_at(start, format!("esperava </{p}>, encontrou </{name}>")))
+                        Err(self.error_at(start, format!("expected </{p}>, found </{name}>")))
                     }
-                    None => Err(self.error_at(start, format!("</{name}> sem tag de abertura"))),
+                    None => Err(self.error_at(start, format!("</{name}> has no opening tag"))),
                 };
             }
 
             if !rest.starts_with('<') {
                 return Err(self.error_at(
                     self.pos,
-                    "texto solto fora de uma tag; coloque comandos dentro de <ssh>, <telnet> ...",
+                    "unexpected text outside a tag; put commands inside <ssh>, <telnet>, or another block",
                 ));
             }
 
             let tag = self.open_tag()?;
             if tag.name == "else" {
                 if parent != Some("if") || !tag.self_closing {
-                    return Err(self.error_at(tag.start, "<else/> só pode aparecer dentro de <if>"));
+                    return Err(self.error_at(tag.start, "<else/> is only allowed inside <if>"));
                 }
                 return Ok((nodes, End::Else));
             }
@@ -116,7 +118,7 @@ impl Parser<'_> {
                 return Err(self.error_at(
                     tag.start,
                     format!(
-                        "<{}> só pode aparecer direto dentro de <transaction>",
+                        "<{}> is only allowed directly inside <transaction>",
                         tag.name
                     ),
                 ));
@@ -130,7 +132,7 @@ impl Parser<'_> {
         if self.depth >= MAX_DEPTH {
             return Err(self.error_at(
                 tag.start,
-                format!("tags de controle aninhadas demais (máximo {MAX_DEPTH})"),
+                format!("control tags nested too deeply (maximum depth: {MAX_DEPTH})"),
             ));
         }
         self.depth += 1;
@@ -154,7 +156,7 @@ impl Parser<'_> {
                         if matches!(end, End::Else) {
                             // `self.pos` está logo depois do segundo `<else/>`.
                             let second = self.src[..self.pos].rfind("<else").unwrap_or(else_at);
-                            return Err(self.error_at(second, "<if> com mais de um <else/>"));
+                            return Err(self.error_at(second, "<if> has more than one <else/>"));
                         }
                         otherwise
                     }
@@ -183,21 +185,21 @@ impl Parser<'_> {
                 if tag.attrs.contains_key("until") && tag.attrs.contains_key("regex") {
                     return Err(self.error_at(
                         tag.start,
-                        "<wait> aceita `until` (texto) ou `regex`, não os dois",
+                        "<wait> accepts `until` (text) or `regex`, not both",
                     ));
                 }
                 let body = if tag.self_closing {
                     if !tag.attrs.contains_key("seconds") {
                         return Err(self.error_at(
                             tag.start,
-                            "<wait/> sem conteúdo precisa de `seconds`; para esperar um retorno, coloque os blocos dentro: <wait until=\"...\">...</wait>",
+                            "<wait/> without a body requires `seconds`; to wait for output, nest the blocks: <wait until=\"...\">...</wait>",
                         ));
                     }
                     for attr in ["until", "regex", "from", "timeout", "interval"] {
                         if tag.attrs.contains_key(attr) {
                             return Err(self.error_at(
                                 tag.start,
-                                format!("`{attr}` só vale em <wait> com blocos dentro"),
+                                format!("`{attr}` requires a <wait> with a body"),
                             ));
                         }
                     }
@@ -207,7 +209,7 @@ impl Parser<'_> {
                     if body.is_empty() {
                         return Err(self.error_at(
                             tag.start,
-                            "<wait> vazio: use <wait seconds=\"N\"/> para só esperar",
+                            "empty <wait>: use <wait seconds=\"N\"/> to pause",
                         ));
                     }
                     body
@@ -222,10 +224,7 @@ impl Parser<'_> {
             "set" => {
                 let var = self.required(&tag, "var")?;
                 if !tag.self_closing {
-                    return Err(self.error_at(
-                        tag.start,
-                        "<set> deve ser fechada na própria tag: <set ... />",
-                    ));
+                    return Err(self.error_at(tag.start, "<set> must be self-closing: <set ... />"));
                 }
                 let mut attrs = tag.attrs;
                 attrs.remove("var");
@@ -270,13 +269,16 @@ impl Parser<'_> {
     /// opcional logo depois, e um `<verify>` opcional no fim.
     fn transaction(&mut self, tag: OpenTag, line: usize) -> Result<Node, ParseError> {
         if self.in_transaction {
-            return Err(self.error_at(tag.start, "<transaction> dentro de outra <transaction>"));
+            return Err(self.error_at(
+                tag.start,
+                "<transaction> cannot be nested inside another <transaction>",
+            ));
         }
         self.require_children(&tag)?;
         if self.depth >= MAX_DEPTH {
             return Err(self.error_at(
                 tag.start,
-                format!("tags de controle aninhadas demais (máximo {MAX_DEPTH})"),
+                format!("control tags nested too deeply (maximum depth: {MAX_DEPTH})"),
             ));
         }
         self.depth += 1;
@@ -286,7 +288,7 @@ impl Parser<'_> {
         self.depth -= 1;
         let (steps, verify) = result?;
         if steps.is_empty() {
-            return Err(self.error_at(tag.start, "<transaction> sem nenhum passo"));
+            return Err(self.error_at(tag.start, "<transaction> has no steps"));
         }
         Ok(Node::Transaction(TransactionNode {
             attrs: tag.attrs,
@@ -303,7 +305,7 @@ impl Parser<'_> {
             self.skip_ws();
             let rest = self.rest();
             if rest.is_empty() {
-                return Err(self.error_at(self.pos, "faltou fechar <transaction>"));
+                return Err(self.error_at(self.pos, "missing closing tag for <transaction>"));
             }
             if rest.starts_with("<!--") {
                 self.skip_comment()?;
@@ -316,25 +318,23 @@ impl Parser<'_> {
                 self.skip_ws();
                 self.expect('>')?;
                 if name != "transaction" {
-                    return Err(self.error_at(
-                        start,
-                        format!("esperava </transaction>, encontrou </{name}>"),
-                    ));
+                    return Err(
+                        self.error_at(start, format!("expected </transaction>, found </{name}>"))
+                    );
                 }
                 return Ok((steps, verify.unwrap_or_default()));
             }
             if !rest.starts_with('<') {
                 return Err(self.error_at(
                     self.pos,
-                    "texto solto fora de uma tag; coloque comandos dentro de <ssh>, <telnet> ...",
+                    "unexpected text outside a tag; put commands inside <ssh>, <telnet>, or another block",
                 ));
             }
             let tag = self.open_tag()?;
             if verify.is_some() {
-                return Err(self.error_at(
-                    tag.start,
-                    "<verify> tem que ser o último item da <transaction>",
-                ));
+                return Err(
+                    self.error_at(tag.start, "<verify> must be the last item in <transaction>")
+                );
             }
             match tag.name.as_str() {
                 "rollback" => {
@@ -344,17 +344,17 @@ impl Parser<'_> {
                     let Some(step) = steps.last_mut() else {
                         return Err(self.error_at(
                             tag.start,
-                            "<rollback> precisa vir logo depois do passo que ele desfaz",
+                            "<rollback> must immediately follow the step it undoes",
                         ));
                     };
                     if step.rollback_line.is_some() {
                         return Err(self.error_at(
                             tag.start,
-                            "dois <rollback> seguidos: cada passo tem um só",
+                            "consecutive <rollback> blocks: each step allows only one",
                         ));
                     }
                     if body.is_empty() {
-                        return Err(self.error_at(tag.start, "<rollback> vazio"));
+                        return Err(self.error_at(tag.start, "empty <rollback>"));
                     }
                     step.rollback = body;
                     step.rollback_line = Some(line);
@@ -365,7 +365,7 @@ impl Parser<'_> {
                     verify = Some(body);
                 }
                 "else" => {
-                    return Err(self.error_at(tag.start, "<else/> só pode aparecer dentro de <if>"));
+                    return Err(self.error_at(tag.start, "<else/> is only allowed inside <if>"));
                 }
                 _ => {
                     let node = self.node(tag)?;
@@ -407,7 +407,9 @@ impl Parser<'_> {
                 });
             }
             if rest.is_empty() {
-                return Err(self.error_at(start, format!("tag <{name}> não foi fechada com '>'")));
+                return Err(
+                    self.error_at(start, format!("tag <{name}> is missing its closing '>'"))
+                );
             }
 
             let attr_start = self.pos;
@@ -417,7 +419,7 @@ impl Parser<'_> {
             self.skip_ws();
             let value = self.quoted()?;
             if attrs.insert(key.clone(), value).is_some() {
-                return Err(self.error_at(attr_start, format!("atributo '{key}' repetido")));
+                return Err(self.error_at(attr_start, format!("duplicate '{key}' attribute")));
             }
         }
     }
@@ -440,7 +442,7 @@ impl Parser<'_> {
                 self.pos += len + close.len();
                 Ok(&self.src[start..start + len])
             }
-            None => Err(self.error_at(tag.start, format!("faltou {close}"))),
+            None => Err(self.error_at(tag.start, format!("missing {close}"))),
         }
     }
 
@@ -448,7 +450,7 @@ impl Parser<'_> {
         tag.attrs.get(attr).cloned().ok_or_else(|| {
             self.error_at(
                 tag.start,
-                format!("<{}> precisa do atributo '{attr}'", tag.name),
+                format!("<{}> requires the attribute '{attr}'", tag.name),
             )
         })
     }
@@ -457,7 +459,7 @@ impl Parser<'_> {
         if tag.self_closing {
             Err(self.error_at(
                 tag.start,
-                format!("<{}> precisa de conteúdo e </{}>", tag.name, tag.name),
+                format!("<{}> requires a body and </{}>", tag.name, tag.name),
             ))
         } else {
             Ok(())
@@ -476,7 +478,7 @@ impl Parser<'_> {
             })
             .map_or(rest.len(), |(i, _)| i);
         if len == 0 {
-            return Err(self.error_at(self.pos, "esperava um nome"));
+            return Err(self.error_at(self.pos, "expected a name"));
         }
         let name = rest[..len].to_owned();
         self.pos += len;
@@ -489,7 +491,7 @@ impl Parser<'_> {
         let start = self.pos;
         let quote = match self.rest().chars().next() {
             Some(q @ ('"' | '\'')) => q,
-            _ => return Err(self.error_at(start, "valor de atributo deve estar entre aspas")),
+            _ => return Err(self.error_at(start, "attribute value must be quoted")),
         };
         self.pos += 1;
         match self.rest().find(quote) {
@@ -498,7 +500,7 @@ impl Parser<'_> {
                 self.pos += len + 1;
                 Ok(value)
             }
-            None => Err(self.error_at(start, "aspas não fechadas")),
+            None => Err(self.error_at(start, "unclosed quotes")),
         }
     }
 
@@ -509,7 +511,7 @@ impl Parser<'_> {
                 self.pos += len + 3;
                 Ok(())
             }
-            None => Err(self.error_at(start, "comentário <!-- sem -->")),
+            None => Err(self.error_at(start, "comment starts with <!-- but is missing -->")),
         }
     }
 
@@ -518,7 +520,7 @@ impl Parser<'_> {
             self.pos += c.len_utf8();
             Ok(())
         } else {
-            Err(self.error_at(self.pos, format!("esperava '{c}'")))
+            Err(self.error_at(self.pos, format!("expected '{c}'")))
         }
     }
 
@@ -561,11 +563,11 @@ fn parse_vars(body: &str) -> Result<Vec<(String, String)>, (usize, String)> {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            return Err((i, format!("esperava 'nome = valor', encontrou '{line}'")));
+            return Err((i, format!("expected 'name = value', found '{line}'")));
         };
         let key = key.trim();
         if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err((i, format!("nome de variável inválido: '{key}'")));
+            return Err((i, format!("invalid variable name: '{key}'")));
         }
         vars.push((key.to_owned(), value.trim().to_owned()));
     }

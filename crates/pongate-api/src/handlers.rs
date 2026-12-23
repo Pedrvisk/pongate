@@ -39,7 +39,7 @@ fn saved(created: bool, body: Value) -> Response {
 /// Corpo de um PUT: o nome vem da URL; se vier no corpo, tem que ser igual.
 fn named<T: serde::de::DeserializeOwned>(url: &str, mut body: Value) -> ApiResult<T> {
     let Some(object) = body.as_object_mut() else {
-        return Err(ApiError::bad_request("o corpo tem que ser um objeto JSON"));
+        return Err(ApiError::bad_request("body must be a JSON object"));
     };
     match object.get("name") {
         None | Some(Value::Null) => {
@@ -48,14 +48,14 @@ fn named<T: serde::de::DeserializeOwned>(url: &str, mut body: Value) -> ApiResul
         Some(Value::String(name)) if name == url => {}
         Some(other) => {
             return Err(ApiError::bad_request(format!(
-                "o nome no corpo ({other}) é diferente do da URL (`{url}`)"
+                "name in body ({other}) does not match name in URL (`{url}`)"
             )));
         }
     }
     serde_json::from_value(body).map_err(|e| {
         ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            format!("corpo inválido: {e}"),
+            format!("invalid body: {e}"),
         )
     })
 }
@@ -69,7 +69,7 @@ pub async fn openapi() -> Response {
 }
 
 pub async fn not_found() -> ApiError {
-    ApiError::not_found("rota não existe (veja /api/v1/openapi.json)")
+    ApiError::not_found("route not found (see /api/v1/openapi.json)")
 }
 
 pub async fn me(auth: Auth) -> JsonResult {
@@ -78,8 +78,6 @@ pub async fn me(auth: Auth) -> JsonResult {
         json!({ "name": caller.name, "scope": caller.scope.as_str() }),
     ))
 }
-
-// ---- equipamentos ----------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct DeviceQuery {
@@ -178,8 +176,6 @@ pub async fn delete_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- grupos ----------------------------------------------------------------
-
 pub async fn list_groups(State(state): State<AppState>, auth: Auth) -> JsonResult {
     auth.require(Scope::Read)?;
     let inventory = &state.services().inventory;
@@ -248,8 +244,6 @@ pub async fn delete_group(
     state.services().inventory.remove_group(&name).await?;
     Ok(StatusCode::NO_CONTENT)
 }
-
-// ---- tipos de dispositivo --------------------------------------------------
 
 fn kind_json(kind: &DeviceKind) -> ApiResult<Value> {
     let mut value = to_json(kind)?;
@@ -327,8 +321,6 @@ pub async fn delete_kind(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- credenciais -----------------------------------------------------------
-
 /// Corpo de criação/troca: nome e o tipo com os campos dele, igual ao
 /// cofre (`{"name": "noc", "type": "password", "username": "admin",
 /// "password": "..."}`). Os segredos entram e nunca saem.
@@ -348,7 +340,7 @@ async fn credential_info(state: &AppState, name: &str) -> ApiResult<Value> {
         .await?
         .into_iter()
         .find(|c| c.name == name)
-        .ok_or_else(|| ApiError::not_found(format!("credencial `{name}` não existe")))?;
+        .ok_or_else(|| ApiError::not_found(format!("credential `{name}` does not exist")))?;
     to_json(&info)
 }
 
@@ -419,8 +411,6 @@ pub async fn delete_credential(
     Ok(StatusCode::NO_CONTENT)
 }
 
-// ---- scripts ---------------------------------------------------------------
-
 /// Nome de script na pasta: letras, números, `-`, `_` e `.`, sem pasta;
 /// `.pg` é acrescentado quando falta.
 fn script_file(state: &AppState, name: &str) -> ApiResult<(String, PathBuf)> {
@@ -432,7 +422,7 @@ fn script_file(state: &AppState, name: &str) -> ApiResult<(String, PathBuf)> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
     if !valid {
         return Err(ApiError::bad_request(format!(
-            "nome de script inválido {name:?}: use letras, números, `-`, `_` ou `.`"
+            "invalid script name {name:?}: use letters, numbers, `-`, `_`, or `.`"
         )));
     }
     let file = if name.ends_with(".pg") {
@@ -564,14 +554,14 @@ pub async fn delete_script(
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             format!(
-                "o script `{file}` é usado pelos agendamentos: {}",
+                "script `{file}` is used by these schedules: {}",
                 used.join(", ")
             ),
         ));
     }
     tokio::fs::remove_file(&path)
         .await
-        .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))?;
+        .map_err(|_| ApiError::not_found(format!("script `{file}` does not exist")))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -579,7 +569,7 @@ pub async fn delete_script(
 async fn read_script(file: &str, path: &Path) -> ApiResult<String> {
     tokio::fs::read_to_string(path)
         .await
-        .map_err(|_| ApiError::not_found(format!("script `{file}` não existe")))
+        .map_err(|_| ApiError::not_found(format!("script `{file}` does not exist")))
 }
 
 /// Grava num temporário da mesma pasta e renomeia: quem lê o script (o
@@ -609,8 +599,6 @@ pub async fn validate_script(auth: Auth, Body(body): Body<SourceBody>) -> JsonRe
         Err(problem) => json!({ "valid": false, "error": problem }),
     }))
 }
-
-// ---- execuções -------------------------------------------------------------
 
 /// Pedido de execução: o script (da pasta, por nome, ou o texto em
 /// `source`) e os equipamentos (por nome e/ou por seletor).
@@ -735,8 +723,8 @@ pub async fn create_run(
             ApiError::new(
                 StatusCode::FORBIDDEN,
                 format!(
-                    "a chave `{}` tem escopo {}; `source` (script em texto) pede admin. \
-                     Use `script` com um arquivo da pasta de scripts",
+                    "key `{}` has scope {}; `source` (inline script) requires admin. \
+                     Use `script` with a file from the scripts directory",
                     caller.name, caller.scope
                 ),
             )
@@ -747,7 +735,7 @@ pub async fn create_run(
             ApiError::new(
                 StatusCode::FORBIDDEN,
                 format!(
-                    "a chave `{}` tem escopo {}; host_key accept-any pede admin",
+                    "key `{}` has scope {}; host_key accept-any requires admin",
                     caller.name, caller.scope
                 ),
             )
@@ -755,13 +743,13 @@ pub async fn create_run(
     }
     if let Some(name) = req.secret_vars.keys().find(|k| req.vars.contains_key(*k)) {
         return Err(ApiError::bad_request(format!(
-            "`{name}` está em `vars` e em `secret_vars`; use um dos dois"
+            "`{name}` appears in both `vars` and `secret_vars`; use only one"
         )));
     }
     let (name, source, path) = match (&req.script, &req.source) {
         (Some(_), Some(_)) => {
             return Err(ApiError::bad_request(
-                "use `script` ou `source`, não os dois",
+                "use either `script` or `source`, not both",
             ));
         }
         (Some(script), None) => {
@@ -772,7 +760,7 @@ pub async fn create_run(
         (None, Some(source)) => ("api".to_owned(), source.clone(), None),
         (None, None) => {
             return Err(ApiError::bad_request(
-                "informe `script` (nome na pasta de scripts) ou `source` (o texto do script)",
+                "provide `script` (a name in the scripts directory) or `source` (inline script)",
             ));
         }
     };
@@ -796,14 +784,14 @@ pub async fn create_run(
     if let Some(targets) = &req.targets {
         if targets.is_empty() {
             return Err(ApiError::bad_request(
-                "`targets` vazio; para todos use {\"devices\": [\"*\"]}",
+                "`targets` is empty; to select all devices, use {\"devices\": [\"*\"]}",
             ));
         }
         devices.extend(inventory.select(targets).await?);
     }
     if devices.is_empty() {
         return Err(ApiError::bad_request(
-            "nenhum equipamento: informe `devices` e/ou `targets` que casem com o inventário",
+            "no devices selected: provide `devices` or `targets` that match the inventory",
         ));
     }
     if let Some(mode) = &req.host_key
@@ -819,7 +807,7 @@ pub async fn create_run(
         .unwrap_or(pongate_schedule::DEFAULT_PARALLEL);
     if !(1..=pongate_schedule::MAX_PARALLEL).contains(&max_parallel) {
         return Err(ApiError::bad_request(format!(
-            "max_parallel tem que ficar entre 1 e {}",
+            "max_parallel must be between 1 and {}",
             pongate_schedule::MAX_PARALLEL
         )));
     }
@@ -869,12 +857,10 @@ pub async fn get_run(
     match run {
         Some(run) => Ok(Json(to_json(&run)?)),
         None => Err(ApiError::not_found(format!(
-            "rodada `{batch}` não está na memória (veja /history)"
+            "batch `{batch}` is not in memory (see /history)"
         ))),
     }
 }
-
-// ---- agendamentos ----------------------------------------------------------
 
 /// Confere e normaliza o agendamento que veio pela API: o script tem que
 /// ser um da pasta de scripts (gravado com o caminho completo) e os tipos,
@@ -888,7 +874,7 @@ async fn prepare_schedule(state: &AppState, schedule: &mut Schedule) -> ApiResul
     // Caminho completo só se for dentro da pasta de scripts.
     if given.components().count() > 1 && given.parent() != Some(state.scripts_dir().as_path()) {
         return Err(ApiError::bad_request(
-            "pela API o script tem que ser um da pasta de scripts (use o nome, ex.: backup.pg)",
+            "API schedules require a file from the scripts directory (use its name, e.g. backup.pg)",
         ));
     }
     let (file, path) = script_file(state, &name)?;
@@ -1025,8 +1011,6 @@ pub async fn run_schedule_now(
     launch(&state, job, &caller.name, q.wait, true).await
 }
 
-// ---- histórico -------------------------------------------------------------
-
 #[derive(Deserialize)]
 pub struct HistoryQuery {
     device: Option<String>,
@@ -1066,7 +1050,7 @@ pub async fn list_history(
     let Some(history) = &state.services().history else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "histórico indisponível",
+            "history unavailable",
         ));
     };
     let now = time::now_ms();
@@ -1075,7 +1059,7 @@ pub async fn list_history(
             None => Ok(None),
             Some(t) => time::parse_instant(t, now).map(Some).ok_or_else(|| {
                 ApiError::bad_request(format!(
-                    "{field} {t:?}: use 30m, 24h, 7d ou uma data (2026-12-01)"
+                    "{field} {t:?}: use 30m, 24h, 7d or a date (2026-12-01)"
                 ))
             }),
         }
@@ -1084,7 +1068,7 @@ pub async fn list_history(
         && trigger.parse::<Trigger>().is_err()
     {
         return Err(ApiError::bad_request(
-            "trigger: use manual, schedule ou api",
+            "trigger: use manual, schedule, or api",
         ));
     }
     let filter = RunFilter {
@@ -1112,7 +1096,7 @@ pub async fn get_history(
     let Some(history) = &state.services().history else {
         return Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "histórico indisponível",
+            "history unavailable",
         ));
     };
     Ok(Json(to_json(&history.get(&id).await?)?))

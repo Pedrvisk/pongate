@@ -12,10 +12,10 @@
 kinds:
   - name: olt_xgs
     label: OLT XGS-PON
-    description: OLTs 10G
+    description: 10G OLTs
 groups:
   - name: core
-    description: Switches de núcleo
+    description: Core switches
     kind: switch
     credential: noc
     # Credencial só do protocolo snmp; SSH, Telnet e NETCONF usam a `noc`.
@@ -25,11 +25,11 @@ groups:
       site: sp
       ntp: 10.0.0.250
   - name: lab
-    description: Equipamentos de laboratório
+    description: Lab devices
     vars:
       site: lab
   - name: olts
-    description: OLTs do POP centro
+    description: OLTs at the downtown point of presence
     kind: olt
     credential: noc
 devices:

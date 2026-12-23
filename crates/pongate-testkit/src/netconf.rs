@@ -87,7 +87,7 @@ pub(crate) struct FakeNetconf {
 }
 
 fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("regex do testkit inválida: {e}"))
+    Regex::new(pattern).unwrap_or_else(|e| panic!("invalid testkit regex: {e}"))
 }
 
 fn escape(text: &str) -> String {
@@ -250,7 +250,7 @@ impl FakeNetconf {
         };
 
         let Ok(mut state) = self.state.lock() else {
-            return error("operation-failed", "estado indisponível");
+            return error("operation-failed", "state unavailable");
         };
         state.rpcs.push(op.clone());
         let datastore = |tag: &str| {
@@ -271,7 +271,10 @@ impl FakeNetconf {
                     "running" => state.running.clone(),
                     "candidate" if state.opts.candidate => state.candidate.clone(),
                     other => {
-                        return error("invalid-value", &format!("datastore {other} não existe"));
+                        return error(
+                            "invalid-value",
+                            &format!("datastore {other} does not exist"),
+                        );
                     }
                 };
                 let mut data = format!(
@@ -297,18 +300,21 @@ impl FakeNetconf {
             "edit-config" => {
                 let target = datastore("target").unwrap_or_default();
                 if target == "candidate" && !state.opts.candidate {
-                    return error("invalid-value", "sem datastore candidate");
+                    return error("invalid-value", "missing candidate datastore");
                 }
                 if target != "running" && target != "candidate" {
-                    return error("invalid-value", &format!("datastore {target} não existe"));
+                    return error(
+                        "invalid-value",
+                        &format!("datastore {target} does not exist"),
+                    );
                 }
                 if let Some(owner) = state.locks.get(&target)
                     && *owner != session
                 {
-                    return error("in-use", &format!("{target} travado pela sessão {owner}"));
+                    return error("in-use", &format!("{target} locked by session {owner}"));
                 }
                 if message.contains("<invalid") {
-                    return error("invalid-value", "elemento desconhecido: invalid");
+                    return error("invalid-value", "unknown element: invalid");
                 }
                 let mut config = if target == "running" {
                     state.running.clone()
@@ -349,7 +355,7 @@ impl FakeNetconf {
             "commit" if state.opts.candidate => {
                 let confirmed = message.contains("<confirmed");
                 if confirmed && !state.opts.confirmed_commit {
-                    return error("operation-not-supported", "sem confirmed-commit");
+                    return error("operation-not-supported", "confirmed-commit unavailable");
                 }
                 if confirmed {
                     if state.pending_confirm.is_none() {
@@ -368,7 +374,7 @@ impl FakeNetconf {
                     state.candidate = before;
                     reply("<ok/>")
                 }
-                None => error("operation-failed", "nenhum commit confirmado pendente"),
+                None => error("operation-failed", "no confirmed commit pending"),
             },
             "discard-changes" if state.opts.candidate => {
                 state.candidate = state.running.clone();
@@ -390,7 +396,7 @@ impl FakeNetconf {
                         state.locks.remove(&target);
                         reply("<ok/>")
                     }
-                    _ => error("operation-failed", "unlock sem lock"),
+                    _ => error("operation-failed", "unlock without a lock"),
                 }
             }
             "validate" | "copy-config" | "close-session" => reply("<ok/>"),
@@ -403,7 +409,7 @@ impl FakeNetconf {
             }
             other => error(
                 "operation-not-supported",
-                &format!("operação {other} não suportada"),
+                &format!("unsupported operation {other}"),
             ),
         }
     }

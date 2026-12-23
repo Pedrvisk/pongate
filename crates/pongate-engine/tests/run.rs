@@ -237,7 +237,7 @@ async fn undefined_variable_is_reported_with_line() {
 async fn reserved_names_are_rejected() {
     let script = pongate_script::parse(r#"<ssh as="device">show clock</ssh>"#).unwrap();
     let err = engine().check(&script).unwrap_err();
-    assert!(err.to_string().contains("reservado"), "{err}");
+    assert!(err.to_string().contains("reserved"), "{err}");
 }
 
 #[test]
@@ -299,7 +299,7 @@ vlan 150
             .contains("AGUARDADA")
     );
     assert_eq!(report.vars["clock"]["status"], json!("ok"));
-    assert!(wait_messages(&events)[0].starts_with("ok na tentativa 1"));
+    assert!(wait_messages(&events)[0].starts_with("succeeded on attempt 1"));
 }
 
 #[tokio::test]
@@ -324,7 +324,10 @@ async fn wait_repeats_until_regex_matches_variable() {
     assert_eq!(report.vars["w"]["attempts"], json!(3));
     let messages = wait_messages(&events);
     assert_eq!(messages.len(), 3, "{messages:?}");
-    assert!(messages[0].contains("não casa com /^3$/"), "{messages:?}");
+    assert!(
+        messages[0].contains("does not yet match /^3$/"),
+        "{messages:?}"
+    );
 }
 
 #[tokio::test]
@@ -394,8 +397,11 @@ async fn wait_seconds_pauses() {
     let (result, events) = run_script(&server, r#"<wait seconds="0.3"/>"#).await;
     result.unwrap();
     assert!(started.elapsed() >= Duration::from_millis(300));
-    assert_eq!(wait_messages(&events), ["aguardando 0.3s"]);
-    assert!(server.commands().is_empty(), "pausa não conecta");
+    assert_eq!(wait_messages(&events), ["waiting 0.3s"]);
+    assert!(
+        server.commands().is_empty(),
+        "pause does not open a connection"
+    );
 }
 
 #[tokio::test]
@@ -406,10 +412,10 @@ async fn wait_attributes_are_checked_before_connecting() {
     for (source, expected) in [
         (
             r#"<wait seconds="1" secs="3"/>"#,
-            "não conhece o atributo `secs`",
+            "does not recognize attribute `secs`",
         ),
-        (r#"<wait seconds="-1"/>"#, "seconds=\"-1\" inválido"),
-        (r#"<wait regex="(" ><ssh>x</ssh></wait>"#, "regex inválida"),
+        (r#"<wait seconds="-1"/>"#, "invalid seconds=\"-1\""),
+        (r#"<wait regex="(" ><ssh>x</ssh></wait>"#, "invalid regex"),
         (
             r#"<wait on_error="retry(2)"><ssh>x</ssh></wait>"#,
             "use fail ou continue",

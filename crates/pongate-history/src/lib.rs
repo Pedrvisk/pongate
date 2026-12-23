@@ -95,13 +95,13 @@ pub enum HistoryError {
     #[error(transparent)]
     Store(#[from] StoreError),
 
-    #[error("execução `{0}` não encontrada")]
+    #[error("run `{0}` not found")]
     NotFound(String),
 
-    #[error("`{prefix}` combina com {count} execuções; use mais caracteres do id")]
+    #[error("`{prefix}` matches {count} runs; use more characters from the ID")]
     Ambiguous { prefix: String, count: u64 },
 
-    #[error("execução `{id}` com formato inválido: {reason}")]
+    #[error("invalid format for run `{id}`: {reason}")]
     Corrupt { id: String, reason: String },
 }
 
@@ -138,7 +138,7 @@ impl std::str::FromStr for Trigger {
             "schedule" => Ok(Trigger::Schedule),
             "api" => Ok(Trigger::Api),
             other => Err(format!(
-                "origem `{other}` inválida (use manual, schedule ou api)"
+                "invalid trigger `{other}` (use manual, schedule, or api)"
             )),
         }
     }
@@ -835,9 +835,7 @@ impl Step {
 fn shrink_value(value: &mut Value) {
     let size = json_len(value);
     if size > SHRUNK_BYTES {
-        *value = Value::String(format!(
-            "[valor cortado para caber no histórico: {size} bytes]"
-        ));
+        *value = Value::String(format!("[value truncated to fit in history: {size} bytes]"));
     }
 }
 
@@ -865,7 +863,7 @@ fn truncate_to(text: &str, max: usize) -> (String, bool) {
     }
     (
         format!(
-            "{}\n[... cortado: {} bytes no total]",
+            "{}\n[... truncated: {} bytes total]",
             &text[..end],
             text.len()
         ),
@@ -975,7 +973,7 @@ impl History {
             if run.machine.as_deref() != machine {
                 continue;
             }
-            run.interrupt("interrompida: o processo parou antes do fim");
+            run.interrupt("interrupted: the process stopped before the run finished");
             self.save(&run).await?;
             closed += 1;
         }
@@ -1007,7 +1005,7 @@ mod tests {
         let big = "ç".repeat(MAX_OUTPUT_BYTES);
         let (text, cut) = truncate(&big);
         assert!(cut);
-        assert!(text.ends_with(&format!("{} bytes no total]", big.len())));
+        assert!(text.ends_with(&format!("{} bytes total]", big.len())));
         assert_eq!(truncate("ok"), ("ok".to_owned(), false));
     }
 

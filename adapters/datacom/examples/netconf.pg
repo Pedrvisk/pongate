@@ -8,4 +8,4 @@
 -->
 <netconf op="get-config" source="running" as="cfg"/>
 
-<log>{{ device.name }}: configuração lida por NETCONF ({{ cfg.raw | length }} bytes)</log>
+<log>{{ device.name }}: configuration read over NETCONF ({{ cfg.raw | length }} bytes)</log>

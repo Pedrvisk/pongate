@@ -34,25 +34,25 @@ fn last_used_name(key: &str) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
-    #[error("chave `{0}` não existe")]
+    #[error("key `{0}` does not exist")]
     NotFound(String),
 
-    #[error("chave `{0}` já existe")]
+    #[error("key `{0}` already exists")]
     AlreadyExists(String),
 
-    #[error("nome de chave inválido {0:?}: use letras, números, `-`, `_` ou `.`")]
+    #[error("invalid key name {0:?}: use letters, numbers, `-`, `_`, or `.`")]
     InvalidName(String),
 
-    #[error("expiração inválida {0:?}: use 30d, 12h, 2w ou uma data (2027-01-31)")]
+    #[error("invalid expiration {0:?}: use 30d, 12h, 2w, or a date (2027-01-31)")]
     InvalidExpiry(String),
 
-    #[error("escopo inválido {0:?}: use read, run ou admin")]
+    #[error("invalid scope {0:?}: use read, run, or admin")]
     InvalidScope(String),
 
-    #[error("não consegui gerar uma chave aleatória: {0}")]
+    #[error("failed to generate a random key: {0}")]
     Random(String),
 
-    #[error("dado corrompido em api_keys/{0}")]
+    #[error("corrupt data in api_keys/{0}")]
     Corrupt(String),
 
     #[error(transparent)]
@@ -435,7 +435,7 @@ impl ApiKeys {
         };
         // Só o registro de uso é gravado; falha aqui não barra a chamada.
         if due && let Err(err) = self.record_use(&caller.name, now).await {
-            tracing::warn!(key = %caller.name, "não consegui gravar o último uso: {err}");
+            tracing::warn!(key = %caller.name, "failed to save last use: {err}");
         }
         Ok(Some(caller))
     }

@@ -36,7 +36,7 @@ impl BlockOptions {
             Some("config") => Mode::Config,
             Some(other) => {
                 return Err(Error::Other(format!(
-                    "mode=\"{other}\" inválido (use exec ou config)"
+                    "invalid mode=\"{other}\" (use exec or config)"
                 )));
             }
         };
@@ -46,7 +46,7 @@ impl BlockOptions {
             .get("expect")
             .map(|p| Regex::new(p))
             .transpose()
-            .map_err(|e| Error::Other(format!("expect inválido: {e}")))?;
+            .map_err(|e| Error::Other(format!("invalid expect: {e}")))?;
         Ok(Self {
             mode,
             timeout,
@@ -119,13 +119,13 @@ where
                 self.read_until(None, timeout).await?;
             }
             if !self.driver.is_privileged(&self.prompt) {
-                return Err(Error::Device("senha de enable recusada".to_owned()));
+                return Err(Error::Device("enable password rejected".to_owned()));
             }
         }
 
         for command in self.driver.disable_paging.clone() {
             if let Err(err) = self.command(&command, timeout, None).await {
-                tracing::warn!(%command, %err, "não consegui desligar a paginação");
+                tracing::warn!(%command, %err, "failed to disable pagination");
             }
         }
         Ok(())
@@ -202,7 +202,7 @@ where
             if result.is_err() && !abort.is_empty() && self.driver.is_config(&self.prompt) {
                 for command in abort {
                     if let Err(err) = self.command(&command, timeout, None).await {
-                        tracing::warn!(%command, %err, "não consegui descartar a configuração");
+                        tracing::warn!(%command, %err, "failed to discard the configuration");
                     }
                 }
             }
@@ -232,7 +232,7 @@ where
             Ok(result) => result,
             Err(_) => {
                 let tail = self.screen.current();
-                tracing::debug!(%tail, "tempo esgotado esperando o prompt");
+                tracing::debug!(%tail, "timed out waiting for the prompt");
                 Err(Error::Timeout(timeout))
             }
         }
@@ -276,7 +276,7 @@ where
 
             let n = self.stream.read(&mut buf).await?;
             if n == 0 {
-                return Err(Error::Other("o equipamento fechou a conexão".to_owned()));
+                return Err(Error::Other("device closed the connection".to_owned()));
             }
             self.feed(&buf[..n]);
         }

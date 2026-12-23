@@ -1,6 +1,6 @@
 [package]
 name = "pongate-schedule"
-description = "Agendamentos do pongate: script + seletor de equipamentos + cron, com paralelismo limitado"
+description = "pongate scheduling: scripts, device selectors, and cron with bounded parallelism"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

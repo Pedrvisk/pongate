@@ -72,7 +72,7 @@ fn start(
     BufReader::new(stdout).read_line(&mut line).unwrap();
     let address = line
         .trim()
-        .strip_prefix("pongated escutando em http://")
+        .strip_prefix("pongated listening on http://")
         .and_then(|rest| rest.strip_suffix("/api/v1"))
         .unwrap_or_else(|| panic!("linha inesperada: {line}"))
         .to_owned();
@@ -87,6 +87,28 @@ fn get(address: &str, path: &str, key: Option<&str>) -> (u16, String) {
         address,
         &format!("GET {path} HTTP/1.1\r\nHost: x\r\n{auth}Connection: close\r\n\r\n"),
     )
+}
+
+#[test]
+fn cli_and_daemon_help_are_in_english() {
+    let cases: [(&str, &[&str], &str); 2] = [
+        (
+            env!("CARGO_BIN_EXE_pongate"),
+            &["run", "--help"],
+            "Inventory device",
+        ),
+        (
+            env!("CARGO_BIN_EXE_pongated"),
+            &["--help"],
+            "Pongate daemon: REST API and scheduler",
+        ),
+    ];
+    for (binary, args, expected) in cases {
+        let output = Command::new(binary).args(args).output().unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8_lossy(&output.stdout);
+        assert!(help.contains(expected), "{help}");
+    }
 }
 
 #[test]
@@ -131,7 +153,7 @@ fn refuses_wrong_master_key() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("chave mestra"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("master key not found"));
 }
 
 /// Regressão: o SIGTERM (systemd, Docker, `kill`) para o `pongated` com

@@ -22,55 +22,53 @@ use crate::run::{parse_vars, write_event};
 
 #[derive(Subcommand)]
 pub enum ScheduleCommand {
-    /// Cria um agendamento: script + equipamentos + cron
+    /// Create a schedule with a script, target devices, and a cron expression
     Add(ScheduleAdd),
-    /// Altera um agendamento (alvos informados substituem os anteriores)
+    /// Update a schedule (new targets replace existing targets)
     Edit(ScheduleEdit),
-    /// Lista os agendamentos com o próximo disparo e a última rodada
+    /// List schedules with their next trigger and last batch
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Mostra um agendamento, os próximos disparos e os equipamentos que
-    /// entrariam agora
+    /// Show a schedule, its upcoming triggers, and the devices it currently matches
     Show {
         name: String,
         #[arg(long)]
         json: bool,
     },
-    /// Liga um agendamento
+    /// Enable a schedule
     Enable { name: String },
-    /// Desliga um agendamento (continua cadastrado)
+    /// Disable a schedule without deleting it
     Disable { name: String },
-    /// Remove um agendamento
+    /// Remove a schedule
     Remove { name: String },
-    /// Roda agora, com os mesmos alvos e paralelismo (o histórico grava
-    /// como agendada)
+    /// Run now with the existing targets and concurrency limit (recorded as a scheduled run)
     RunNow {
         name: String,
-        /// Só mostra os equipamentos que entrariam
+        /// Show matching devices without running the schedule
         #[arg(long)]
         dry_run: bool,
-        /// Mostra o andamento de cada bloco, com o nome do equipamento
+        /// Show each block's progress with the device name
         #[arg(long)]
         progress: bool,
-        /// Relatório da rodada em JSON no stdout
+        /// Write the JSON batch report to stdout
         #[arg(long)]
         json: bool,
-        /// known_hosts das conexões. Padrão: ~/.ssh/known_hosts
-        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+        /// known_hosts file for connections. Defaults to ~/.ssh/known_hosts
+        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "FILE")]
         known_hosts: Option<PathBuf>,
     },
-    /// Fica rodando e dispara cada agendamento no horário (Ctrl+C para)
+    /// Run the scheduler and trigger schedules when due (Ctrl+C to stop)
     Daemon {
-        /// Mostra o andamento de cada bloco
+        /// Show progress for each block
         #[arg(long)]
         progress: bool,
-        /// Sai depois de N rodadas (para testes)
+        /// Exit after N batches (for testing)
         #[arg(long, hide = true)]
         max_rounds: Option<u32>,
-        /// known_hosts das conexões. Padrão: ~/.ssh/known_hosts
-        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+        /// known_hosts file for connections. Defaults to ~/.ssh/known_hosts
+        #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "FILE")]
         known_hosts: Option<PathBuf>,
     },
 }
@@ -79,22 +77,22 @@ pub enum ScheduleCommand {
 /// critério repetido vale qualquer um dos valores. Aceita `*` (huawei*).
 #[derive(Args, Default)]
 pub struct TargetArgs {
-    /// Tipo de dispositivo (o próprio ou o do grupo), ex.: --kind olt
-    #[arg(long = "kind", value_name = "TIPO")]
+    /// Device kind (explicit or inherited from the group), e.g. --kind olt
+    #[arg(long = "kind", value_name = "KIND")]
     kinds: Vec<String>,
-    /// Plataforma (driver), ex.: --platform 'huawei*'
-    #[arg(long = "platform", value_name = "PLATAFORMA")]
+    /// Platform (driver), e.g. --platform 'huawei*'
+    #[arg(long = "platform", value_name = "PLATFORM")]
     platforms: Vec<String>,
-    /// Grupo
-    #[arg(long = "group", value_name = "GRUPO")]
+    /// Group
+    #[arg(long = "group", value_name = "GROUP")]
     groups: Vec<String>,
     /// Tag
     #[arg(long = "tag", value_name = "TAG")]
     tags: Vec<String>,
-    /// Equipamento pelo nome
-    #[arg(long = "device", value_name = "NOME")]
+    /// Device name
+    #[arg(long = "device", value_name = "NAME")]
     devices: Vec<String>,
-    /// Todos os equipamentos do inventário
+    /// All inventory devices
     #[arg(long, conflicts_with_all = ["kinds", "platforms", "groups", "tags", "devices"])]
     all: bool,
 }
@@ -123,48 +121,45 @@ impl TargetArgs {
 
 #[derive(Args)]
 pub struct ScheduleAdd {
-    /// Nome do agendamento
+    /// Schedule name
     name: String,
-    /// Script .pg (o caminho é gravado absoluto e o arquivo é lido de novo
-    /// a cada rodada)
+    /// .pg script (the absolute path is stored and the file is read for each batch)
     #[arg(long)]
     script: PathBuf,
-    /// Quando rodar, em cron: "0 3 * * *" (todo dia às 3h), "*/15 * * * *",
-    /// "@daily". Com 6 campos, o primeiro é o segundo
+    /// Cron expression: "0 3 * * *" (daily at 03:00), "*/15 * * * *", or
+    /// "@daily". In a six-field expression, the first field is seconds
     #[arg(long)]
     cron: String,
-    /// Fuso do cron, ex.: America/Sao_Paulo. Padrão: o da máquina
+    /// Cron time zone, e.g. America/Sao_Paulo. Defaults to the system time zone
     #[arg(long)]
     timezone: Option<String>,
     #[command(flatten)]
     targets: TargetArgs,
-    /// Quantos equipamentos ao mesmo tempo
+    /// Maximum number of devices to run concurrently
     #[arg(long, default_value_t = DEFAULT_PARALLEL)]
     max_parallel: u32,
-    /// Variável do script, ex.: --var vlan=120 (pode repetir)
-    #[arg(long = "var", value_name = "NOME=VALOR")]
+    /// Script variable, e.g. --var vlan=120 (repeatable)
+    #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
     #[arg(long)]
     description: Option<String>,
-    /// Cria desligado
+    /// Create the schedule disabled
     #[arg(long)]
     disabled: bool,
-    /// Tempo máximo por comando, em segundos (padrão 30)
+    /// Command timeout in seconds (default: 30)
     #[arg(long)]
     timeout: Option<u64>,
-    /// Tempo máximo para conectar, em segundos (padrão 15)
+    /// Connection timeout in seconds (default: 15)
     #[arg(long)]
     connect_timeout: Option<u64>,
-    /// Chave SSH do host: accept-new (padrão; grava no known_hosts e
-    /// recusa chave trocada), strict ou accept-any (só laboratório)
+    /// SSH host key policy: accept-new (default, saves new keys in known_hosts
+    /// and rejects changed keys), strict, or accept-any (lab only)
     #[arg(long, value_parser = pongate_schedule::HOST_KEY_MODES)]
     host_key: Option<String>,
-    /// Tempo máximo de cada equipamento na rodada (conexão e todos os
-    /// blocos), em segundos. Padrão: sem limite
-    #[arg(long, value_name = "SEGUNDOS")]
+    /// Per-device timeout in seconds, including connection and all blocks. No limit by default
+    #[arg(long, value_name = "SECONDS")]
     device_timeout: Option<u64>,
-    /// Guarda a configuração em uso de cada equipamento no histórico antes
-    /// do primeiro bloco
+    /// Save each device's running configuration in history before the first block
     #[arg(long)]
     backup: bool,
 }
@@ -178,18 +173,18 @@ pub struct ScheduleEdit {
     cron: Option<String>,
     #[arg(long, conflicts_with = "local_time")]
     timezone: Option<String>,
-    /// Volta a usar o fuso da máquina
+    /// Use the system time zone again
     #[arg(long)]
     local_time: bool,
     #[command(flatten)]
     targets: TargetArgs,
     #[arg(long)]
     max_parallel: Option<u32>,
-    /// Define uma variável
-    #[arg(long = "var", value_name = "NOME=VALOR")]
+    /// Set a variable
+    #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
-    /// Remove uma variável
-    #[arg(long = "unset-var", value_name = "NOME")]
+    /// Remove a variable
+    #[arg(long = "unset-var", value_name = "NAME")]
     unset_vars: Vec<String>,
     #[arg(long)]
     description: Option<String>,
@@ -199,10 +194,10 @@ pub struct ScheduleEdit {
     connect_timeout: Option<u64>,
     #[arg(long, value_parser = pongate_schedule::HOST_KEY_MODES)]
     host_key: Option<String>,
-    /// Tempo máximo de cada equipamento, em segundos (0 tira o limite)
-    #[arg(long, value_name = "SEGUNDOS")]
+    /// Per-device timeout in seconds (0 removes the limit)
+    #[arg(long, value_name = "SECONDS")]
     device_timeout: Option<u64>,
-    /// Liga (true) ou desliga (false) o backup antes do primeiro bloco
+    /// Enable (true) or disable (false) backups before the first block
     #[arg(long, value_name = "true|false")]
     backup: Option<bool>,
 }
@@ -210,9 +205,9 @@ pub struct ScheduleEdit {
 /// Caminho absoluto de um script que existe e é válido.
 fn script_path(path: &Path) -> anyhow::Result<String> {
     let absolute = std::fs::canonicalize(path)
-        .with_context(|| format!("não achei o script {}", path.display()))?;
+        .with_context(|| format!("script not found: {}", path.display()))?;
     let source = std::fs::read_to_string(&absolute)
-        .with_context(|| format!("não consegui ler {}", absolute.display()))?;
+        .with_context(|| format!("could not read {}", absolute.display()))?;
     pongate_script::parse(&source).map_err(|e| {
         anyhow::anyhow!("{}:{}:{}: {}", path.display(), e.line, e.column, e.message)
     })?;
@@ -240,7 +235,7 @@ async fn open_schedules(store: &StoreArgs) -> anyhow::Result<Schedules> {
     let url = store.db_url()?;
     Schedules::connect(&url).await.with_context(|| {
         format!(
-            "não consegui abrir o banco {}",
+            "could not open database {}",
             pongate_store::redact_url(&url)
         )
     })
@@ -269,7 +264,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             let inventory = store.open().await?;
             if !args.targets.given() {
                 bail!(
-                    "diga em quais equipamentos rodar: --kind, --platform, --group, --tag, --device ou --all"
+                    "specify target devices with --kind, --platform, --group, --tag, --device, or --all"
                 );
             }
             let selector = args.targets.selector();
@@ -293,7 +288,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             schedules.add(&schedule).await?;
             let matched = inventory.select(&schedule.targets).await?;
             println!(
-                "agendamento {} criado: {} equipamento(s) hoje, próximo disparo {}",
+                "Created schedule {}: {} matching device(s), next trigger {}",
                 schedule.name,
                 matched.len(),
                 schedule
@@ -346,14 +341,14 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                 schedule.backup = backup;
             }
             schedules.save(&schedule).await?;
-            println!("agendamento {} alterado", schedule.name);
+            println!("Updated schedule {}", schedule.name);
         }
         ScheduleCommand::Enable { name } => {
             let mut schedule = schedules.get(&name).await?;
             schedule.enabled = true;
             schedules.save(&schedule).await?;
             println!(
-                "agendamento {name} ligado; próximo disparo {}",
+                "Enabled schedule {name}, next trigger {}",
                 schedule
                     .next_after(Utc::now())
                     .map(local)
@@ -364,11 +359,11 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
             let mut schedule = schedules.get(&name).await?;
             schedule.enabled = false;
             schedules.save(&schedule).await?;
-            println!("agendamento {name} desligado");
+            println!("Disabled schedule {name}");
         }
         ScheduleCommand::Remove { name } => {
             schedules.remove(&name).await?;
-            println!("agendamento {name} removido");
+            println!("Removed schedule {name}");
         }
         ScheduleCommand::List { json } => {
             let list = schedules.list().await?;
@@ -386,7 +381,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                     .collect();
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else if list.is_empty() {
-                eprintln!("nenhum agendamento");
+                eprintln!("No schedules found");
             } else {
                 let rows = list
                     .iter()
@@ -394,7 +389,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                         let next = if s.enabled {
                             s.next_after(now).map(local).unwrap_or_else(|_| "-".into())
                         } else {
-                            "desligado".to_owned()
+                            "disabled".to_owned()
                         };
                         let last = s
                             .last_run
@@ -413,12 +408,12 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                     .collect();
                 crate::inventory::table(
                     &[
-                        "NOME",
+                        "NAME",
                         "CRON",
-                        "ALVOS",
-                        "PARALELO",
-                        "PRÓXIMO",
-                        "ÚLTIMA RODADA",
+                        "TARGETS",
+                        "CONCURRENCY",
+                        "NEXT RUN",
+                        "LAST BATCH",
                     ],
                     rows,
                 );
@@ -440,9 +435,9 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                     serde_json::json!(upcoming.iter().map(|t| t.to_rfc3339()).collect::<Vec<_>>());
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
-                println!("nome:          {}", schedule.name);
+                println!("name:           {}", schedule.name);
                 if let Some(d) = &schedule.description {
-                    println!("descrição:     {d}");
+                    println!("description:   {d}");
                 }
                 println!("script:        {}", schedule.script);
                 println!(
@@ -455,17 +450,17 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                         .unwrap_or_default()
                 );
                 println!(
-                    "situação:      {}",
+                    "status:        {}",
                     if schedule.enabled {
-                        "ligado"
+                        "enabled"
                     } else {
-                        "desligado"
+                        "disabled"
                     }
                 );
-                println!("alvos:         {}", schedule.targets);
-                println!("paralelo:      {}", schedule.max_parallel);
+                println!("targets:        {}", schedule.targets);
+                println!("concurrency:    {}", schedule.max_parallel);
                 if schedule.backup {
-                    println!("backup:        sim (configuração guardada antes do primeiro bloco)");
+                    println!("backup:        yes (save configurations before the first block)");
                 }
                 if !schedule.vars.is_empty() {
                     let vars: Vec<String> = schedule
@@ -473,11 +468,11 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                         .iter()
                         .map(|(k, v)| format!("{k}={v}"))
                         .collect();
-                    println!("variáveis:     {}", vars.join(", "));
+                    println!("variables:     {}", vars.join(", "));
                 }
                 if let Some(last) = &schedule.last_run {
                     println!(
-                        "última rodada: {} em {:.1}s: {} ok, {} falha(s) de {} (rodada {})",
+                        "last batch:    {} in {:.1}s: {} succeeded, {} failed, {} total (batch {})",
                         when(last.started_at_ms),
                         last.duration_ms as f64 / 1000.0,
                         last.ok,
@@ -487,12 +482,12 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                     );
                 }
                 if !upcoming.is_empty() {
-                    println!("próximos:");
+                    println!("upcoming:");
                     for t in &upcoming {
                         println!("  {}", local(*t));
                     }
                 }
-                println!("equipamentos agora ({}):", matched.len());
+                println!("matching devices ({}):", matched.len());
                 for name in &matched {
                     println!("  {name}");
                 }
@@ -512,7 +507,7 @@ pub async fn schedule(command: ScheduleCommand, store: &StoreArgs) -> anyhow::Re
                     println!("{}", serde_json::to_string_pretty(&matched)?);
                 } else {
                     println!(
-                        "{} equipamento(s), {} por vez:",
+                        "{} device(s), {} at a time:",
                         matched.len(),
                         schedule.max_parallel
                     );
@@ -552,11 +547,11 @@ pub struct CliObserver {
 
 impl Observer for CliObserver {
     fn batch_started(&self, batch: &str, name: &str, devices: usize, max_parallel: u32) {
-        eprintln!("rodada {batch} de {name}: {devices} equipamento(s), até {max_parallel} por vez");
+        eprintln!("Batch {batch} for {name}: {devices} device(s), up to {max_parallel} at a time");
     }
 
     fn device_started(&self, device: &str) {
-        eprintln!("[{device}] começou");
+        eprintln!("[{device}] started");
     }
 
     fn event(&self, device: &str, event: &pongate_engine::Event, masker: &Masker) {
@@ -570,17 +565,17 @@ impl Observer for CliObserver {
     fn device_finished(&self, result: &DeviceResult) {
         match &result.error {
             None => eprintln!(
-                "[{}] ok em {:.1}s",
+                "[{}] ok in {:.1}s",
                 result.device,
                 result.duration_ms as f64 / 1000.0
             ),
-            Some(error) => eprintln!("[{}] falhou: {error}", result.device),
+            Some(error) => eprintln!("[{}] failed: {error}", result.device),
         }
     }
 
     fn batch_finished(&self, report: &BatchReport) {
         eprintln!(
-            "rodada {} de {}: {} ok, {} falha(s) de {} em {:.1}s",
+            "Batch {} for {}: {} succeeded, {} failed, {} total in {:.1}s",
             report.batch,
             report.name,
             report.ok,
@@ -591,7 +586,7 @@ impl Observer for CliObserver {
     }
 
     fn warn(&self, message: &str) {
-        eprintln!("aviso: {message}");
+        eprintln!("warning: {message}");
     }
 
     fn info(&self, message: &str) {
@@ -607,7 +602,7 @@ pub async fn services(store: &StoreArgs, known_hosts: Option<PathBuf>) -> anyhow
     let history = match History::connect(&url).await {
         Ok(h) => Some(h),
         Err(err) => {
-            eprintln!("aviso: as execuções não serão gravadas no histórico: {err}");
+            eprintln!("warning: runs will not be saved in history: {err}");
             None
         }
     };
@@ -649,10 +644,10 @@ async fn daemon(
     known_hosts: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let services = Arc::new(services(store, known_hosts).await?);
-    eprintln!("agendador iniciado (Ctrl+C para parar)");
+    eprintln!("Scheduler started (Ctrl+C to stop)");
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
-        eprintln!("parando: esperando as rodadas em andamento");
+        eprintln!("stopping: waiting for active batches to finish");
     };
     pongate_runner::scheduler(
         services,

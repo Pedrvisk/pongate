@@ -1,6 +1,6 @@
 [package]
 name = "pongate-core"
-description = "Tipos de domínio, erros e a trait Transport do pongate"
+description = "Domain types, errors, and the Transport trait for pongate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

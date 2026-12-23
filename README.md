@@ -1,52 +1,41 @@
 # pongate
 
-Automação de equipamentos de rede multi-fabricante, escrita em Rust.
-Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
-**NETCONF** e **SNMP**, executa scripts customizados e usa a saída de cada
-comando como variável nos passos seguintes. Tem inventário com credenciais
-cifradas, API REST, agendamento por cron e um sistema de adapters.
+[Leia em português (Brasil)](README.pt-BR.md)
 
-> **Status:** v0.17. Os quatro protocolos já rodam de ponta a ponta nos
-> scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
-> com o driver `generic`, com modo de configuração e paginação automática),
-> `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
-> `walk`, `bulk-walk`, `set`). A saída de um protocolo pode ser usada no
-> outro, e cada protocolo pode ter a sua credencial. Equipamentos, grupos e
-> credenciais cifradas ficam no inventário, em SQLite, PostgreSQL,
-> MySQL/MariaDB ou MongoDB, e toda execução fica gravada no
-> [histórico](#histórico-de-execuções) no mesmo banco, com cada passo, saída
-> e erro. Cada equipamento tem um [tipo](#tipos-de-dispositivo) (roteador,
-> switch, OLT...), e os [agendamentos](#agendamentos) rodam um script por
-> cron em todos os equipamentos de um tipo, plataforma, grupo ou tag, no
-> máximo N por vez. A [API REST](#api-rest-e-pongated) do `pongated` faz
-> tudo isso por HTTP, com chaves por escopo (`read`, `run`, `admin`), e
-> roda o agendador no mesmo processo. Mudanças podem ir numa
-> [transação](#transações-e-rollback-transaction) que se desfaz sozinha se
-> algo falhar, e um [backup](#backup-e-pongate-rollback) da configuração
-> fica no histórico para voltar depois com `pongate rollback`.
-> [Adapters](#adapters) em WebAssembly trazem tags de script e drivers
-> novos sem recompilar o pongate, isolados e só com a rede e os segredos
-> liberados na instalação; o [adapter Datacom](#adapter-datacom-dmos) já
-> vem no catálogo. Senhas podem ir escritas no script e nunca aparecem em
-> logs, histórico ou erros ([senhas no script](#senhas-no-script)). Veja o
-> [roadmap](#roadmap).
+Multi-vendor network automation in Rust. Connect to routers, switches, OLTs and
+firewalls over **SSH**, **Telnet**, **NETCONF** and **SNMP**. Run custom scripts
+and pass command output to later steps. Manage devices and encrypted credentials
+in an inventory, run jobs on a cron schedule, or use the REST API.
 
-## Por que
+> **Status:** v0.18. Scripts can combine `<ssh>` and `<telnet>` (interactive CLI,
+> configuration mode and automatic pagination), `<netconf>` (responses as JSON)
+> and `<snmp>` v1/v2c (`get`, `walk`, `bulk-walk`, `set`). Each protocol can use a
+> separate credential. SQLite, PostgreSQL, MySQL/MariaDB or MongoDB stores the
+> inventory and [execution history](#execution-history). [Schedules](#schedules)
+> select devices by [kind](#device-kinds), platform, group or tag and limit
+> parallelism. `pongated` runs the scheduler and [REST API](#rest-api-and-pongated)
+> with scoped keys (`read`, `run`, `admin`). Use
+> [transactions](#transactions-and-rollback-transaction) to undo failed changes or
+> [restore a saved configuration](#backup-and-pongate-rollback) later.
+> [Adapters](#adapters) add script tags and drivers without recompiling pongate.
+> They run as sandboxed WASM components or explicitly trusted native executables.
+> See [passwords in scripts](#passwords-in-scripts) and the [roadmap](#roadmap).
 
-- **Um script, vários protocolos.** Leia a versão por SSH, puxe a config por
-  NETCONF, consulte o uptime por SNMP e decida o que fazer, tudo no mesmo
-  arquivo.
-- **Saída vira variável.** `<ssh as="ver">` guarda o retorno e os próximos
-  blocos usam `{{ ver.raw }}`, `ver.lines` ou, no NETCONF e no SNMP, o
-  resultado já estruturado em JSON.
-- **Comandos crus.** O que está dentro de `<ssh>...</ssh>` vai para o
-  equipamento como está: `|`, `>` e `<` não precisam de escape.
-- **Feito para rede.** Drivers por fabricante cuidam de prompt, paginação e
-  modo enable/config (Cisco, Huawei, Juniper, MikroTik, Datacom...).
-- **Extensível.** Adapters WASM adicionam tags de script, filtros, protocolos,
-  hooks e rotas de API, sem recompilar o pongate.
+## Why pongate?
 
-## Exemplo
+- **One script, several protocols.** Read the version via SSH, pull the config via
+  NETCONF, check the uptime via SNMP and decide what to do, all in the same file.
+- **Output becomes a variable.** `<ssh as="ver">` stores the return and the next blocks
+  use `{{ ver.raw }}`, `ver.lines` or, in NETCONF and SNMP, the result already
+  structured in JSON.
+- **Raw commands.** What's inside `<ssh>...</ssh>` goes into the device as is: `|`, `>`
+  and `<` don't need escaping.
+- **Made for networking.** Drivers by manufacturer take care of prompt, paging and
+  enable/config mode (Cisco, Huawei, Juniper, MikroTik, Datacom...).
+- **Extensible.** Adapters add script tags and vendor drivers without recompiling
+  pongate. Choose sandboxed WASM or opt in to a native executable you trust.
+
+## Example
 
 ```xml
 <vars>
@@ -86,44 +75,42 @@ show version | include Model
 <zabbix:ack event="{{ vars.event_id }}" />
 ```
 
-O arquivo completo está em [`examples/vlan.pg`](examples/vlan.pg).
+The complete file is at [`examples/vlan.pg`](examples/vlan.pg).
 
-## Início rápido
+## Quick start
 
-### 1. Instalar
+### 1. Install
 
-Baixe o binário da sua plataforma na
-[página de releases](https://github.com/Pedrvisk/pongate/releases) ou
-compile:
+Download the binary for your platform from [releases
+page](https://github.com/Pedrvisk/pongate/releases) or compile:
 
 ```bash
 git clone https://github.com/Pedrvisk/pongate
 cd pongate
-cargo install --path bins/pongate   # instala os dois: pongate (CLI) e pongated (API + agendador)
-pongate validate examples/vlan.pg           # confere a sintaxe de um script
-pongate validate examples/vlan.pg --tree    # mostra a árvore do script
+cargo install --path bins/pongate   # Installs pongate (CLI) and pongated (API + scheduler)
+pongate validate examples/vlan.pg           # checks the syntax of a script
+pongate validate examples/vlan.pg --tree    # shows the script tree
 ```
 
-### 2. Rodar um script num equipamento cadastrado (caminho recomendado)
+### 2. Run a script on an inventory device (recommended)
 
-O jeito normal de usar o pongate é cadastrar o equipamento e a credencial
-uma vez e depois só chamar `pongate run --device NOME`. A senha fica
-cifrada no cofre e não precisa ser digitada de novo.
+Register the device and credential once, then run scripts with `pongate run --device NAME`.
+The vault encrypts the password so you do not need to enter it again.
 
 **Linux / macOS (bash, zsh):**
 
 ```bash
-# Cria a chave mestra do cofre e o banco (só na primeira vez)
+# Create the vault master key and database (first time only)
 pongate vault init
 
-# Guarda usuário e senha. Sem variáveis de ambiente, o pongate pergunta a
-# senha no terminal sem mostrar o que você digita
+# Save the username and password. If no password is set in the environment,
+# pongate prompts for it without echoing what you type.
 pongate credential add noc -u admin --enable
 
-# Cadastra o switch usando essa credencial
+# Register the switch using this credential
 pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
 
-# Roda o script
+# Run the script
 pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
 ```
 
@@ -136,7 +123,7 @@ pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
 pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
 ```
 
-Saída:
+Example output:
 
 ```text
     [8] description = "CUSTOMER_SW01"
@@ -156,89 +143,87 @@ Saída:
 --- [26] sw01 (WS-C3850-24T): VLAN 120 criada
 ```
 
-Com `--json` o relatório completo (saída de cada bloco e todas as
-variáveis) vai para o stdout. O código de saída é diferente de zero se algum
-bloco falhar. Grupos, herança de variáveis e import/export estão em
-[Inventário e credenciais](#inventário-e-credenciais).
+With `--json` the complete report (output of each block and all variables) goes to
+stdout. The exit code is non-zero if any block fails. Groups, variable inheritance and
+import/export are in [Inventory and credentials](#inventory-and-credentials).
 
-### 3. Rodar sem cadastro (teste rápido)
+### 3. Run without inventory (quick test)
 
-Para um teste pontual dá para passar o equipamento direto com `--host`.
-Aí o usuário vai em `-u` e a senha vem de uma **variável de ambiente**, não
-de um argumento: o que você digita como argumento fica no histórico do
-shell e aparece para outros usuários da máquina na lista de processos
-(`ps`).
+For a one-off test, you can pass the device directly with `--host`. Then the user goes
+to `-u` and the password comes from an **environment variable**, not from an argument:
+what you type as an argument stays in the shell history and appears to other users of
+the machine in the list of processes (`ps`).
 
-| O quê | Como informar | Obrigatório |
+| Item | How to provide it | Mandatory |
 | --- | --- | --- |
-| Usuário | `-u admin` (ou `PONGATE_USERNAME`) | sim |
-| Senha | variável `PONGATE_PASSWORD` | sim, se não usar chave |
-| Senha do modo enable | variável `PONGATE_ENABLE_PASSWORD` | só se o equipamento pedir `enable` |
-| Chave SSH | `--key ~/.ssh/id_ed25519` (+ `PONGATE_KEY_PASSPHRASE` se a chave tiver senha) | no lugar da senha |
-| Credencial do cofre | `--credential noc` | no lugar de tudo acima |
+| User | `-u admin` (or `PONGATE_USERNAME`) | yes |
+| Password | variable `PONGATE_PASSWORD` | yes, if you don't use a key |
+| Enable mode password | variable `PONGATE_ENABLE_PASSWORD` | only if the device asks for `enable` |
+| SSH key | `--key ~/.ssh/id_ed25519` (+ `PONGATE_KEY_PASSPHRASE` if the key has a password) | instead of password |
+| Vault credential | `--credential noc` | in place of all above |
 
 **Linux / macOS:**
 
 ```bash
 export PONGATE_PASSWORD='minha-senha'
-export PONGATE_ENABLE_PASSWORD='senha-enable'   # só se usar enable
+export PONGATE_ENABLE_PASSWORD='senha-enable'   # only if you use enable
 
 pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --var vlan=120
 
-unset PONGATE_PASSWORD PONGATE_ENABLE_PASSWORD  # limpa ao terminar
+unset PONGATE_PASSWORD PONGATE_ENABLE_PASSWORD  # clean when finished
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
 $env:PONGATE_PASSWORD = 'minha-senha'
-$env:PONGATE_ENABLE_PASSWORD = 'senha-enable'    # só se usar enable
+$env:PONGATE_ENABLE_PASSWORD = 'senha-enable'    # only if you use enable
 
 pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --var vlan=120
 
-Remove-Item Env:PONGATE_PASSWORD, Env:PONGATE_ENABLE_PASSWORD   # limpa ao terminar
+Remove-Item Env:PONGATE_PASSWORD, Env:PONGATE_ENABLE_PASSWORD   # clean when finished
 ```
 
-Com chave SSH em vez de senha:
+With SSH key instead of password:
 
 ```bash
 pongate run examples/cisco_vlan.pg --host 10.0.0.1 --platform cisco_ios -u admin --key ~/.ssh/id_ed25519
 ```
 
-### Opções do `pongate run`
+### `pongate run` options
 
-| Opção | Para quê |
+| Option | Purpose |
 | --- | --- |
-| `--device NOME` | Equipamento do inventário: host, porta, plataforma, variáveis e credencial vêm do cadastro |
-| `--host ENDEREÇO` | Equipamento avulso, sem cadastro (use com `-u` e `--platform`) |
-| `--credential NOME` | Usa uma credencial do cofre (com `--host` ou para trocar a do cadastro) |
-| `--platform` | Driver de fabricante; `pongate drivers` lista os disponíveis (padrão `generic`) |
-| `--port` | Porta SSH (padrão 22 ou a do cadastro) |
-| `--telnet-port` | Porta Telnet (padrão 23 ou a do cadastro) |
-| `--netconf-port` | Porta NETCONF (padrão 830 ou a do cadastro) |
-| `--snmp-port` | Porta SNMP (padrão 161 ou a do cadastro) |
-| `--credential-for snmp=NOME` | Credencial do cofre só para um protocolo (vence a do cadastro; pode repetir) |
-| `PONGATE_SNMP_COMMUNITY` | Comunidade SNMP para os blocos `<snmp>` sem usar o cofre (variável de ambiente) |
-| `--var nome=valor` | Variável do script; vence o valor do `<vars>` (pode repetir) |
-| `--secret-var NOME` | Variável secreta: vai para o script como `--var`, mas aparece como `***` no histórico. Só o nome lê o valor de `PONGATE_SECRET_<NOME>` ou pergunta no terminal (o valor não fica na linha de comando); `NOME=VALOR` também funciona |
-| `--host-key` | Verificação da chave do host: `accept-new` (padrão, grava no `known_hosts`), `strict` ou `accept-any` |
-| `--host-key-fingerprint` | Aceita só a chave com esse `SHA256:...` |
-| `--timeout`, `--connect-timeout` | Limites em segundos por comando ou RPC (30) e para conectar e fazer login (15), no SSH, Telnet e NETCONF |
-| `--drivers-dir` | Diretório com drivers próprios em TOML |
-| `--json` | Relatório completo em JSON no stdout (com o `history_id` da execução) |
-| `--backup` | Guarda a configuração em uso no histórico antes do primeiro bloco (volta com [`pongate rollback`](#backup-e-pongate-rollback)) |
-| `--no-history` | Não grava esta execução no [histórico](#histórico-de-execuções) |
-| `--trigger`, `--trigger-name` | Origem gravada no histórico: `manual` (padrão), `schedule` ou `api`, e o nome do agendamento ou cliente |
-| `--user` | Usuário gravado no histórico (padrão: o do sistema) |
+| `--device NOME` | Inventory device: host, port, platform, variables and credentials come from inventory |
+| `--host ENDEREÇO` | Single device, not in inventory (use with `-u` and `--platform`) |
+| `--credential NOME` | Use a vault credential (with `--host` or to change the inventory default) |
+| `--platform` | Manufacturer driver; `pongate drivers` lists available ones (default `generic`) |
+| `--port` | SSH port (default 22 or the one registered) |
+| `--telnet-port` | Telnet port (default 23 or the one registered) |
+| `--netconf-port` | NETCONF port (default 830 or the one in the registry) |
+| `--snmp-port` | SNMP port (default 161 or the one in the registry) |
+| `--credential-for snmp=NOME` | Vault credential only for one protocol (overrides inventory credentials and can be repeated) |
+| `PONGATE_SNMP_COMMUNITY` | SNMP community for `<snmp>` blocks without using vault (environment variable) |
+| `--var nome=valor` | Script variable; wins the value of `<vars>` (can repeat) |
+| `--secret-var NOME` | Secret variable: goes into the script as `--var`, but appears as `***` in the history. Only the name reads the value of `PONGATE_SECRET_<NOME>` or asks in the terminal (the value is not on the command line); `NOME=VALOR` also works |
+| `--host-key` | Host key check: `accept-new` (default, writes to `known_hosts`), `strict`, or `accept-any` |
+| `--host-key-fingerprint` | Only accepts the key with this `SHA256:...` |
+| `--timeout`, `--connect-timeout` | Limits in seconds per command or RPC (30) and for connecting and logging in (15), in SSH, Telnet and NETCONF |
+| `--drivers-dir` | Directory with own drivers in TOML |
+| `--json` | Full report in JSON on stdout (with execution `history_id`) |
+| `--backup` | Saves the configuration in use in the history before the first block (returns with [`pongate rollback`](#backup-and-pongate-rollback)) |
+| `--no-history` | Do not record this run on [history](#execution-history) |
+| `--trigger`, `--trigger-name` | Source recorded in history: `manual` (default), `schedule` or `api`, and the name of the schedule or customer |
+| `--user` | User recorded in history (default: system) |
 
-## Inventário e credenciais
+## Inventory and credentials
 
-Equipamentos, grupos e credenciais ficam num banco; as senhas vão cifradas
-para um cofre cuja chave mestra nunca entra no banco.
+Devices, groups and credentials are stored in a database. Passwords are encrypted in
+the vault, whose master key is stored separately from the database.
 
-Os comandos básicos estão no [início rápido](#2-rodar-um-script-num-equipamento-cadastrado-caminho-recomendado).
-Com grupos, a credencial e as variáveis passam a valer para vários
-equipamentos de uma vez:
+The basic commands are on [quick
+start](#2-run-a-script-on-an-inventory-device-recommended). With groups, the credential
+and variables are valid for several devices at once:
 
 ```bash
 pongate group add core --credential noc --var site=sp
@@ -260,55 +245,54 @@ variáveis (já com as dos grupos):
   uplink = "Gi1/0/48"
 ```
 
-| Comando | Para quê |
+| Command | Purpose |
 | --- | --- |
-| `pongate vault init` / `status` | Cria a chave mestra; mostra banco, contagens e se a chave confere |
-| `pongate credential add\|list\|show\|remove` | Credenciais `password` (com enable), `key` (chave SSH) e `snmp-community`. `--replace` troca a senha |
-| `pongate group add\|edit\|list\|show\|remove` | Grupos com `--kind`, `--credential`, `--credential-for snmp=NOME`, `--var` e descrição |
-| `pongate kind list\|show\|add\|edit\|remove` | [Tipos de dispositivo](#tipos-de-dispositivo): embutidos e personalizados |
-| `pongate device add\|edit\|list\|show\|remove` | Equipamentos com `--kind`, `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
-| `pongate inventory export\|import` | Inventário em YAML, sem segredos, para versionar em git ([exemplo](examples/inventory.yaml)) |
-| `pongate run --device` | Usa host, porta, plataforma, variáveis e credencial do inventário |
+| `pongate vault init` / `status` | Creates the master key; shows database, counts and whether the key matches |
+| `pongate credential add\|list\|show\|remove` | Credentials `password` (with enable), `key` (SSH key) and `snmp-community`. `--replace` changes password |
+| `pongate group add\|edit\|list\|show\|remove` | Groups with `--kind`, `--credential`, `--credential-for snmp=NOME`, `--var` and description |
+| `pongate kind list\|show\|add\|edit\|remove` | [Device kinds](#device-kinds): built-in and personalized |
+| `pongate device add\|edit\|list\|show\|remove` | Device with `--kind`, `--platform`, `--port ssh=2222`, `--group`, `--tag`, `--var`, `--credential`, `--credential-for snmp=NOME` |
+| `pongate inventory export\|import` | Inventory in YAML, without secrets, for versioning in git ([example](examples/inventory.yaml)) |
+| `pongate run --device` | Uses host, port, platform, variables and credential from inventory |
 
-**Herança:** o equipamento recebe as variáveis dos seus grupos, na ordem em
-que eles aparecem (o último vence), e as próprias variáveis vencem as dos
-grupos. A credencial é a do equipamento ou, se ele não tiver, a do primeiro
-grupo que tiver uma; o tipo de dispositivo segue a mesma regra. Uma credencial própria de protocolo
-(`--credential-for snmp=NOME`) segue a mesma regra e vale só para aquele
-protocolo. No script, as variáveis ficam em `device.vars.*`.
+**Inheritance:** the device receives the variables from its groups, in the order in
+which they appear (the last one wins), and the variables themselves win over those of
+the groups. The credential is that of the device or, if it does not have one, that of
+the first group that has one; the device type follows the same rule. A protocol-specific
+credential (`--credential-for snmp=NOME`) follows the same rule and is valid only for
+that protocol. In the script, the variables are in `device.vars.*`.
 
-### Tipos de dispositivo
+### Device kinds
 
-Todo equipamento pode ter um tipo: roteador, switch, OLT, firewall... O
-tipo serve para filtrar o inventário, aparece no script como
-`{{ device.kind }}`, fica gravado no histórico e é por ele que os
-agendamentos vão escolher os alvos ("todas as OLTs Huawei").
+Devices can have a kind, such as router, switch, OLT or firewall. Filter the inventory
+and schedule targets by kind. Scripts read it as `{{ device.kind }}`. It also appears
+in execution history.
 
-| Origem | Quais | Pode mudar? |
+| Origin | Which | Can it change? |
 | --- | --- | --- |
-| Embutido | `router`, `switch`, `firewall`, `olt`, `onu`, `access_point`, `wireless_controller`, `load_balancer`, `bras`, `radio`, `cpe`, `server`, `ups`, `other` | Não |
-| Personalizado | Os que você cria com `pongate kind add` ou no YAML do inventário | Sim |
+| Built-in | `router`, `switch`, `firewall`, `olt`, `onu`, `access_point`, `wireless_controller`, `load_balancer`, `bras`, `radio`, `cpe`, `server`, `ups`, `other` | No |
+| Custom | The ones you create with `pongate kind add` or in the inventory YAML | Yes |
 
-O tipo pode ficar no equipamento ou no grupo. Quem não tem tipo próprio
-herda o do primeiro grupo que tiver um, então basta marcar o grupo
-`olts` como `olt` para todas as OLTs dele ganharem o tipo.
+Set a kind on a device or a group. A device without a kind inherits the first group
+kind it finds. For example, give the `olts` group the `olt` kind to apply it to members
+that have no kind of their own.
 
 ```bash
-# Tipos disponíveis e quantos equipamentos usam cada um
+# List available kinds and the number of devices that use each
 pongate kind list
 
-# Um tipo seu, além dos embutidos
+# Add a custom kind alongside the built-ins
 pongate kind add olt_xgs --label "OLT XGS-PON" --description "OLTs 10G"
 
-# No grupo (vale para todos os membros) ou direto no equipamento
+# In the group (applies to all members) or directly on the device
 pongate group add olts --kind olt --credential noc
 pongate device add olt-centro --host 10.20.0.1 --platform generic --group olts
 pongate device add olt-norte --host 10.20.0.2 --platform generic --kind olt_xgs
 
-# Só as OLTs (inclui quem herdou do grupo)
+# Only OLTs (includes those who inherited from the group)
 pongate device list --kind olt
 
-# Trocar ou tirar o tipo próprio (volta a valer o do grupo)
+# Change or remove your own type (the group's type will be used again)
 pongate device edit olt-norte --kind olt
 pongate device edit olt-norte --unset-kind
 ```
@@ -320,7 +304,7 @@ pongate group add olts --kind olt --credential noc
 pongate device add olt-centro --host 10.20.0.1 --platform generic --group olts
 pongate device list --kind olt
 
-# Em JSON para filtrar no PowerShell
+# In JSON to filter in PowerShell
 pongate device list --kind olt --json | ConvertFrom-Json |
   Select-Object name, host, kind, platform
 ```
@@ -331,77 +315,72 @@ NOME        HOST       TIPO  PLATAFORMA  GRUPOS  TAGS  CREDENCIAL
 olt-centro  10.20.0.1  olt   generic     olts          -
 ```
 
-No script, o tipo ajuda a escolher o comando certo:
+In scripting, type helps you choose the right command:
 
 ```xml
 <log>Coletando {{ device.name }} ({{ device.kind }})</log>
 <ssh as="optics">display ont info summary 0</ssh>
 ```
 
-Um tipo que não existe é recusado no cadastro e no import, e um tipo
-personalizado em uso não pode ser removido (`pongate kind show` diz quem
-usa). No YAML do inventário, os tipos personalizados vão na lista `kinds`
-([exemplo](examples/inventory.yaml)).
+A type that does not exist is rejected during registration and import, and a custom type
+in use cannot be removed (`pongate kind show` says whoever uses it). In the inventory
+YAML, custom types go in the `kinds` ([example](examples/inventory.yaml)) list.
 
-**Segurança do cofre:** cada segredo é cifrado com AES-256-GCM, com nonce
-aleatório e amarrado ao nome da credencial (copiar o valor para outro
-registro não decifra). Uma chave diferente da usada na criação é recusada.
-A chave vem de `PONGATE_MASTER_KEY` (base64) ou do arquivo
-`--master-key-file` / `PONGATE_MASTER_KEY_FILE`, gravado com permissão
-0600. Faça backup dela: sem a chave, as credenciais não voltam.
+**Vault security:** each secret is encrypted with AES-256-GCM, with a random nonce and
+tied to the credential name (copying the value to another record does not decrypt). A
+key other than the one used at creation is refused. The key comes from
+`PONGATE_MASTER_KEY` (base64) or the file `--master-key-file`/`PONGATE_MASTER_KEY_FILE`,
+written with permission
+0600. Back it up: without the key, the credentials won't come back.
 
-### Bancos de dados
+### Databases
 
-O banco é escolhido pela URL em `--db` ou `PONGATE_DB`. Sem nada, o
-pongate usa um arquivo SQLite na pasta de dados do usuário.
+The database is chosen by the URL in `--db` or `PONGATE_DB`. Without anything, pongate uses
+a SQLite file in the user data folder.
 
-| Banco | URL | Feature |
+| Database | URL | Feature |
 | --- | --- | --- |
 | SQLite | `/caminho/pongate.db`, `sqlite:///caminho/pongate.db` | `sqlite` |
 | PostgreSQL | `postgres://usuario:senha@host:5432/pongate` | `postgres` |
-| MySQL / MariaDB | `mysql://usuario:senha@host:3306/pongate` | `mysql` |
+| MySQL/MariaDB | `mysql://usuario:senha@host:3306/pongate` | `mysql` |
 | MongoDB | `mongodb://host:27017/pongate`, `mongodb+srv://...` | `mongodb` |
 
-Os binários das releases vêm com os quatro (`pongate databases` lista os
-compilados). Para um binário menor, compile só o que precisa:
-`cargo build --release -p pongate --no-default-features --features sqlite`.
-A tabela (ou coleção) é criada sozinha na primeira conexão. O arquivo
-SQLite é criado com permissão `0600` (só o dono lê) no Linux e no macOS,
-porque guarda o histórico (com configs dos equipamentos) e os hashes das
-chaves da API; um banco antigo com permissão aberta é fechado para `0600`
-na primeira conexão. No Windows o arquivo herda a permissão da pasta (o
-perfil do usuário).
+The release binaries come with all four (`pongate databases` lists the compiled ones).
+For a smaller binary, compile only what you need: `cargo build --release -p pongate
+--no-default-features --features sqlite`. The table (or collection) is created by itself
+on the first connection. The SQLite file is created with permission `0600` (only the
+owner can read it) on Linux and macOS, because it stores the history (with device
+configurations) and the hashes of the API keys; an existing database file with broader permissions is
+closed to `0600` on the first connection. In Windows, the file inherits the permission
+of the folder (the user profile).
 
-Binários prontos para Linux, macOS e Windows saem em cada
-[GitHub Release](https://github.com/Pedrvisk/pongate/releases).
+Ready-made binaries for Linux, macOS, and Windows ship in each [GitHub
+Release](https://github.com/Pedrvisk/pongate/releases).
 
-## Agendamentos
+## Schedules
 
-Um agendamento junta **um script**, **quais equipamentos** e **quando**.
-A cada disparo o pongate procura no inventário os equipamentos que casam
-(um equipamento cadastrado depois entra sozinho) e roda o script neles,
-**no máximo N ao mesmo tempo**: quando um termina, o próximo entra. Se um
-falhar, os outros seguem. Cada equipamento vira uma execução no
-[histórico](#histórico-de-execuções) com origem `schedule`.
+A schedule defines **a script**, **target devices** and **when to run**. At each
+trigger, pongate resolves the selector against current inventory, then runs the script
+on at most N devices at a time. One device can fail without stopping the others.
+Each device run appears in [execution history](#execution-history) with source `schedule`.
 
 ```bash
-# Todo dia às 3h (horário de Brasília), em todas as OLTs de plataforma
-# huawei*, 3 por vez
+# Run daily at 3 a.m. Brasília time on OLTs with a huawei* platform, three at a time
 pongate schedule add backup-olts --script scripts/backup.pg \
   --cron "0 3 * * *" --timezone America/Sao_Paulo \
   --kind olt --platform 'huawei*' --max-parallel 3
 
-# Quem entraria agora, sem rodar nada
+# List current targets without running the script
 pongate schedule run-now backup-olts --dry-run
 
-# Roda agora, igual ao disparo do horário (bom para testar)
+# Test the schedule by triggering it now
 pongate schedule run-now backup-olts
 
-# Lista com o próximo disparo e a última rodada; detalhes de um
+# List schedules or show details for one schedule
 pongate schedule list
 pongate schedule show backup-olts
 
-# Deixa rodando: dispara cada agendamento no horário (Ctrl+C para)
+# Keep the scheduler running. Press Ctrl+C to stop it.
 pongate schedule daemon
 ```
 
@@ -412,15 +391,15 @@ pongate schedule add backup-olts --script scripts\backup.pg `
 pongate schedule run-now backup-olts --dry-run
 pongate schedule run-now backup-olts
 
-# Resultado da rodada como objeto no PowerShell
+# Round result as object in PowerShell
 $r = pongate schedule run-now backup-olts --json | ConvertFrom-Json
 $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
 
-# Variável secreta (fica *** no histórico)
+# Secret variable (is *** in the history)
 $run = @{ script = "snmp-community"; devices = @("olt-centro"); secret_vars = @{ community = $env:NOVA_COMMUNITY }; wait = $true } | ConvertTo-Json
 Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
 
-# Curinga em devices: todos os que começam com "olt-"
+# Wildcard in devices: all devices starting with "olt-"
 $run = @{ script = "backup"; devices = @("olt-*"); wait = $true } | ConvertTo-Json
 Invoke-RestMethod "$api/runs" -Method Post -Headers $h -ContentType 'application/json' -Body $run
 
@@ -441,79 +420,77 @@ rodada 01a29c3e8f10-7d2c11aa de backup-olts: 5 equipamento(s), até 3 por vez
 rodada 01a29c3e8f10-7d2c11aa de backup-olts: 4 ok, 1 falha(s) de 5 em 9.8s
 ```
 
-**Quais equipamentos:** `--kind` (o tipo próprio ou o herdado do grupo),
-`--platform`, `--group`, `--tag`, `--device` ou `--all`. Critérios
-diferentes se somam (`--kind olt --tag prod` = OLTs com a tag prod), e o
-mesmo critério repetido vale qualquer um (`--platform 'huawei*' --platform
-'zte*'`). O `*` funciona em todos. Tipo, grupo ou equipamento escrito
-errado é recusado na hora do cadastro. A lógica que muda de um equipamento
-para outro fica no script (`{{ device.kind }}`, `{{ device.platform }}`,
-`{{ device.vars.* }}`).
+**What device:** `--kind` (your own type or inherited from the group), `--platform`,
+`--group`, `--tag`, `--device` or `--all`. Different criteria add up (`--kind olt --tag
+prod` = OLTs with the prod tag), and the same repeated criteria is valid either
+(`--platform 'huawei*' --platform 'zte*'`). The `*` works on everyone. Type, group or
+device written incorrectly will be rejected at the time of registration. The logic that
+changes from one device to another is in the script (`{{ device.kind }}`, `{{
+device.platform }}`, `{{ device.vars.* }}`).
 
-**Quando:** cron de 5 campos (`minuto hora dia mês dia-da-semana`) ou de 6
-com o segundo na frente, e atalhos como `@daily` e `@hourly`. Exemplos:
-`"0 3 * * *"` todo dia às 3h, `"*/15 * * * *"` a cada 15 minutos,
-`"0 6 * * MON-FRI"` dias úteis às 6h, `"0 2 1 * *"` todo dia 1º às 2h. Sem
-`--timezone`, vale o fuso da máquina.
+**When:** use five cron fields (`minute hour day-of-month month day-of-week`), six
+fields with seconds first, or shortcuts such as `@daily` and `@hourly`. Examples:
+`"0 3 * * *"` runs daily at 3 a.m., `"*/15 * * * *"` every 15 minutes,
+`"0 6 * * MON-FRI"` on weekdays at 6 a.m., and `"0 2 1 * *"` on the first day of each
+month at 2 a.m. Without `--timezone`, pongate uses the machine's local time zone.
 
-| Comando | Para quê |
+| Command | Purpose |
 | --- | --- |
-| `pongate schedule add NOME --script --cron ...` | Cria. Também `--var`, `--max-parallel` (1 a 64, padrão 3), `--timeout`, `--connect-timeout`, `--device-timeout` (tempo máximo de cada equipamento, conexão e todos os blocos), `--backup` (guarda a configuração de cada equipamento no histórico antes do primeiro bloco), `--host-key`, `--description`, `--disabled` |
-| `pongate schedule edit NOME ...` | Altera; alvos informados substituem os anteriores (`--backup true\|false` liga ou desliga o backup) |
-| `pongate schedule list` / `show NOME` | Próximo disparo, última rodada (ok/total), próximos 5 horários e os equipamentos que entrariam agora |
-| `pongate schedule enable\|disable NOME` | Liga ou desliga sem apagar |
-| `pongate schedule run-now NOME` | Roda na hora (`--dry-run` só lista; `--progress` mostra cada bloco; `--json` dá o relatório) |
-| `pongate schedule daemon` | Dispara no horário; relê os agendamentos sozinho, sem reiniciar (`--known-hosts ARQUIVO` para não usar o `~/.ssh/known_hosts`) |
-| `pongate schedule remove NOME` | Apaga |
+| `pongate schedule add NOME --script --cron ...` | Create. Also `--var`, `--max-parallel` (1 to 64, pattern 3), `--timeout`, `--connect-timeout`, `--device-timeout` (maximum time for each device, connection and all blocks), `--backup` (saves the configuration of each device in the history before the first block), `--host-key`, `--description`, `--disabled` |
+| `pongate schedule edit NOME ...` | Change; informed targets replace previous ones (`--backup true\|false` turns backup on or off) |
+| `pongate schedule list` / `show NAME` | Next trigger, last batch (ok/total), next five run times and current target devices |
+| `pongate schedule enable\|disable NAME` | Enable or disable a schedule without deleting it |
+| `pongate schedule run-now NOME` | Runs instantly (`--dry-run` only lists; `--progress` shows each block; `--json` gives the report) |
+| `pongate schedule daemon` | Fires on time; rereads the schedules alone, without restarting (`--known-hosts ARQUIVO` to not use `~/.ssh/known_hosts`) |
+| `pongate schedule remove NOME` | Erase |
 
-**Regras do daemon:** se a rodada anterior de um agendamento ainda não
-terminou, o disparo seguinte é pulado (com aviso), e dois agendamentos
-nunca mexem no mesmo equipamento ao mesmo tempo: o segundo espera. Se a
-máquina ficou parada (ou o banco caiu) e perdeu disparos, roda uma vez só
-ao voltar. Só um agendador dispara por banco: se houver dois (dois
-`pongated` no mesmo PostgreSQL, ou um `pongated` e um `schedule daemon`),
-o segundo fica de reserva e assume sozinho se o ativo parar por mais de
-90 s. Cada equipamento roda numa tarefa própria, em paralelo de verdade
-nos vários núcleos, até o `--max-parallel`. O script é lido de novo a cada rodada, então editar o `.pg` vale para o
-próximo disparo. Para deixar no ar, rode o [`pongated`](#api-rest-e-pongated)
-como serviço (ele traz o agendador junto com a API) ou o
-`pongate schedule daemon` (só o agendador), com as mesmas variáveis
-`PONGATE_DB` e `PONGATE_MASTER_KEY_FILE`.
+**Daemon rules:** if the previous batch of a schedule has not yet finished, the next
+batch is skipped (with warning), and two schedules never touch the same device at the
+same time: the second waits. If the machine was stopped (or the database went offline) and missed
+triggers, it runs once when service resumes. Only one scheduler triggers per database: if
+there are two (two `pongated` in the same PostgreSQL, or a `pongated` and a `schedule
+daemon`), the second one remains in reserve and takes over alone if the active one stops
+for more than 90 s. Each device runs on its own task, in true parallel on the various
+cores, up to the `--max-parallel`. The script is read again each batch, so editing `.pg`
+applies to the next trigger. To leave it live, run [`pongated`](#rest-api-and-pongated) as
+a service (it brings the scheduler along with the API) or `pongate schedule daemon`
+(just the scheduler), with the same variables `PONGATE_DB` and
+`PONGATE_MASTER_KEY_FILE`.
 
-Para ver tudo o que uma rodada fez:
+To see everything a batch did:
 
 ```bash
 pongate history list --trigger schedule
-pongate history show last   # mostra "origem schedule (backup-olts), rodada ..."
+pongate history show last   # shows "origin schedule (backup-olts), round..."
 ```
 
-## API REST e `pongated`
+## REST API and `pongated`
 
-O `pongated` é o pongate como serviço: serve a **API REST** e roda o
-**agendador** no mesmo processo, usando o mesmo banco, cofre e pasta de
-scripts da CLI. API e agendador dividem a trava por equipamento, então uma
-execução pela API e um cron nunca mexem no mesmo equipamento ao mesmo tempo.
+`pongated` is pongate as a service: it serves the **REST API** and runs the
+**scheduler** in the same process, using the same database, vault and CLI script folder. API
+and scheduler divide the lock by device, so an API execution and a cron never affect the
+same device at the same time.
 
-### 1. Criar uma chave
+### 1. Create a key
 
-Toda rota (menos `/health` e `/openapi.json`) pede uma chave. A chave
-aparece **uma vez só**, na criação; o banco guarda apenas o hash.
+Every route (except `/health` and `/openapi.json`) requires a key. The key appears
+**only once**, at creation; the database only keeps the hash.
 
-| Escopo | Pode |
+| Scope | He can |
 | --- | --- |
-| `read` | Consultar inventário, tipos, credenciais (sem segredos), scripts, agendamentos, rodadas e histórico |
-| `run` | Tudo do `read` + executar os scripts da pasta de scripts e rodar agendamentos agora. Script em texto (`source`) e `host_key: accept-any` pedem `admin` (403 com `run`) |
-| `admin` | Tudo: cadastrar e alterar equipamentos, grupos, tipos, credenciais, scripts e agendamentos |
+| `read` | View inventory, types, credentials (without secrets), scripts, schedules, batches and history |
+| `run` | Everything from `read` + run the scripts from the scripts folder and run schedules now. Text script (`source`) and `host_key: accept-any` ask for `admin` (403 with `run`) |
+| `admin` | Everything: register and change device, groups, types, credentials, scripts and schedules |
 
 ```bash
-# Painel só de leitura, vencendo em 90 dias
+# Read-only dashboard, expiring in 90 days
 pongate apikey create grafana --scope read --expires 90d --description "painel do NOC"
-# pgk_Xa8bQ2rt_9hF...   <- guarde agora, não aparece de novo
+# pgk_Xa8bQ2rt_9hF... <- save now, it won't appear again
 
 pongate apikey create ci --scope run
 pongate apikey create ops --scope admin
-pongate apikey list            # escopo, situação, vencimento e último uso
-pongate apikey revoke grafana  # para de funcionar, registro fica
+pongate apikey list            # scope, status, expiration and last use
+pongate apikey revoke grafana  # stops working, registration remains
 pongate apikey delete grafana
 ```
 
@@ -524,17 +501,17 @@ pongate apikey list
 pongate apikey revoke grafana
 ```
 
-O nome da chave vai para o [histórico](#histórico-de-execuções): toda
-execução disparada pela API fica com origem `api` e usuário = nome da chave.
+The key name goes to [history](#execution-history): every execution triggered by the API
+has origin `api` and user = key name.
 
-### 2. Subir o `pongated`
+### 2. Start `pongated`
 
 ```bash
-# Mesmas variáveis da CLI; escuta em 127.0.0.1:8080 por padrão
+# Same variables as in the CLI; listens on 127.0.0.1:8080 by default
 export PONGATE_DB=/var/lib/pongate/pongate.db
 export PONGATE_MASTER_KEY_FILE=/etc/pongate/master.key
 pongated --scripts-dir /var/lib/pongate/scripts
-# pongated escutando em http://127.0.0.1:8080/api/v1
+# pongated listening on http://127.0.0.1:8080/api/v1
 ```
 
 ```powershell
@@ -543,24 +520,22 @@ $env:PONGATE_MASTER_KEY_FILE = "C:\pongate\master.key"
 pongated --scripts-dir C:\pongate\scripts --listen 127.0.0.1:8080
 ```
 
-| Opção | Variável | Padrão |
+| Option | Variable | Standard |
 | --- | --- | --- |
-| `--listen` | `PONGATE_LISTEN` | `127.0.0.1:8080` (use `0.0.0.0:8080` atrás de um proxy com TLS) |
-| `--db` | `PONGATE_DB` | o mesmo banco da CLI |
-| `--master-key-file` | `PONGATE_MASTER_KEY_FILE` | o mesmo arquivo da CLI (`PONGATE_MASTER_KEY` tem prioridade) |
-| `--scripts-dir` | `PONGATE_SCRIPTS_DIR` | `scripts` na pasta de dados do pongate |
-| `--no-scheduler` | | agendador ligado |
-| `--drivers-dir` | | drivers embutidos |
-| `--known-hosts` | `PONGATE_KNOWN_HOSTS` | o `~/.ssh/known_hosts` do usuário do serviço |
+| `--listen` | `PONGATE_LISTEN` | `127.0.0.1:8080` (use `0.0.0.0:8080` behind a proxy with TLS) |
+| `--db` | `PONGATE_DB` | the same database as the CLI |
+| `--master-key-file` | `PONGATE_MASTER_KEY_FILE` | the same file as the CLI (`PONGATE_MASTER_KEY` has priority) |
+| `--scripts-dir` | `PONGATE_SCRIPTS_DIR` | `scripts` in pongate data folder |
+| `--no-scheduler` |  | scheduler on |
+| `--drivers-dir` |  | built-in drivers |
+| `--known-hosts` | `PONGATE_KNOWN_HOSTS` | the service user's `~/.ssh/known_hosts` |
 
-O `pongated` confere a chave mestra ao subir (chave errada não sobe). No
-Ctrl+C ou no SIGTERM (o que `systemctl stop`, `docker stop` e `kill`
-mandam), ele para de aceitar pedidos e espera terminar as rodadas em
-andamento, as do agendador e as disparadas pela API. Se o processo
-morrer sem essa chance (queda de energia, `kill -9`), as execuções da
-API que ficaram abertas são fechadas como interrompidas quando ele sobe
-de novo. Para deixar no ar, rode como serviço. Exemplo de unidade
-systemd:
+The `pongated` checks the master key when going up (wrong key doesn't go up). When
+pressing Ctrl+C or SIGTERM (what `systemctl stop`, `docker stop` and `kill` send), it
+stops accepting requests and waits to finish the batches in progress, those from the
+scheduler and those triggered by the API. If the process dies without this chance (power
+outage, `kill -9`), the API executions that were left open are closed as stopped when it
+comes up again. To leave it online, run it as a service. Systemd unit example:
 
 ```ini
 # /etc/systemd/system/pongated.service
@@ -573,7 +548,7 @@ Environment=PONGATE_DB=/var/lib/pongate/pongate.db
 Environment=PONGATE_MASTER_KEY_FILE=/etc/pongate/master.key
 ExecStart=/usr/local/bin/pongated --scripts-dir /var/lib/pongate/scripts
 Restart=on-failure
-# Tempo para as rodadas em andamento terminarem antes do systemd forçar
+# Time for in-progress rounds to finish before systemd forces
 TimeoutStopSec=15min
 User=pongate
 
@@ -581,25 +556,23 @@ User=pongate
 WantedBy=multi-user.target
 ```
 
-No Windows, use o NSSM (`nssm install pongated C:\pongate\pongated.exe`)
-com as mesmas variáveis. Rodar o `pongated` e o `pongate schedule daemon`
-no mesmo banco não dispara nada duas vezes: só um agendador fica ativo
-(o outro fica de reserva). Para separar de vez, suba o
-`pongated --no-scheduler`.
+On Windows, use NSSM (`nssm install pongated C:\pongate\pongated.exe`) with the same
+variables. Running the `pongated` and `pongate schedule daemon` in the same database does
+not trigger anything twice: only one scheduler is active (the other is in reserve). To
+separate for good, go up `pongated --no-scheduler`.
 
-### 3. Usar
+### 3. Use
 
-A chave vai em `Authorization: Bearer pgk_...` (ou `X-API-Key: pgk_...`).
-Tudo é JSON; erros vêm como `{"error": "..."}` com o status HTTP certo
-(400 pedido inválido, 401 sem chave, 403 escopo insuficiente, 404 não
-existe, 409 já existe ou em uso).
+The key goes to `Authorization: Bearer pgk_...` (or `X-API-Key: pgk_...`). Everything is
+JSON; errors come as `{"error": "..."}` with the right HTTP status (400 invalid request,
+401 no key, 403 insufficient scope, 404 does not exist, 409 already exists or in use).
 
 ```bash
 API=http://127.0.0.1:8080/api/v1
-KEY=pgk_...   # chave admin
+KEY=pgk_...   # admin key
 H="Authorization: Bearer $KEY"
 
-# Credencial (a senha entra e nunca sai), grupo e equipamento
+# Credential (password goes in and never goes out), group and device
 curl -s -X POST $API/credentials -H "$H" -H 'Content-Type: application/json' \
   -d '{"name":"noc","type":"password","username":"admin","password":"s3nha","enable":"en4ble"}'
 curl -s -X POST $API/groups -H "$H" -H 'Content-Type: application/json' \
@@ -607,38 +580,38 @@ curl -s -X POST $API/groups -H "$H" -H 'Content-Type: application/json' \
 curl -s -X POST $API/devices -H "$H" -H 'Content-Type: application/json' \
   -d '{"name":"olt-centro","host":"10.20.0.1","platform":"huawei_smartax","groups":["olts"]}'
 
-# Equipamentos filtrados (tipo efetivo, grupo, tag, plataforma; aceitam *)
+# Filtered device (effective type, group, tag, platform; accept *)
 curl -s "$API/devices?kind=olt&platform=huawei*" -H "$H"
 
-# Grava um script na pasta do pongated (é validado antes)
+# Writes a script to pongated folder (it is validated first)
 curl -s -X PUT $API/scripts/backup -H "$H" -H 'Content-Type: application/json' \
   -d '{"source":"<ssh as=\"cfg\">display current-configuration</ssh>\n"}'
 
-# Executa em todas as OLTs, 3 por vez, esperando o fim
+# Runs on all OLTs, 3 at a time, waiting for the end
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"backup","targets":{"kinds":["olt"]},"max_parallel":3,"wait":true}'
 
-# Todos os equipamentos cujo nome começa com "olt-" (curinga em devices)
+# All devices whose name starts with "olt-" (wildcard in devices)
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"backup","devices":["olt-*"],"wait":true}'
 
-# Variável secreta: chega ao script, mas fica *** no histórico
+# Secret variable: arrives in the script, but remains in the history
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"snmp-community","devices":["olt-centro"],"secret_vars":{"community":"n0va-c0mmunity"},"wait":true}'
 
-# Sem "wait": responde 202 na hora; acompanhe pela rodada
+# Without "wait": responds 202 immediately; follow the round
 curl -s -X POST $API/runs -H "$H" -H 'Content-Type: application/json' \
   -d '{"script":"backup","devices":["olt-centro"]}'
 curl -s $API/runs/01a29c3e8f10-7d2c11aa -H "$H"
 
-# Agendamento: todo dia às 3h nas OLTs Huawei
+# Scheduling: every day at 3am at Huawei OLTs
 curl -s -X POST $API/schedules -H "$H" -H 'Content-Type: application/json' \
   -d '{"name":"backup-olts","script":"backup.pg","cron":"0 3 * * *","timezone":"America/Sao_Paulo","targets":{"kinds":["olt"],"platforms":["huawei*"]},"max_parallel":3}'
 curl -s -X POST "$API/schedules/backup-olts/run?wait=true" -H "$H"
 
-# Histórico: falhas das últimas 24 h disparadas pela API
+# History: failures from the last 24 hours triggered by the API
 curl -s "$API/history?trigger=api&status=failed&since=24h" -H "$H"
-curl -s $API/history/01a2944f -H "$H"   # id ou começo do id
+curl -s $API/history/01a2944f -H "$H"   # id or beginning of id
 ```
 
 ```powershell
@@ -663,110 +636,107 @@ $r.devices | Where-Object status -eq 'failed' | Select-Object device, error
   Format-Table started_at, device, script, status, user
 ```
 
-| Rota | Métodos | Escopo |
+| Route | Methods | Scope |
 | --- | --- | --- |
-| `/health`, `/openapi.json` | GET | sem chave |
+| `/health`, `/openapi.json` | GET | keyless |
 | `/me` | GET | read |
-| `/devices`, `/groups`, `/kinds`, `/credentials` | GET, POST | read / admin |
-| `/devices/{nome}`, `/groups/{nome}`, `/kinds/{nome}`, `/credentials/{nome}` | GET, PUT, DELETE | read / admin |
-| `/scripts`, `/scripts/{nome}` | GET, PUT, DELETE | read / admin |
+| `/devices`, `/groups`, `/kinds`, `/credentials` | GET, POST | read/admin |
+| `/devices/{nome}`, `/groups/{nome}`, `/kinds/{nome}`, `/credentials/{nome}` | GET, PUT, DELETE | read/admin |
+| `/scripts`, `/scripts/{nome}` | GET, PUT, DELETE | read/admin |
 | `/scripts/validate` | POST | read |
-| `/runs` | GET, POST | read / run |
+| `/runs` | GET, POST | read/run |
 | `/runs/{rodada}` | GET | read |
-| `/schedules`, `/schedules/{nome}` | GET, POST, PUT, DELETE | read / admin |
+| `/schedules`, `/schedules/{nome}` | GET, POST, PUT, DELETE | read/admin |
 | `/schedules/{nome}/run` | POST (`?wait=true`) | run |
 | `/history`, `/history/{id}` | GET (`device`, `script`, `status`, `trigger`, `since`, `until`, `limit`, `offset`) | read |
 
-**Detalhes:**
+**Details:**
 
-- `PUT /devices/{nome}` (e grupos, tipos, credenciais, agendamentos) cria
-  ou substitui; o nome vem da URL. `POST` recusa nome repetido.
-- `GET /devices/{nome}` traz o cadastro, o equipamento efetivo (com o que
-  herdou dos grupos) e quais credenciais vale, por protocolo.
-- `POST /runs` aceita `script` (nome na pasta de scripts) ou `source` (o
-  texto do script), e `devices` e/ou `targets` (o mesmo seletor dos
-  agendamentos: `kinds`, `platforms`, `groups`, `tags`, `devices`). Também
-  `vars`, `secret_vars` (vão para o script como `vars`, mas aparecem como
-  `***` no histórico), `max_parallel` (padrão 3), `timeout`,
-  `connect_timeout`, `device_timeout` (tempo máximo de cada equipamento),
-  `backup` (guarda a configuração de cada equipamento no histórico antes do
-  primeiro bloco), `host_key` e `wait`. Cada equipamento volta com status
-  `ok`, `failed` ou `rolled_back` (transação desfeita). Com escopo `run`, só `script` (um arquivo da pasta,
-  que o admin revisou) e sem `host_key: accept-any`; `source` e
-  `accept-any` pedem `admin`. Em `devices`, nome com `*` é curinga
-  (`["*"]` = todos, `["olt-*"]`); nome exato tem que existir. As últimas
-  200 rodadas da API ficam em `/runs`; o histórico guarda tudo.
-- A rodada sempre vai até o fim, mesmo com `wait: true` e o cliente
-  desistindo no meio (timeout do curl, proxy, Ctrl+C): o resultado fica
-  em `/runs` e no histórico.
-- Agendamentos pela API usam só scripts da pasta de scripts.
-- A especificação completa (OpenAPI 3.1) está em
-  `GET /api/v1/openapi.json`; dá para abrir no Swagger UI, Postman ou
-  Insomnia.
+- `PUT /devices/{nome}` (and groups, types, credentials, schedules) creates or replaces;
+  the name comes from the URL. `POST` refuses repeated name.
+- `GET /devices/{nome}` brings the registration, the effective device (with what he
+  inherited from the groups) and what credentials are valid, per protocol.
+- `POST /runs` accepts `script` (name in the scripts folder) or `source` (the script
+  text), and `devices` and/or `targets` (the same selector as schedules: `kinds`,
+  `platforms`, `groups`, `tags`, `devices`). Also `vars`, `secret_vars` (go to the
+  script as `vars`, but appear as `***` in the history), `max_parallel` (default 3),
+  `timeout`, `connect_timeout`, `device_timeout` (maximum time for each device),
+  `backup` (saves the configuration of each device in the history before the first
+  block), `host_key` and `wait`. Each device returns with status `ok`, `failed` or
+  `rolled_back` (transaction aborted). With scope `run`, only `script` (a file in the
+  folder, which the admin reviewed) and without `host_key: accept-any`; `source` and
+  `accept-any` order `admin`. In `devices`, name with `*` is wildcard (`["*"]` = all,
+  `["olt-*"]`); exact name must exist. The last 200 batches of the API are in `/runs`;
+  history holds everything.
+- The batch always goes to the end, even with `wait: true` and the client giving up in
+  the middle (curl timeout, proxy, Ctrl+C): the result stays in `/runs` and in the
+  history.
+- Schedules via the API only use scripts from the scripts folder.
+- The full specification (OpenAPI 3.1) is in `GET /api/v1/openapi.json`; You can open it
+  in Swagger UI, Postman or Insomnia.
 
-## Histórico de execuções
+## Execution history
 
-Toda execução do `pongate run` fica gravada no mesmo banco do inventário
-(qualquer um dos quatro), sem precisar configurar nada. O registro entra
-como `running` antes do primeiro bloco e é atualizado no fim, então até uma
-execução interrompida aparece. Fica guardado:
+Every execution of `pongate run` is recorded in the same inventory database (any of the
+four), without having to configure anything. The register enters as `running` before the
+first block and is updated at the end, so even an interrupted execution appears. It is
+saved:
 
-- **quem e de onde:** origem `manual` (linha de comando), `schedule`
-  (agendamento/cron) ou `api`, nome do agendamento ou cliente, usuário e
-  máquina;
-- **o quê:** script (nome, caminho e o conteúdo exato na hora), equipamento,
-  nome das credenciais usadas e variáveis de entrada;
-- **quando e como terminou:** início, fim, duração, status (`ok`, `failed`,
-  `rolled_back` quando uma [transação](#transações-e-rollback-transaction)
-  foi desfeita por completo, ou `running`) e o erro, se houve;
-- **cada passo:** em cada bloco, o que foi enviado (já com as variáveis
-  aplicadas), atributos, saída bruta e estruturada (JSON do NETCONF e do
-  SNMP), erro, tentativas que falharam e duração; também as variáveis
-  definidas, os `<log>` e o andamento dos `<wait>` e das `<transaction>`;
-- **backup:** a configuração em uso antes das mudanças, quando pedida
-  (`--backup` ou `<transaction backup="true">`).
+- **who and where from:** origin `manual` (command line), `schedule` (schedule/cron) or
+  `api`, name of the schedule or client, user and machine;
+- **what:** script (name, path and exact content at the time), device, name of
+  credentials used and input variables;
+- **when and how it ended:** start, end, duration, status (`ok`, `failed`, `rolled_back`
+  when a [transaction](#transactions-and-rollback-transaction) was completely undone, or
+  `running`) and the error, if any;
+- **each step:** in each block, what was sent (already with the variables applied),
+  attributes, raw and structured output (JSON from NETCONF and SNMP), error, failed
+  attempts and duration; also the defined variables, the `<log>` and the progress of the
+  `<wait>` and `<transaction>`;
+- **backup:** the configuration in use before the changes, when requested (`--backup` or
+  `<transaction backup="true">`).
 
-Senhas, chaves e comunidades nunca entram no histórico: as credenciais
-aparecem só pelo nome. Se o equipamento devolver um segredo do cofre (a
-community num `show running-config`, por exemplo), ele vira `***`. Para
-valores secretos que o script usa e não estão no cofre (um token de
-API, uma community nova), há três jeitos de esconder:
+Passwords, keys and communities never enter the history: credentials appear only by
+name. If the device returns a secret from the vault (to the community on a `show
+running-config`, for example), it becomes `***`. For secret values that the script
+uses and are not in the vault (an API token, a new community), there are three ways to
+hide:
 
-- `pongate run --secret-var token` (o valor vem de `PONGATE_SECRET_TOKEN`
-  ou é perguntado no terminal);
-- `"secret_vars": {"token": "..."}` no `POST /api/v1/runs`;
-- `{{ community | secret }}` no próprio script.
+- `pongate run --secret-var token` (the value comes from `PONGATE_SECRET_TOKEN` or is
+  asked in the terminal);
+- `"secret_vars": {"token": "..."}` in `POST /api/v1/runs`;
+- `{{ community | secret }}` in the script itself.
 
-Nos três casos o valor vai para o equipamento como está, e no histórico
-aparece `***` no lugar dele: na variável, nos comandos enviados, nas
-saídas e nos erros. Segredos com menos de 3 caracteres só são escondidos
-pelo nome da variável (trocar `1` por `***` estragaria toda a saída).
+In all three cases, the value goes to the device as it is, and `***` appears in its
+place in the history: in the variable, in the commands sent, in the outputs and in
+errors. Secrets with less than 3 characters are only hidden by the variable name
+(changing `1` for `***` would ruin the entire output).
 
 **Linux / macOS (bash, zsh):**
 
 ```bash
-# Roda normalmente; no fim aparece o id da execução
+# Runs normally; at the end the execution id appears
 pongate run examples/cisco_vlan.pg --device sw01 --var vlan=120
-# histórico: execução 01a2944f7c1e-3b9d07aa (ok)
+# history: execution 01a2944f7c1e-3b9d07aa (ok)
 
-# Últimas execuções (20 por padrão)
+# Latest runs (20 by default)
 pongate history list
 
-# Só as que falharam no sw01 nos últimos 7 dias
+# Only those who failed sw01 in the last 7 days
 pongate history list --device sw01 --status failed --since 7d
 
-# Detalhes da última execução, com cada passo e a saída de cada bloco
+# Details of the last execution, with each step and the output of each block
 pongate history show
 pongate history show 01a2944f7c1e --full
 
-# Para outro sistema ler (relatórios, painéis, scripts)
+# For another system to read (reports, dashboards, scripts)
 pongate history show last --json
 pongate history list --since 2026-12-01 --limit 0 --json > execucoes.json
 
-# Apaga execuções com mais de 90 dias
+# Deletes executions older than 90 days
 pongate history prune --older-than 90d
 
-# Valor secreto: vai para o equipamento, mas aparece como *** no histórico
+# Secret value: goes to the device, but appears as *** in the history
 export PONGATE_SECRET_COMMUNITY='n0va-c0mmunity'
 pongate run snmp.pg --device sw01 --secret-var community
 ```
@@ -779,14 +749,14 @@ pongate run examples\cisco_vlan.pg --device sw01 --var vlan=120
 pongate history list --device sw01 --status failed --since 7d
 pongate history show last --full
 
-# O JSON vira objeto no PowerShell
+# JSON becomes an object in PowerShell
 $run = pongate history show last --json | ConvertFrom-Json
 $run.status
 $run.steps | Where-Object kind -eq 'block' | Select-Object line, tag, status, duration_ms
 
 pongate history prune --older-than 90d
 
-# Valor secreto: vai para o equipamento, mas aparece como *** no histórico
+# Secret value: goes to the device, but appears as *** in the history
 $env:PONGATE_SECRET_COMMUNITY = 'n0va-c0mmunity'
 pongate run snmp.pg --device sw01 --secret-var community
 ```
@@ -798,68 +768,65 @@ ID                 INÍCIO                   STATUS  ORIGEM    EQUIPAMENTO  SCRI
 01a2943a10b2-77c0  2026-12-20 03:00:00 UTC  falhou  schedule  olt-02       backup.pg       30.2 s   1/2
 ```
 
-Quem dispara o pongate por outro sistema (um cron do sistema, um pipeline)
-pode marcar a origem, e quem não quer gravar pode desligar:
+Anyone who triggers pongate from another system (a system cron, a pipeline) can mark the
+source, and anyone who doesn't want to record can turn it off:
 
 ```bash
 pongate run backup.pg --device olt-02 --trigger schedule --trigger-name backup-noturno
 pongate run teste.pg --host 10.0.0.9 -u admin --no-history
 ```
 
-| Comando | Para quê |
+| Command | Purpose |
 | --- | --- |
-| `pongate history list` | Lista da mais recente para a mais antiga. Filtros `--device`, `--script` (nome do arquivo), `--status`, `--trigger`, `--since`, `--until`; `--limit` (20, `0` = todas), `--offset`, `--json` |
-| `pongate history show [ID]` | Uma execução com todos os passos. Aceita o id, o começo dele (basta ser único) ou `last` (padrão). `--full` mostra as saídas inteiras e o script; `--json` dá o registro completo |
-| `pongate history backup [ID]` | Imprime a configuração guardada no backup da execução (`--index N` quando há mais de um) |
-| `pongate history prune --older-than QUANDO` | Apaga execuções que começaram antes disso |
+| `pongate history list` | List from newest to oldest. Filters `--device`, `--script` (file name), `--status`, `--trigger`, `--since`, `--until`; `--limit` (20, `0` = all), `--offset`, `--json` |
+| `pongate history show [ID]` | An execution with all the steps. Accepts the id, its beginning (just be unique) or `last` (default). `--full` shows the entire outputs and the script; `--json` gives the complete record |
+| `pongate history backup [ID]` | Prints the configuration saved in the execution backup (`--index N` when there is more than one) |
+| `pongate history prune --older-than QUANDO` | Deletes executions that started before this |
 
-Datas em `--since`, `--until` e `--older-than` aceitam duração para trás
-(`30m`, `24h`, `7d`, `2w`) ou data UTC (`2026-12-01`, `2026-12-01T10:00`).
-Saídas maiores que 1 MiB são cortadas no histórico, com aviso, e uma
-execução inteira fica com no máximo 8 MiB: passando disso, as maiores
-saídas são reduzidas (marcadas com `"truncated": true`). Assim a mesma
-execução grava igual nos quatro bancos (o MongoDB não aceita documentos
-acima de 16 MB). Se o banco não abrir, o `run` avisa e roda mesmo assim,
-sem gravar.
+Dates in `--since`, `--until`, and `--older-than` accept backward duration (`30m`,
+`24h`, `7d`, `2w`) or UTC date (`2026-12-01`, `2026-12-01T10:00`). Outputs greater than
+1 MiB are trimmed in the history, with a warning, and an entire execution is left with a
+maximum of 8 MiB: beyond that, the largest outputs are reduced (marked with
+`"truncated": true`). Thus, the same execution writes the same in the four databases
+(MongoDB does not accept documents larger than 16 MB). If the seat doesn't open, the
+`run` warns you and runs anyway, without recording.
 
-O filtro `--device`/`--script` diferencia maiúsculas e acentos em todos
-os bancos (`R1` e `r1` são equipamentos diferentes). Bancos MySQL criados
-até a v0.12.0 são convertidos sozinhos na primeira conexão.
+The `--device`/`--script` filter differentiates capital letters and accents in all databases
+(`R1` and `r1` are different devices). MySQL databases created up to v0.12.0 are
+converted alone on the first connection.
 
-## Backup e `pongate rollback`
+## Backup and `pongate rollback`
 
-Com `--backup` no `pongate run` (ou `backup="true"` no `<transaction>`,
-`--backup` no agendamento, `"backup": true` na API), a configuração em uso
-fica guardada no histórico **antes do primeiro bloco**. Ela é lida por
-NETCONF (`get-config` da `running`) quando o script usa `<netconf>`, senão
-pelo SSH ou Telnet com o comando do driver (`show running-config` no
-`cisco_ios`). Segredos do cofre que aparecem na configuração viram `***`,
-como no resto do histórico.
+With `--backup` in `pongate run` (or `backup="true"` in `<transaction>`, `--backup` in
+scheduling, `"backup": true` in API), the configuration in use is saved in the history
+**before the first block**. It is read by NETCONF (`get-config` from `running`) when the
+script uses `<netconf>`, otherwise by SSH or Telnet with the driver command (`show
+running-config` from `cisco_ios`). Vault secrets that appear in the configuration become
+`***`, like the rest of the history.
 
-`pongate rollback EXECUÇÃO` compara o backup com a configuração atual,
-mostra a diferença e, depois da confirmação, devolve o equipamento ao
-backup. A restauração vira uma execução nova no histórico, ligada à
-original, e guarda antes a configuração do momento (dá para desfazer o
-rollback também).
+`pongate rollback EXECUÇÃO` compares the backup with the current configuration, shows
+the difference and, after confirmation, returns the device to the backup. The
+restoration becomes a new execution in the history, linked to the original, and saves
+the current configuration (you can also undo the rollback).
 
 **Linux / macOS (bash, zsh):**
 
 ```bash
-# Muda com backup antes
+# Changes with backup before
 pongate run mudanca.pg --device r1 --backup
-# histórico: execução 01a2944f7c1e-3b9d07aa (ok)
+# history: execution 01a2944f7c1e-3b9d07aa (ok)
 
-# O que foi guardado
+# What was saved
 pongate history backup 01a2944f7c1e-3b9d
 
-# Só a diferença entre o backup e o equipamento agora
+# Just the difference between the backup and the device now
 pongate rollback 01a2944f7c1e-3b9d --diff
 
-# Volta (pergunta antes; --yes para scripts e pipelines)
+# Return (question before; --yes for scripts and pipelines)
 pongate rollback 01a2944f7c1e-3b9d
 pongate rollback 01a2944f7c1e-3b9d --yes
 
-# Transações desfeitas nos últimos 7 dias
+# Transactions canceled in the last 7 days
 pongate history list --status rolled_back --since 7d
 ```
 
@@ -872,109 +839,102 @@ pongate history backup 01a2944f7c1e-3b9d | Out-File backup-r1.xml
 pongate rollback 01a2944f7c1e-3b9d --diff
 pongate rollback 01a2944f7c1e-3b9d --yes
 
-# Backup diário de todas as OLTs, sem mudar nada (o script só lê)
+# Daily backup of all OLTs, without changing anything (the script only reads)
 pongate schedule add backup-olts --script C:\pongate\show-version.pg --cron "0 2 * * *" --kind olt --backup
 ```
 
-| Opção do `rollback` | Para quê |
+| `rollback` Option | Purpose |
 | --- | --- |
-| `--diff` | Só mostra o que mudou (`-` atual, `+` backup), sem mexer no equipamento |
-| `--yes`, `-y` | Aplica sem perguntar (obrigatório fora de um terminal) |
-| `--index N` | Qual backup da execução, quando há mais de um (padrão 1, o de antes de tudo) |
-| `--host-key`, `--known-hosts`, `--timeout`, `--connect-timeout`, `--drivers-dir` | Como no `pongate run` |
+| `--diff` | It only shows what has changed (current `-`, `+` backup), without touching the device |
+| `--yes`, `-y` | Apply without asking (required outside of a terminal) |
+| `--index N` | Which backup to run, when there is more than one (default 1, the one before everything) |
+| `--host-key`, `--known-hosts`, `--timeout`, `--connect-timeout`, `--drivers-dir` | As in `pongate run` |
 
-O equipamento precisa estar no inventário (a credencial vem de lá). A
-restauração automática usa NETCONF (`edit-config` com
-`default-operation=replace`, pela `candidate` com commit quando o
-equipamento tem). Para backups feitos por SSH/Telnet, o `rollback` mostra
-o diff e para: a troca da configuração inteira pela CLI depende do
-fabricante e ainda não é automática. Um backup que tenha segredo
-mascarado (`***`) ou que tenha passado de 4 MiB não é aplicado.
+The device needs to be in the inventory (the credential comes from there). Automatic
+restoration uses NETCONF (`edit-config` with `default-operation=replace`, by `candidate`
+with commit when the device has it). For backups made via SSH/Telnet, `rollback` shows
+the diff and stops: changing the entire configuration via the CLI depends on the
+manufacturer and is not automatic yet. A backup that has a masked secret (`***`) or that
+is more than 4 MiB is not applied.
 
-## Linguagem dos scripts
+## Script language
 
-| Tag | O que faz |
+| Tag | What it does |
 | --- | --- |
-| `<ssh>` / `<telnet>` | Envia comandos de CLI, um por linha. Atributos: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
-| `<netconf>` | Operação NETCONF (`op="get-config"`, `edit-config`, `commit`, `lock` ... ou RPC livre) com o XML no corpo; resposta em JSON |
-| `<snmp>` | SNMP v1/v2c: `op="get"`, `get-next`, `walk`, `bulk-walk` ou `set`, com os OIDs no corpo; resposta em JSON |
-| `<vars>` | Variáveis do script, uma por linha: `nome = valor` |
-| `<set/>` | Cria variável a partir de outra: `from`, `regex`, `value` |
-| `<if cond>` / `<else/>` | Condicional |
-| `<for item in>` | Repete o corpo para cada item de uma lista |
-| `<wait>` | Pausa (`seconds`) ou repete os blocos de dentro até responderem, opcionalmente até a saída conter um texto (`until`) ou casar com uma regex (`regex`) |
-| `<transaction>` | Mudanças que valem juntas: cada passo com seu `<rollback>`, `<verify>` no fim; se algo falha, desfaz tudo em ordem reversa ([detalhes](#transações-e-rollback-transaction)) |
-| `<log>` | Mensagem no histórico da execução |
-| `<rhai>` | Lógica livre na linguagem [Rhai](https://rhai.rs) |
-| `<tag>` / `<adapter:tag>` | Tags dos [adapters](#adapters) ligados; o nome qualificado resolve tag repetida em dois adapters |
+| `<ssh>` / `<telnet>` | Sends CLI commands, one per line. Attributes: `as`, `mode="config"`, `expect`, `timeout`, `on_error` |
+| `<netconf>` | NETCONF operation (`op="get-config"`, `edit-config`, `commit`, `lock` ... or free RPC) with XML in the body; response in JSON |
+| `<snmp>` | SNMP v1/v2c: `op="get"`, `get-next`, `walk`, `bulk-walk` or `set`, with the OIDs in the body; response in JSON |
+| `<vars>` | Script variables, one per line: `nome = valor` |
+| `<set/>` | Creates variable from another: `from`, `regex`, `value` |
+| `<if cond>` / `<else/>` | Conditional |
+| `<for item in>` | Repeat the body for each item in a list |
+| `<wait>` | Pause (`seconds`) or repeat the blocks inside until they respond, optionally until the output contains text (`until`) or matches a regex (`regex`) |
+| `<transaction>` | Changes that matter together: each step with its `<rollback>`, `<verify>` at the end; if something fails, it undoes everything in reverse order ([details](#transactions-and-rollback-transaction)) |
+| `<log>` | Message in execution history |
+| `<rhai>` | Free logic in the [Rhai](https://rhai.rs) language |
+| `<tag>` / `<adapter:tag>` | Tags of connected [adapters](#adapters); the qualified name resolves repeated tags in two adapters |
 
-Atributos comuns a todo bloco: `as`, `device`/`group`, `timeout`,
-`on_error="fail|continue|retry(3)"` e `parse="regex|json|xml|textfsm:..."`.
-Variáveis disponíveis: `device.*`, `vars.*`, `env.*`, `run.*` e a saída de
-cada bloco pelo nome dado em `as`.
+Attributes common to every block: `as`, `device`/`group`, `timeout`,
+`on_error="fail|continue|retry(3)"` and `parse="regex|json|xml|textfsm:..."`. Available
+variables: `device.*`, `vars.*`, `env.*`, `run.*` and the output of each block by the
+name given in `as`.
 
-A saída de `<ssh as="x">` fica em `x.raw` (texto sem eco e sem prompt),
-`x.lines`, `x.status` (`ok`/`failed`) e `x.duration_ms`. Uma variável
-indefinida no template é erro, para um nome digitado errado não virar um
-comando incompleto no equipamento.
+The output of `<ssh as="x">` is `x.raw` (non-echoed and non-prompted text), `x.lines`,
+`x.status` (`ok`/`failed`) and `x.duration_ms`. An undefined variable in the template is
+an error, so a name entered incorrectly does not turn into an incomplete command on the
+device.
 
-Regras que valem em qualquer script:
+Rules that apply to any script:
 
-- **Corpo cru:** tudo entre `<ssh>` e `</ssh>` vai como está, inclusive
-  `|`, `<`, `>`, `&`, aspas, XML e comentários `<!-- -->`. Só sai a
-  indentação comum às linhas (o maior prefixo igual de espaços/tabs) e as
-  linhas vazias das pontas; nenhum caractere do comando é cortado.
-- **Arquivo:** UTF-8, com ou sem BOM (o Bloco de Notas e o PowerShell
-  gravam com BOM), quebra de linha LF ou CRLF.
-- **Valores:** `120` vira número, `007` e `10.0.0.1` continuam texto
-  (zero à esquerda não some), em `<vars>`, `<set value>` e `--var`.
-  No template, `true`/`false` saem minúsculos (como o XML do NETCONF
-  espera) e um valor nulo sai vazio (`{% if x is none %}` testa).
-- **Saída do equipamento não vira template:** um `{{ }}` que veio dentro
-  de `x.raw` é inserido como texto no bloco seguinte.
-- **Tags de adapter recebem o texto como está:** um valor com várias
-  linhas (a saída de outro bloco) entra inteiro no corpo, porque o adapter
-  não é uma CLI.
-- **Variável não vira comando:** em `<ssh>`, `<telnet>` e `<snmp>` cada
-  linha é um comando, então um valor com quebra de linha (ou outro
-  caractere de controle) é recusado antes de qualquer envio. Sem isso, a
-  variável `vlan` valendo `"10\nreload"` (por `--var` ou pela API) em
-  `vlan {{ vlan }}` mandaria um `reload` ao equipamento. Quando o valor tem várias linhas de propósito (uma
-  config montada antes, por exemplo), use `| safe`. As quebras de linha
-  do próprio script e de `{% for %}` continuam valendo.
-- **XML escapado no NETCONF:** em `<netconf>`, `&`, `<`, `>` e aspas de um
-  valor viram entidades (`&lt;` ...), para uma descrição com `</config>`
-  não mudar o RPC. Para inserir um pedaço de XML pronto, use `| safe`.
-- **Segredo fora do histórico:** `{{ community | secret }}` manda o valor
-  como está e troca ele por `***` no histórico (veja
-  [Histórico de execuções](#histórico-de-execuções) e
-  [senhas no script](#senhas-no-script)).
-- **Limites:** até 64 tags de controle (`<if>`, `<for>`, `<wait>`,
-  `<transaction>`) uma
-  dentro da outra; um template que entra em laço gigante ou gera mais de
-  16 MiB para com erro, em vez de travar a execução.
+- **Raw body:** everything between `<ssh>` and `</ssh>` goes as is, including `|`, `<`,
+  `>`, `&`, quotes, XML and `<!-- -->` comments. Only the indentation common to the
+  lines (the largest prefix equal to spaces/tabs) and the empty lines at the ends are
+  removed; no characters in the command are cut off.
+- **File:** UTF-8, with or without BOM (Notepad and PowerShell write with BOM), LF or
+  CRLF line break.
+- **Values:** `120` becomes a number, `007` and `10.0.0.1` remain text (zero on the left
+  does not disappear), in `<vars>`, `<set value>` and `--var`. In the template,
+  `true`/`false` are lowercase (as NETCONF XML expects) and a null value is empty (`{%
+  if x is none %}` tests).
+- **Device output does not become a template:** a `{{ }}` that came within `x.raw` is
+  inserted as text in the next block.
+- **Adapter tags receive the text as is:** a multi-line value (the output of another
+  block) goes in its entirety in the body, because the adapter is not a CLI.
+- **Variable does not become a command:** in `<ssh>`, `<telnet>` and `<snmp>` each line
+  is a command, so a value with a line break (or other control character) is rejected
+  before any sending. Without this, the variable `vlan` being worth `"10\nreload"` (via
+  `--var` or via the API) in `vlan {{ vlan }}` would send a `reload` to the device. When
+  the value has multiple lines on purpose (a config mounted before, for example), use `|
+  safe`. The line breaks in the script itself and in `{% for %}` remain valid.
+- **XML escaped in NETCONF:** in `<netconf>`, `&`, `<`, `>` and quotes of a value become
+  entities (`&lt;` ...), so a description with `</config>` does not change the RPC. To
+  insert a ready-made piece of XML, use `| safe`.
+- **Secret outside the history:** `{{ community | secret }}` sends the value as it is
+  and exchanges it for `***` in the history (see [Execution history](#execution-history)
+  and [passwords in script](#passwords-in-scripts)).
+- **Limits:** up to 64 control tags (`<if>`, `<for>`, `<wait>`, `<transaction>`) one
+  inside the other; a template that goes into a giant loop or generates more than 16 MiB
+  stops with an error, instead of stopping execution.
 
-> Nesta versão o engine executa `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`,
-> `<snmp>`, `<set/>`, `<wait>`, `<transaction>`, `<log>` e as tags dos
-> adapters ligados em um equipamento por vez. Scripts
-> com `<if>`, `<for>`, `<rhai>`, tags de adapter ainda não instalados ou
-> `device`/`group` são recusados com a linha exata antes de qualquer
-> conexão.
+> In this version, the engine executes `<vars>`, `<ssh>`, `<telnet>`, `<netconf>`,
+> `<snmp>`, `<set/>`, `<wait>`, `<transaction>`, `<log>` and the tags of the adapters
+> connected to one device at a time. Scripts with `<if>`, `<for>`, `<rhai>`, adapter
+> tags not yet installed or `device`/`group` are rejected with the exact line before any
+> connection.
 
-### Senhas no script
+### Passwords in scripts
 
-Qualquer senha pode ir escrita no próprio script: ela vai para o
-equipamento como está, mas sai como `***` no terminal, no relatório
-`--json`, no histórico (inclusive no texto do script guardado), nos erros e
-nas respostas da API. Vale para todas as tags (`<ssh>`, `<telnet>`,
-`<netconf>`, `<snmp>` e adapters). O pongate reconhece a senha de três
-jeitos:
+Any password can be written in the script itself: it goes to the device as it is, but
+comes out as `***` in the terminal, in the `--json` report, in the history (including in
+the text of the saved script), in errors and in API responses. Valid for all tags
+(`<ssh>`, `<telnet>`, `<netconf>`, `<snmp>` and adapters). pongate recognizes the
+password in three ways:
 
-| Como | Exemplo |
+| As | Example |
 | --- | --- |
-| Bloco `<secrets>` (igual ao `<vars>`, tudo secreto) | `<secrets>`<br>`  api = Tok3n-abc`<br>`</secrets>` |
-| Nome de senha em `<vars>`, `<set>`, `--var` ou atributo de bloco | `senha`, `password`, `snmp_community`, `api_token`, `enable_pass`, `passphrase`, `private_key`... |
-| Filtro `| secret` | `{{ valor | secret }}` |
+| `<secrets>` block (same as `<vars>`, all secret) | `<secrets>`<br>`  api = Tok3n-abc`<br>`</secrets>` |
+| Password name in `<vars>`, `<set>`, `--var` or block attribute | `senha`, `password`, `snmp_community`, `api_token`, `enable_pass`, `passphrase`, `private_key`... |
+| Filter `| secret` | `{{ valor | secret }}` |
 
 ```xml
 <secrets>
@@ -992,28 +952,25 @@ jeitos:
 <log>community {{ snmp_community }}</log>   <!-- aparece: community *** -->
 ```
 
-O cofre (`pongate credential add`) continua sendo o lugar mais seguro: a
-senha não fica no arquivo do script, no Git ou em backups. A senha de login
-dos equipamentos vem sempre do cofre (ou de `-u` + `PONGATE_PASSWORD`);
-senhas no script são para o que o script configura ou usa. A senha dentro
-de uma URL (`mysql://usuario:senha@host/base`, `https://usuario:senha@...`)
-também é reconhecida e mascarada. Valores com
-menos de 3 caracteres só são mascarados pelo nome da variável, não dentro
-dos textos.
+The vault (`pongate credential add`) remains the safest place: the password is not in
+the script file, in Git or in backups. The device login password always comes from the
+vault (or from `-u` + `PONGATE_PASSWORD`); passwords in the script are what the script
+sets or uses for. The password within a URL (`mysql://usuario:senha@host/base`,
+`https://usuario:senha@...`) is also recognized and masked. Values with less than 3
+characters are only masked by the variable name, not within the texts.
 
 ### Telnet: `<telnet>`
 
-Equipamentos antigos (ou sem SSH habilitado) são acessados por Telnet com
-os mesmos atributos e o mesmo driver do `<ssh>`: `mode="config"`,
-`expect`, `timeout`, `as` e `on_error`. O pongate negocia o terminal
-(VT100, janela 200x24), responde às perguntas `Username:` e `Password:`
-com a credencial do equipamento (usuário e senha; chave SSH não serve para
-Telnet), entra no `enable` se a credencial tiver essa senha e desliga a
-paginação. Login recusado vira erro de autenticação, e equipamentos que
-pedem só a senha ou que já abrem no prompt também funcionam.
+Old device (or those without SSH enabled) are accessed via Telnet with the same
+attributes and the same driver as `<ssh>`: `mode="config"`, `expect`, `timeout`, `as`
+and `on_error`. The pongate negotiates the terminal (VT100, window 200x24), answers the
+questions `Username:` and `Password:` with the device credential (username and password;
+SSH key is not used for Telnet), enters `enable` if the credential has this password and
+turns off paging. Refused login becomes an authentication error, and devices that only
+ask for the password or that open at the prompt also work.
 
 ```xml
-<!-- examples/telnet_ssh.pg: lê o modelo pelo SSH e cria a VLAN pelo Telnet -->
+<!-- examples/telnet_ssh.pg: reads the model via SSH and creates the VLAN via Telnet -->
 <ssh as="ver">show version</ssh>
 <set var="model" from="ver" regex="Model number\s*:\s*(\S+)" />
 
@@ -1025,9 +982,9 @@ pedem só a senha ou que já abrem no prompt também funcionam.
 <telnet as="vlans">show vlan brief</telnet>
 ```
 
-Cada protocolo abre a sua sessão na primeira vez que aparece e a mantém até
-o fim do script. A porta vem do cadastro (`--port telnet=2323` no
-`pongate device add`) ou de `--telnet-port` no `pongate run`.
+Each protocol opens its session the first time it appears and maintains it until the end
+of the script. The port comes from the registry (`--port telnet=2323` in `pongate device
+add`) or from `--telnet-port` in `pongate run`.
 
 **Linux / macOS:**
 
@@ -1035,7 +992,7 @@ o fim do script. A porta vem do cadastro (`--port telnet=2323` no
 pongate device add sw-antigo --host 10.0.0.9 --platform cisco_ios --credential noc --port telnet=23
 pongate run examples/telnet_ssh.pg --device sw-antigo --var vlan=120
 
-# Sem cadastro
+# No registration
 export PONGATE_PASSWORD='minha-senha'
 pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin --telnet-port 23
 ```
@@ -1046,29 +1003,28 @@ pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin
 pongate device add sw-antigo --host 10.0.0.9 --platform cisco_ios --credential noc --port telnet=23
 pongate run examples/telnet_ssh.pg --device sw-antigo --var vlan=120
 
-# Sem cadastro
+# No registration
 $env:PONGATE_PASSWORD = 'minha-senha'
 pongate run examples/telnet_ssh.pg --host 10.0.0.9 --platform cisco_ios -u admin --telnet-port 23
 ```
 
-> O Telnet não cifra nada: usuário, senha e comandos passam em texto puro
-> pela rede. Use só em rede de gerência isolada e prefira SSH sempre que o
-> equipamento suportar.
+> Telnet does not encrypt anything: username, password and commands pass in plain text
+> over the network. Use only on an isolated management network and prefer SSH whenever
+> the device supports it.
 
 ### NETCONF: `<netconf>`
 
-O NETCONF roda sobre SSH (subsistema `netconf`, porta 830) com a mesma
-credencial e a mesma verificação de chave do host do `<ssh>`. O pongate
-troca o `<hello>`, usa o framing do NETCONF 1.1 quando o equipamento
-suporta (e o 1.0 quando não), e cada bloco vira um `<rpc>`. A resposta
-fica em dois formatos:
+NETCONF runs over SSH (subsystem `netconf`, port 830) with the same credential and host
+key verification as `<ssh>`. The pongate exchanges the `<hello>`, uses NETCONF 1.1
+framing when the device supports it (and 1.0 when not), and each block becomes a
+`<rpc>`. The answer comes in two formats:
 
-- `x.raw`: o `<rpc-reply>` em XML, como o equipamento mandou;
-- `x.structured`: a resposta em JSON. No `get` e no `get-config` é o
-  conteúdo de `<data>`; nas operações que só confirmam, `{"ok": true}`.
+- `x.raw`: `<rpc-reply>` in XML, as the device ordered;
+- `x.structured`: the response in JSON. In `get` and `get-config` it is the content of
+  `<data>`; in operations that only confirm, `{"ok": true}`.
 
-Um `<rpc-error>` com severidade `error` faz o bloco falhar (com
-`on_error="continue"` o erro fica em `x.error`); avisos são ignorados.
+A `<rpc-error>` with severity `error` causes the block to fail (with
+`on_error="continue"` the error is in `x.error`); warnings are ignored.
 
 ```xml
 <!-- examples/netconf.pg -->
@@ -1091,7 +1047,7 @@ Um `<rpc-error>` com severidade `error` faz o bloco falhar (com
   <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces"/>
 </netconf>
 
-<!-- O JSON da resposta direto no template e no <set/> -->
+<!-- The JSON of the response directly in the template and <set/> -->
 <set var="hostname" from="cfg.structured.system.hostname" />
 <ssh mode="config">
   interface {{ cfg.structured.interfaces.interface[0].name }}
@@ -1099,25 +1055,25 @@ Um `<rpc-error>` com severidade `error` faz o bloco falhar (com
 </ssh>
 ```
 
-| `op` | Corpo do bloco | Atributos |
+| `op` | Block body | Attributes |
 | --- | --- | --- |
-| `get` | filtro subtree (opcional) | `filter="xpath"` |
-| `get-config` | filtro subtree (opcional) | `source` (padrão `running`), `filter` |
-| `edit-config` | a configuração (com ou sem `<config>`) | `target` (padrão `running`), `default_operation`, `test_option`, `error_option` |
-| `copy-config` | - | `source` (padrão `running`), `target` (padrão `startup`) |
-| `delete-config` | - | `target` (padrão `startup`) |
-| `lock` / `unlock` | - | `target` (padrão `running`) |
-| `commit` | - | `confirmed="true"`, `confirm_timeout` (segundos) |
+| `get` | subtree filter (optional) | `filter="xpath"` |
+| `get-config` | subtree filter (optional) | `source` (default `running`), `filter` |
+| `edit-config` | the configuration (with or without `<config>`) | `target` (default `running`), `default_operation`, `test_option`, `error_option` |
+| `copy-config` | - | `source` (default `running`), `target` (default `startup`) |
+| `delete-config` | - | `target` (default `startup`) |
+| `lock` / `unlock` | - | `target` (default `running`) |
+| `commit` | - | `confirmed="true"`, `confirm_timeout` (seconds) |
 | `discard-changes` | - | - |
-| `validate` | - | `source` (padrão `candidate`) |
-| `capabilities` | - | não manda nada: devolve `session_id` e as capabilities do `<hello>` |
-| `rpc` (padrão sem `op`) | a operação em XML, como vai dentro de `<rpc>` | - |
+| `validate` | - | `source` (default `candidate`) |
+| `capabilities` | - | sends nothing: returns `session_id` and the capabilities of `<hello>` |
+| `rpc` (default without `op`) | the operation in XML, as it goes inside `<rpc>` | - |
 
-Como o XML vira JSON: o prefixo de namespace sai do nome (`nc:data` vira
-`data`), elemento só com texto vira string (valores não viram número, para
-não perder zeros à esquerda), elemento vazio vira `null`, nomes repetidos
-viram lista e atributos aparecem como `"@nome"`. Variáveis colocadas dentro
-do XML devem passar pelo filtro `escape` quando puderem ter `&`, `<` ou `>`.
+How XML becomes JSON: the namespace prefix leaves the name (`nc:data` becomes `data`),
+an element with only text becomes a string (values do not become a number, so as not
+to lose leading zeros), an empty element becomes `null`, repeated names become a list
+and attributes appear as `"@nome"`. Variables placed within the XML must pass through
+the `escape` filter when they can have `&`, `<` or `>`.
 
 **Linux / macOS:**
 
@@ -1125,7 +1081,7 @@ do XML devem passar pelo filtro `escape` quando puderem ter `&`, `<` ou `>`.
 pongate device add r1 --host 10.0.0.1 --platform cisco_ios --credential noc --port netconf=830
 pongate run examples/netconf.pg --device r1 --var iface=GigabitEthernet2
 
-# Sem cadastro
+# No registration
 export PONGATE_PASSWORD='minha-senha'
 pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --netconf-port 830
 ```
@@ -1136,18 +1092,17 @@ pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --
 pongate device add r1 --host 10.0.0.1 --platform cisco_ios --credential noc --port netconf=830
 pongate run examples/netconf.pg --device r1 --var iface=GigabitEthernet2
 
-# Sem cadastro
+# No registration
 $env:PONGATE_PASSWORD = 'minha-senha'
 pongate run examples/netconf.pg --host 10.0.0.1 --platform cisco_ios -u admin --netconf-port 830
 ```
 
 ### SNMP: `<snmp>`
 
-SNMP v1 e v2c sobre UDP (porta 161), implementado no próprio pongate (sem
-bibliotecas nativas). O corpo tem um OID numérico por linha; no `set`, cada
-linha é `OID TIPO VALOR`, com os tipos do net-snmp: `i` (inteiro), `u`
-(Gauge32), `c` (Counter32), `t` (Timeticks), `s` (texto), `x` (hexa), `a`
-(IPv4) e `o` (OID).
+SNMP v1 and v2c over UDP (port 161), implemented in pongate itself (without native
+libraries). The body has one numeric OID per line; in `set`, each line is `OID TIPO
+VALOR`, with the net-snmp types: `i` (integer), `u` (Gauge32), `c` (Counter32), `t`
+(Timeticks), `s` (text), `x` (hexa), `a` (IPv4) and `o` (OID).
 
 ```xml
 <!-- examples/snmp.pg -->
@@ -1169,53 +1124,52 @@ linha é `OID TIPO VALOR`, com os tipos do net-snmp: `i` (inteiro), `u`
 <log>{{ sys.structured.values["1.3.6.1.2.1.1.5.0"] }}: uptime {{ sys.structured.varbinds[1].value // 100 }} s</log>
 ```
 
-| Atributo | Padrão | Para quê |
+| Attribute | Standard | Purpose |
 | --- | --- | --- |
-| `op` | `get` | `get`, `get-next`, `walk`, `bulk-walk` (v2c, mais rápido) ou `set` |
-| `version` | `2c` | `1` ou `2c` (SNMPv3 ainda não) |
-| `timeout` | 5 s | Espera por resposta em cada tentativa (`500ms`, `5s` ...) |
-| `retries` | 2 | Novas tentativas quando a resposta não chega (UDP perde pacote) |
-| `max_repetitions` | 10 | Linhas por pedido no `bulk-walk` |
-| `max_rows` | 10000 | Limite de linhas de um walk |
+| `op` | `get` | `get`, `get-next`, `walk`, `bulk-walk` (v2c, faster) or `set` |
+| `version` | `2c` | `1` or `2c` (SNMPv3 not yet) |
+| `timeout` | 5 s | Waits for response on each attempt (`500ms`, `5s`...) |
+| `retries` | 2 | New attempts when the response does not arrive (UDP loses packet) |
+| `max_repetitions` | 10 | Lines per order in `bulk-walk` |
+| `max_rows` | 10000 | Line limit of a walk |
 
-A saída fica em `x.raw`, uma linha por valor no formato do net-snmp
-(`1.3.6.1.2.1.1.5.0 = STRING: "R1"`), e em `x.structured`:
+The output is in `x.raw`, one line per value in the net-snmp format (`1.3.6.1.2.1.1.5.0
+= STRING: "R1"`), and in `x.structured`:
 
-| Campo | O que tem |
+| Field | What has |
 | --- | --- |
-| `varbinds` | Lista com `oid`, `type` (`INTEGER`, `STRING`, `Hex-STRING`, `Counter64`, `Timeticks` ...) e `value`; no walk também `index` |
-| `values` | Valor por OID: `x.structured.values["1.3.6.1.2.1.1.5.0"]` |
-| `value` | O valor, quando o bloco devolve um só |
-| `by_index` | No walk, valor por índice da tabela: `ifaces.structured.by_index["2"]` |
+| `varbinds` | List with `oid`, `type` (`INTEGER`, `STRING`, `Hex-STRING`, `Counter64`, `Timeticks` ...) and `value`; on the walk too `index` |
+| `values` | Value per OID: `x.structured.values["1.3.6.1.2.1.1.5.0"]` |
+| `value` | The value, when the block returns a single |
+| `by_index` | In the walk, value per table index: `ifaces.structured.by_index["2"]` |
 
-Números (contadores, inteiros, timeticks) viram número no JSON; texto que
-não é imprimível (MAC, por exemplo) vira hexa (`00 1A 2B 3C 4D 02`). No v2c
-um OID que não existe volta com tipo `noSuchObject`/`noSuchInstance` e
-valor `null`; no v1 isso é erro. `error-status` do agente (`noAccess`,
-`notWritable` ...) faz o bloco falhar com o OID que causou o erro. Comunidade
-errada não tem resposta: o bloco falha por tempo esgotado.
+Numbers (counters, integers, timeticks) become numbers in JSON; text that is not
+printable (MAC, for example) becomes hexa (`00 1A 2B 3C 4D 02`). In v2c, an OID that
+does not exist returns with type `noSuchObject`/`noSuchInstance` and value `null`; in v1
+this is an error. Agent `error-status` (`noAccess`, `notWritable` ...) causes the block
+to fail with the OID that caused the error. Wrong community has no answer: the block
+fails due to timeout.
 
-**Credencial por protocolo.** A comunidade fica no cofre como credencial
-`snmp-community` e é ligada ao protocolo `snmp` com `--credential-for`, no
-equipamento ou no grupo (o equipamento vence, depois o primeiro grupo que
-tiver). Os outros protocolos continuam usando a credencial geral. Sem
-credencial própria, o `<snmp>` usa a geral, então um equipamento só de SNMP
-pode ter a comunidade como credencial principal.
+**Credential by protocol.** The community is in the vault as credential `snmp-community`
+and is linked to the `snmp` protocol with `--credential-for`, on the device or group
+(the device wins, then the first group that has it). The other protocols continue to use
+the general credential. Without its own credential, the `<snmp>` uses the general one,
+so an SNMP-only device can have the community as its main credential.
 
 **Linux / macOS:**
 
 ```bash
-# A comunidade é pedida no terminal (ou vem de PONGATE_SNMP_COMMUNITY)
+# The community is requested in the terminal (or comes from PONGATE_SNMP_COMMUNITY)
 pongate credential add snmp-rw --type snmp-community
 
-# Vale para todos os equipamentos do grupo
+# Valid for all device in the group
 pongate group edit core --credential-for snmp=snmp-rw
 # ... ou só para um equipamento
 pongate device edit r1 --credential-for snmp=snmp-rw --port snmp=161
 
 pongate run examples/snmp.pg --device r1
 
-# Sem cadastro: só a comunidade, para um script que usa apenas <snmp>
+# No registration: just the community, for a script that only uses <snmp>
 export PONGATE_SNMP_COMMUNITY='public'
 pongate run consulta.pg --host 10.0.0.1
 ```
@@ -1229,56 +1183,55 @@ pongate device edit r1 --credential-for snmp=snmp-rw --port snmp=161
 
 pongate run examples/snmp.pg --device r1
 
-# Sem cadastro
+# No registration
 $env:PONGATE_SNMP_COMMUNITY = 'public'
 pongate run consulta.pg --host 10.0.0.1
 ```
 
-> No SNMP v1/v2c a comunidade passa em texto puro pela rede. Prefira uma
-> comunidade só de leitura e restrinja o acesso por ACL no equipamento.
+> In SNMP v1/v2c the community passes in plain text over the network. Prefer a read-only
+> community and restrict access via ACL on the device.
 
-### Esperando um retorno: `<wait>`
+### Waiting for a response: `<wait>`
 
 ```xml
-<!-- Pausa fixa -->
+<!-- Fixed pause -->
 <wait seconds="10"/>
 
-<!-- Sem padrão: repete até o bloco responder sem erro (ex.: após um reload) -->
+<!-- No pattern: repeats until the block responds without error (e.g. after a reload) -->
 <wait seconds="60" interval="10" timeout="600">
   <ssh>show clock</ssh>
 </wait>
 
-<!-- Com texto (ou regex="...") na saída do último bloco -->
+<!-- With text (or regex="...") in the output of the last block -->
 <wait until="Success rate is 100 percent" timeout="120" as="ping">
   <ssh>ping 10.0.0.254</ssh>
 </wait>
 ```
 
-| Atributo | Padrão | Para quê |
+| Attribute | Standard | Purpose |
 | --- | --- | --- |
-| `seconds` | - | Pausa fixa; com blocos dentro, é a espera antes da primeira tentativa |
-| `until` | - | Texto que a saída precisa conter (opcional) |
-| `regex` | - | Regex que a saída precisa casar (opcional, no lugar de `until`) |
-| `from` | último bloco | Variável a conferir em vez da saída do último bloco |
-| `interval` | 5 | Segundos entre tentativas |
-| `timeout` | 300 | Tempo máximo; ao esgotar, o script para |
-| `on_error` | `fail` | `continue` segue o script mesmo sem a condição |
-| `as` | - | Guarda `matched`, `attempts`, `duration_ms` e `raw` |
+| `seconds` | - | Fixed pause; with blocks inside, it's the wait before the first attempt |
+| `until` | - | Text that the output needs to contain (optional) |
+| `regex` | - | Regex that the output needs to match (optional, instead of `until`) |
+| `from` | last block | Variable to check instead of the output of the last block |
+| `interval` | 5 | Seconds between attempts |
+| `timeout` | 300 | Maximum time; when exhausted, the script stops |
+| `on_error` | `fail` | `continue` follows the script even without the condition |
+| `as` | - | Guards `matched`, `attempts`, `duration_ms` and `raw` |
 
-Dentro do `<wait>`, um bloco que falha (comando inválido, conexão
-recusada, timeout) não para o script: conta como tentativa e a sessão é
-reaberta na próxima. Um bloco com `on_error="continue"` que falha não
-estraga a tentativa, a não ser que seja o último (é a saída dele que o
-`<wait>` confere). Todos os tempos aceitam fração e template
-(`timeout="{{ vars.limite }}"`).
+Within `<wait>`, a block that fails (invalid command, connection refused, timeout) does
+not stop the script: it counts as an attempt and the session is reopened the next time.
+A block with `on_error="continue"` that fails does not ruin the attempt, unless it is
+the last one (it is its output that `<wait>` checks). All tenses accept fraction and
+template (`timeout="{{ vars.limite }}"`).
 
-### Transações e rollback: `<transaction>`
+### Transactions and rollback: `<transaction>`
 
-Um `<transaction>` agrupa mudanças que valem juntas. Cada passo pode ter
-um `<rollback>` logo depois, com o que o desfaz. Se qualquer passo falhar
-(comando recusado, queda, timeout, `<wait>` esgotado), o pongate roda os
-`<rollback>` dos passos que já tinham dado certo, **do último para o
-primeiro**, e a execução fica com status `rolled_back` no histórico.
+A `<transaction>` groups changes that apply together. Each step can have a `<rollback>`
+right after it, which undoes it. If any step fails (command refused, crash, timeout,
+`<wait>` exhausted), pongate runs the `<rollback>` of the steps that had already
+succeeded, **from the last to the first**, and the execution has the status
+`rolled_back` in the history.
 
 ```xml
 <vars>
@@ -1295,7 +1248,7 @@ porta = Gi1/0/10
  switchport access vlan {{ vlan }}</ssh>
   <rollback><ssh mode="config">default interface {{ porta }}</ssh></rollback>
 
-  <!-- Roda depois das mudanças; se falhar, tudo volta -->
+  <!-- Wheel after changes; if it fails, everything comes back -->
   <verify>
     <wait until="active" timeout="60">
       <ssh>show vlan id {{ vlan }}</ssh>
@@ -1304,25 +1257,23 @@ porta = Gi1/0/10
 </transaction>
 ```
 
-- `<rollback>` vem logo depois do passo que ele desfaz; passo sem
-  `<rollback>` não tem desfazer. O `<rollback>` do passo que falhou não
-  roda (ele não aplicou), nem o de um passo com `on_error="continue"` que
-  falhou.
-- `<verify>` (opcional, sempre no fim) confere o resultado com as mudanças
-  já aplicadas. Se ele falhar, a transação volta.
-- Um `<rollback>` que falha não para os outros: todos são tentados, e a
-  execução fica `failed` com a lista do que não voltou.
-- `backup="true"` guarda a configuração em uso no histórico antes do
-  primeiro passo (veja [Backup e `pongate rollback`](#backup-e-pongate-rollback)).
-- Não pode haver `<transaction>` dentro de outra nem dentro de `<wait>`.
+- `<rollback>` comes right after the step he undoes; step without `<rollback>` has no
+  undo. The `<rollback>` of the failed step does not run (he did not apply it), nor does
+  the one of a step with `on_error="continue"` that failed.
+- `<verify>` (optional, always at the end) checks the result with the changes already
+  applied. If it fails, the transaction rolls back.
+- A `<rollback>` that fails not for others: everyone is tried, and the execution remains
+  `failed` with the list of what did not return.
+- `backup="true"` saves the configuration in use in the history before the first step
+  (see [Backup and `pongate rollback`](#backup-and-pongate-rollback)).
+- There cannot be `<transaction>` within another nor within `<wait>`.
 
-**NETCONF na candidate.** Num equipamento com `:candidate`, os
-`<netconf op="edit-config">` da transação (sem `target`) vão para a
-`candidate` e não precisam de `<rollback>`: o pongate trava `running` e
-`candidate`, aplica com `commit confirmed` antes do `<verify>` e só
-confirma no fim. Se algo falhar, ele descarta (`discard-changes`) ou
-cancela o commit (`cancel-commit`). Se o pongate cair no meio, o próprio
-equipamento volta sozinho quando o prazo vence.
+**NETCONF in the candidate.** On a device with `:candidate`, the transaction's `<netconf
+op="edit-config">` (without `target`) go to `candidate` and do not need `<rollback>`:
+pongate locks `running` and `candidate`, applies with `commit confirmed` before
+`<verify>` and only confirms at the end. If something fails, it discards
+(`discard-changes`) or uncommits (`cancel-commit`). If pongate falls in the middle, the
+device itself returns by itself when the deadline expires.
 
 ```xml
 <transaction confirm_timeout="120">
@@ -1340,22 +1291,21 @@ equipamento volta sozinho quando o prazo vence.
 </transaction>
 ```
 
-| Atributo | Padrão | Para quê |
+| Attribute | Standard | Purpose |
 | --- | --- | --- |
-| `backup` | `false` | `true` guarda a configuração em uso no histórico antes do primeiro passo |
-| `confirm_timeout` | 120 | Segundos que o equipamento NETCONF espera a confirmação antes de voltar sozinho (1 a 86400) |
+| `backup` | `false` | `true` saves the configuration in use in the history before the first step |
+| `confirm_timeout` | 120 | Seconds that the NETCONF device waits for confirmation before returning alone (1 to 86400) |
 
-Sem `:confirmed-commit`, o commit acontece antes do `<verify>` e, se ele
-falhar, valem os `<rollback>` escritos para os passos NETCONF. Dentro da
-transação, `op="commit"`, `discard-changes`, `cancel-commit`, `lock` e
-`unlock` são recusados (a transação cuida deles).
+Without `:confirmed-commit`, the commit happens before `<verify>` and, if it fails, the
+`<rollback>` written for the NETCONF steps are valid. Within the transaction,
+`op="commit"`, `discard-changes`, `cancel-commit`, `lock` and `unlock` are declined (the
+transaction takes care of them).
 
-## Drivers de fabricante
+## Vendor drivers
 
-O driver diz como conversar com a CLI de cada fabricante. Os embutidos são
-`generic` (qualquer prompt terminando em `>`, `#`, `$` ou `%`) e
-`cisco_ios` (IOS e IOS-XE). Um driver é um arquivo TOML; para adicionar um
-fabricante basta criar o arquivo e passar `--drivers-dir`:
+The driver tells you how to talk to each manufacturer's CLI. The built-ins are `generic`
+(any prompt ending in `>`, `#`, `$`, or `%`) and `cisco_ios` (IOS and IOS-XE). A driver
+is a TOML file; to add a manufacturer just create the file and pass `--drivers-dir`:
 
 ```toml
 name = "cisco_ios"
@@ -1366,11 +1316,11 @@ pager = '-+\s*More\s*-+'
 disable_paging = ["terminal length 0", "terminal width 511"]
 config_enter = ["configure terminal"]
 config_exit = ["end"]
-# Só em equipamentos com commit: descarta tudo se um comando ou o commit
-# falhar (ex.: ["abort"] no DmOS). Vazio: usa config_exit.
+# Only on devices with commit: discards everything if a command or the commit
+# fails (e.g. ["abort"] on DmOS). Empty: uses config_exit.
 config_abort = []
 errors = ['^\s*% ?(?:Invalid input|Incomplete command|Ambiguous command)']
-# Comando do backup da configuração (--backup, <transaction backup="true">)
+# Configuration backup command (--backup, <transaction backup="true">)
 backup_command = "show running-config"
 
 [enable]
@@ -1378,57 +1328,52 @@ command = "enable"
 password_prompt = '(?i)password:\s*$'
 ```
 
-O grupo `host` do prompt evita falso positivo: depois do primeiro prompt
-só valem linhas com o mesmo hostname (uma troca de hostname é aceita quando
-o equipamento para de mandar dados).
+The `host` group of the prompt avoids false positives: after the first prompt, only
+lines with the same hostname are valid (a hostname change is accepted when the device
+stops sending data).
 
 ## Adapters
 
-Adapters acrescentam tags de script (um protocolo novo, a API de outro
-sistema, um tratamento de texto) e drivers de fabricante sem recompilar o
-pongate. Cada adapter é um componente WebAssembly (`.wasm`) com um
-manifesto `pongate-adapter.toml`, e roda isolado no
-[wasmtime](https://wasmtime.dev):
+Adapters use a `pongate-adapter.toml` manifest to add script tags and vendor
+drivers. Device kinds (OLT, switch, router) come from inventory, not adapters.
 
-- memória própria a cada execução, com limite (64 MiB) e prazo por
-  chamada (o `timeout` do bloco, 30 s por padrão), mesmo em laço infinito;
-- sem disco, variáveis de ambiente ou sockets; HTTP só para os destinos de
-  `permissions.net`, sem redirecionamento;
-- segredos só os de `permissions.secrets`, lidos do cofre na hora (e
-  mascarados no histórico como `***`);
-- banco de dados só pela função `sql` do pongate e só para os bancos de
-  `permissions.db`;
-- pânico ou erro do adapter vira erro do bloco, nunca derruba o `pongated`.
+- **WASM:** WebAssembly components run in [wasmtime](https://wasmtime.dev), with
+  64 MiB per instance and a deadline per call (the block's `timeout`, 30 s by
+  default). They have no direct filesystem, environment or socket access. The
+  host handles HTTP without redirects and limits HTTP, vault and SQL access to
+  the allowed destinations and credentials. A trap becomes a block error.
+- **Native:** An executable runs as a separate process under the account that
+  runs `pongate` or `pongated`. It is **not sandboxed** and can access files or
+  networks available to that account. Manifest permissions do not restrict what
+  native code can do through the operating system. Install only executables you
+  trust, from a source you trust.
 
-O tipo do equipamento (OLT, switch...) continua vindo só do cadastro; o
-adapter traz tags e drivers.
-
-### Instalar e gerenciar
+### Install and manage
 
 ```bash
-# Mostra o que o adapter pede (tags, drivers, rede, segredos) e confirma
+# Shows what the adapter asks for (tags, drivers, network, secrets) and confirms
 pongate adapter install ./meu-adapter
 
-# Em scripts e pipelines (sem terminal), a confirmação é explícita
+# In scripts and pipelines (without terminal), confirmation is explicit
 pongate adapter install ./meu-adapter --yes
 
-# Instalados, com versão e situação; detalhes e configuração de um
+# Installed, with version and status; details and configuration of a
 pongate adapter list
 pongate adapter show texto
 
-# Configuração (CHAVE= volta ao padrão do manifesto)
+# Configuration (KEY= returns to manifest default)
 pongate adapter config texto prefixo='# '
 pongate adapter config texto
 
-# O segredo liberado vem da credencial de mesmo nome no cofre
+# The released secret comes from the credential of the same name in the vault
 PONGATE_PASSWORD='token-da-api' pongate credential add texto_token -u api
 
-# Liberar mais (banco, destino HTTP, credencial do cofre) depois de
-# instalar, e tirar de novo; o que o manifesto pede continua valendo
+# Release more (bank, HTTP destination, vault credential) after
+# install, and remove again; what the manifesto asks for continues to apply
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 pongate adapter deny mysql --db 10.0.0.5:3306
 
-# Desligar sem remover, ligar de novo, remover
+# Turn off without removing, turn on again, remove
 pongate adapter disable texto
 pongate adapter enable texto
 pongate adapter remove texto --yes
@@ -1447,37 +1392,55 @@ Remove-Item Env:PONGATE_PASSWORD
 pongate adapter remove texto --yes
 ```
 
-Instalar de novo por cima atualiza o adapter e mantém a configuração, o
-que foi liberado com `allow` e o ligado/desligado. Os adapters ficam em `adapters` na pasta de dados do
-usuário (`--adapters-dir` ou `PONGATE_ADAPTERS_DIR` para outra pasta, a
-mesma para a CLI e o `pongated`). O `pongated` carrega os adapters ligados
-ao subir (reinicie depois de instalar ou mudar um) e lista os carregados
-em `GET /api/v1/adapters`.
+Reinstalling updates the adapter without discarding its configuration, additional
+permissions or enabled state. The default adapter directory is `adapters` in the
+user data directory. Use `--adapters-dir` or `PONGATE_ADAPTERS_DIR` to point the
+CLI and daemon to the same directory. Restart `pongated` after installing or
+changing an adapter. `GET /api/v1/adapters` lists loaded adapters.
 
-### Usar no script
+### Install a trusted native adapter
+
+Set `native = "worker"` under `[adapter]` in `pongate-adapter.toml`. Use the
+executable's filename, not a path. Package the executable beside the manifest and
+build it for the host OS and architecture. On Windows, use the `.exe` filename
+in the manifest. On Unix, the file must be executable.
+
+```bash
+pongate adapter install ./my-native-adapter --trust-native --yes
+```
+
+```powershell
+pongate adapter install .\my-native-adapter --trust-native --yes
+```
+
+`--yes` skips confirmation, but does not grant native trust. Pass `--trust-native`
+with every native installation or update. The host starts the worker on demand,
+reuses it across calls and exchanges length-prefixed JSON over stdin and stdout.
+See the [wire format](PLAN.md#813-native-adapters-in-v018).
+
+### Use in scripts
 
 ```xml
-<!-- Tag curta, ou adapter:tag se dois adapters tiverem a mesma -->
+<!-- Short tag, or adapter:tag if two adapters have the same -->
 <texto as="up">show version</texto>
 <texto:texto op="count" as="c">uma linha
 outra linha</texto>
 
-<!-- raw é o texto; structured, o JSON que o adapter devolver -->
+<!-- raw is the text; structured, the JSON that the adapter returns -->
 <log>{{ up.raw }} / {{ c.structured.lines }} linhas</log>
 ```
 
-O adapter recebe o corpo (já com os templates aplicados), os atributos e
-as variáveis do script em JSON. Os atributos comuns (`as`, `timeout`,
-`on_error`) valem como em qualquer bloco. Os drivers do adapter aparecem
-em `pongate drivers` e servem de `platform` no cadastro.
+The adapter receives the body (with the templates already applied), the attributes and
+variables of the script in JSON. Common attributes (`as`, `timeout`, `on_error`) are
+valid as in any block. The adapter drivers appear in `pongate drivers` and serve as
+`platform` in the registration.
 
-### Catálogo: adapters oficiais
+### Catalog: official adapters
 
-Alguns adapters vêm junto com o pongate e são instalados pelo nome, sem
-baixar nada:
+Some adapters come with pongate and are installed by name, without downloading anything:
 
 ```bash
-pongate adapter available          # nome, versão, se já está instalado
+pongate adapter available          # name, version, if it is already installed
 pongate adapter install datacom
 ```
 
@@ -1486,16 +1449,16 @@ pongate adapter available --json | ConvertFrom-Json | Format-Table name, version
 pongate adapter install datacom
 ```
 
-| Adapter | O que traz |
+| Adapter | What brings |
 | --- | --- |
-| [`datacom`](adapters/datacom) | Driver `datacom_dmos` (CLI com commit) e a tag `<datacom>`, que lê as saídas do DmOS (ONUs, alarmes, RSSI, tabelas) em JSON |
-| [`mysql`](adapters/mysql) | Tag `<mysql>`: consultas e gravações em MySQL/MariaDB a partir do script, com parâmetros, limite de linhas e senha mascarada |
+| [`datacom`](adapters/datacom) | `datacom_dmos` driver (CLI with commit) and the `<datacom>` tag, which reads DmOS outputs (ONUs, alarms, RSSI, tables) in JSON |
+| [`mysql`](adapters/mysql) | Tag `<mysql>`: queries and writes in MySQL/MariaDB from the script, with parameters, row limit and masked password |
 
-### Adapter Datacom (DmOS)
+### Datacom adapter (DmOS)
 
-Para OLTs e switches Datacom com DmOS (DM4610, DM4615, DM4170...). Os
-comandos vão pelo `<ssh>`/`<telnet>` com o driver `datacom_dmos`, ou pelo
-`<netconf>`; a tag `<datacom>` transforma a saída em JSON.
+For OLTs and Datacom switches with DmOS (DM4610, DM4615, DM4170...). The commands go
+through `<ssh>`/`<telnet>` with the `datacom_dmos` driver, or through `<netconf>`; the
+`<datacom>` tag transforms the output into JSON.
 
 ```bash
 pongate adapter install datacom
@@ -1513,24 +1476,23 @@ pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos `
 pongate run adapters\datacom\examples\onus.pg --device olt-centro --var porta=1/1/1
 ```
 
-O driver entra em configuração com `config`, grava com `commit` e sai com
-`end`. Se um comando ou o `commit` for recusado (`syntax error`,
-`Error:`, `Aborted:`), ele manda `abort`: nada fica pela metade, e numa
-`<transaction>` os `<rollback>` desfazem os passos anteriores. A
-paginação sai com `paginate false`, e `--backup` guarda o
-`show running-config`.
+The driver enters configuration with `config`, writes with `commit` and exits with
+`end`. If a command or the `commit` is refused (`syntax error`, `Error:`, `Aborted:`),
+it sends `abort`: nothing is left half done, and in a `<transaction>` the `<rollback>`
+undo the previous steps. The pagination comes out with `paginate false`, and `--backup`
+stores `show running-config`.
 
-| `op` de `<datacom>` | Lê | `structured` |
+| `op` from `<datacom>` | Read | `structured` |
 | --- | --- | --- |
-| `onus` | `show interface gpon <porta> onu` | `total`, `up`, `down`, `onus` e `down_onus` (id, serial, estado, motivo da queda, potências, nome) |
-| `onu` | `show interface gpon <porta> onu <id>` | os campos `chave : valor` (sem o `Password` da ONU) |
-| `rssi` | `show interface gpon <porta> onu <id> rssi` | `rssi_dbm` (RX na OLT) |
+| `onus` | `show interface gpon <porta> onu` | `total`, `up`, `down`, `onus` and `down_onus` (id, serial, state, reason for the drop, powers, name) |
+| `onu` | `show interface gpon <porta> onu <id>` | the `chave : valor` fields (without the ONU's `Password`) |
+| `rssi` | `show interface gpon <porta> onu <id> rssi` | `rssi_dbm` (RX on OLT) |
 | `alarms` | `show alarm` | `total`, `critical` e `alarms` |
-| `table` | qualquer tabela com linha de traços (`show platform`, `show firmware`...) | lista de linhas, com as colunas em `snake_case` |
-| `kv` | qualquer saída `chave : valor` | objeto |
+| `table` | any table with dash lines (`show platform`, `show firmware`...) | list of rows, with columns in `snake_case` |
+| `kv` | any output `chave : valor` | object |
 
-O texto vem de `from="variavel"` (a saída de um bloco anterior) ou do
-corpo da tag. `N/A` vira nulo e números viram número.
+The text comes from `from="variavel"` (the output of a previous block) or from the tag
+body. `N/A` becomes null and numbers become numbers.
 
 ```xml
 <ssh as="tabela">show interface gpon {{ porta }} onu</ssh>
@@ -1538,43 +1500,44 @@ corpo da tag. `N/A` vira nulo e números viram número.
 <log>{{ pon.structured.down }} ONU(s) fora em {{ porta }}</log>
 ```
 
-Receitas prontas em [`adapters/datacom/examples`](adapters/datacom/examples):
+Ready-made recipes in [`adapters/datacom/examples`](adapters/datacom/examples):
 
-| Receita | O que faz |
+| Example | What it does |
 | --- | --- |
-| `onus.pg` | ONUs de uma porta: total, quantas estão fora e quem |
-| `onu.pg` | Detalhe de uma ONU (modelo, distância, firmware, sinal) e o RX na OLT |
-| `saude.pg` | Firmware ativo, placas e alarmes ativos |
-| `descricao.pg` | Muda a descrição de uma interface com commit, rollback e `--backup` |
-| `netconf.pg` | Configuração completa por NETCONF, em JSON |
+| `onus.pg` | ONUs on one port: total, count down and which ones |
+| `onu.pg` | Detail of an ONU (model, distance, firmware, signal) and the RX in the OLT |
+| `saude.pg` | Active firmware, active boards and alarms |
+| `descricao.pg` | Change the description of an interface with commit, rollback and `--backup` |
+| `netconf.pg` | Complete configuration via NETCONF, in JSON |
 
-> **O que foi validado:** os nomes dos comandos (`paginate false`,
-> `show interface gpon ... onu`, `show alarm`, `show platform`,
-> `show firmware`, `... rssi`) seguem a CLI do DmOS 12.6 de uma DM4610
-> real. Os testes rodam contra um DmOS falso (`pongate-testkit`), cujas
-> tabelas imitam o formato do DmOS mas não são cópia de um equipamento.
-> Antes de usar em produção, confira num equipamento: o formato exato das
-> tabelas da sua versão (a leitura usa a linha de traços, então colunas a
-> mais ou a menos não quebram), as mensagens de erro do commit e os
-> caminhos YANG se for filtrar o NETCONF.
+> **What has been validated:** the command names (`paginate false`, `show interface gpon
+> ... onu`, `show alarm`, `show platform`, `show firmware`, `... rssi`) follow the DmOS
+> 12.6 CLI of a real DM4610. The tests run against a fake DmOS (`pongate-testkit`),
+> whose tables imitate the DmOS format but are not copies of device. Before using in
+> production, check on a device: the exact format of the tables in your version (reading
+> uses the dash line, so more or less columns do not break), the commit error messages
+> and the YANG paths if you are going to filter NETCONF.
 
-### Adapter MySQL
+### MySQL adapter
 
-Consulta e grava em MySQL ou MariaDB a partir do script: guardar o
-resultado de uma coleta, ler a lista de clientes de um sistema, marcar o
-que já foi feito. O corpo da tag é o comando SQL.
+Use `<mysql>` to query or write to MySQL or MariaDB from a script. The tag body
+contains the SQL statement. The commands below install the sandboxed WASM adapter
+from the catalog. If you need the optional trusted executable, see the
+[native MySQL adapter](adapters/mysql-native/README.md) for Bash and PowerShell
+build and install instructions. Both use the name `mysql`, so installing one
+replaces the other.
 
-Depois de instalar, nenhum banco está liberado. O admin libera cada banco
-(`host:porta`) e, se for usar o cofre, a credencial:
+On a fresh installation, no database destinations are allowed. Grant the database
+destination (`host:port`) and, if using the vault, the credential:
 
 ```bash
 pongate adapter install mysql
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
-# Usuário e senha do banco ficam no cofre (o jeito mais seguro)
+# Bank username and password are kept in the vault (the safest way)
 PONGATE_PASSWORD='S3nha-do-banco' pongate credential add banco-noc -u coleta
 
-# Opcional: URL e credencial padrão, para não repetir em toda tag
+# Optional: Default URL and credentials, so as not to be repeated in every tag
 pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=banco-noc
 ```
 
@@ -1590,7 +1553,7 @@ pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=ban
 ```
 
 ```xml
-<!-- Coleta no equipamento e grava no banco -->
+<!-- Collects on device and records on the bank -->
 <ssh as="ver">show version</ssh>
 <mysql url="mysql://10.0.0.5:3306/inventario" credential="banco-noc"
        p1="{{ device.name }}" p2="{{ ver.raw }}" as="gravou">
@@ -1598,7 +1561,7 @@ pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=ban
 </mysql>
 <log>{{ gravou.structured.affected }} linha(s), id {{ gravou.structured.last_insert_id }}</log>
 
-<!-- Consulta: cada linha vira um objeto -->
+<!-- Query: each line becomes an object -->
 <mysql p1="{{ device.name }}" as="clientes">
   SELECT nome, vlan FROM clientes WHERE olt = ? ORDER BY vlan
 </mysql>
@@ -1607,59 +1570,57 @@ pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=ban
 </for>
 ```
 
-Além do cofre, a senha pode ir no próprio script, na URL ou no atributo
-`password`. Ela é usada para conectar e sai como `***` no terminal, no
-`--json`, no histórico (inclusive no texto do script) e nos erros:
+In addition to the vault, the password can be in the script itself, in the URL or in the
+`password` attribute. It is used to connect and comes out as `***` in the terminal,
+`--json`, in the history (including in the script text) and in errors:
 
 ```xml
 <mysql url="mysql://coleta:S3nha-do-banco@10.0.0.5:3306/inventario">SELECT COUNT(*) AS n FROM clientes</mysql>
 <mysql url="mysql://10.0.0.5/inventario" user="coleta" password="S3nha-do-banco">SELECT 1</mysql>
 ```
 
-O cofre continua sendo o melhor lugar: a senha não fica no arquivo do
-script, no Git nem em backups, e trocar a senha não exige mexer nos
-scripts.
+The vault is still the best place: the password is not in the script file, in Git or in
+backups, and changing the password does not require touching the scripts.
 
-| Atributo | O que faz |
+| Attribute | What it does |
 | --- | --- |
-| `url` | `mysql://[usuario[:senha]@]host[:porta]/base` (`mariadb://` também vale; porta 3306 se faltar). Sem ela, vale `pongate adapter config mysql url=...` |
-| `credential` | Credencial do cofre (usuário e senha), liberada com `allow --secret`. Vence `user`/`password` e a senha da URL |
-| `user`, `password` | Usuário e senha escritos no script |
-| `p1`, `p2`... | Valores dos `?` do comando, em ordem e sem buraco. Número vira número (`007` continua texto), vazio vira `NULL` |
-| `params` | Os mesmos valores numa lista JSON: `params='["olt-1", 3]'` |
-| `op` | `query` (devolve linhas) ou `exec` (devolve linhas afetadas). Sem ele, `SELECT`, `SHOW`, `WITH`, `DESCRIBE` e `EXPLAIN` são `query` |
-| `limit` | Máximo de linhas da consulta (padrão 1000, até 100000; o padrão muda com `config mysql limit=...`) |
-| `timeout` | Prazo da chamada ao banco: `500ms`, `10s`, `2m` (padrão 30 s) |
+| `url` | `mysql://[usuario[:senha]@]host[:porta]/base` (`mariadb://` is also valid; port 3306 is missing). Without it, it's worth `pongate adapter config mysql url=...` |
+| `credential` | Vault credential (username and password), granted with `allow --secret`. Overrides `user`/`password` and credentials in the URL |
+| `user`, `password` | Username and password written in the script |
+| `p1`, `p2`... | Values of the command's `?`, in order and without holes. Number becomes number (`007` remains text), empty becomes `NULL` |
+| `params` | The same values in a JSON list: `params='["olt-1", 3]'` |
+| `op` | `query` (returns rows) or `exec` (returns affected rows). Without it, `SELECT`, `SHOW`, `WITH`, `DESCRIBE` and `EXPLAIN` are `query` |
+| `limit` | Maximum query rows (default 1000, up to 100000; override the default with `config mysql limit=...`) |
+| `timeout` | Database call deadline: `500ms`, `10s`, `2m` (default 30 s) |
 
-| Resultado | `raw` | `structured` |
+| Result | `raw` | `structured` |
 | --- | --- | --- |
-| Consulta | tabela em texto (`a \| b`) | `columns`, `rows` (lista de objetos), `count`, `first` (a primeira linha) e `truncated` (passou do `limit`) |
-| Gravação | `N linha(s) afetada(s)` | `affected` e `last_insert_id` |
+| Consultation | table in text (`a \| b`) | `columns`, `rows` (list of objects), `count`, `first` (the first line) and `truncated` (past `limit`) |
+| Recording | `N linha(s) afetada(s)` | `affected` e `last_insert_id` |
 
-> **Nunca cole variáveis dentro do SQL.** Use `?` com `p1`, `p2`...: o
-> valor vai separado do comando e o banco não confunde dado com SQL.
-> `WHERE olt = '{{ device.name }}'` deixa um nome como `x' OR '1'='1`
-> virar parte do comando; `WHERE olt = ?` com `p1="{{ device.name }}"`
-> não deixa.
+> **Never paste variables into SQL.** Use `?` with `p1`, `p2`...: the value is separate
+> from the command and the database does not confuse data with SQL. `WHERE olt = '{{
+> device.name }}'` lets a name like `x' OR '1'='1` become part of the command; `WHERE
+> olt = ?` with `p1="{{ device.name }}"` won't let it.
 
-O adapter não abre conexões sozinho (o WASM não tem sockets): ele pede ao
-pongate pela função `sql`, que confere o banco na lista liberada, conecta
-(TLS quando o servidor oferece) e mantém a conexão aberta até o fim da
-rodada no equipamento. Datas voltam como `2026-12-21 10:00:00`, `DECIMAL`
-como texto (sem perder casas), `JSON` como objeto e binário como texto.
-Os testes rodam contra um MySQL 8.4 de verdade no CI. Receita pronta em
-[`adapters/mysql/examples/coleta.pg`](adapters/mysql/examples/coleta.pg)
-(grava uma linha por equipamento e mostra as últimas).
+The WASM adapter calls the host's `sql` function, which checks the destination
+against the allowlist and reuses a connection for the device run. The native
+adapter instead opens its own connection and enforces the destination allowlist
+in the worker. Dates are returned as `2026-12-21 10:00:00`, `DECIMAL` as text to
+preserve precision, `JSON` as objects and binary values as text. The WASM tests
+run against MySQL 8.4 in CI. See
+[`adapters/mysql/examples/coleta.pg`](adapters/mysql/examples/coleta.pg) (records one
+line per device and shows the latest ones).
 
-### Escrever um adapter
+### Write an adapter
 
-A interface é o arquivo WIT
+For WASM adapters, the interface is the WIT file
 [`crates/pongate-adapter-host/wit/adapter.wit`](crates/pongate-adapter-host/wit/adapter.wit)
-(`pongate:adapter@0.1.0`): o adapter exporta `execute(request)` e pode
-chamar `log`, `config`, `secret`, `http` e `sql` (MySQL/MariaDB, só para
-os bancos de `permissions.db`) do pongate. Qualquer linguagem
-que gere componente WASM serve; em Rust, com `wit-bindgen`. O exemplo
-completo está em [`adapters/examples/texto`](adapters/examples/texto):
+(`pongate:adapter@0.1.0`): the adapter exports `execute(request)` and can call `log`,
+`config`, `secret`, `http` and `sql` (MySQL/MariaDB, only for `permissions.db`
+databases) from pongate. Any language that generates a WASM component will do; in Rust,
+with `wit-bindgen`. The complete example is in
+[`adapters/examples/texto`](adapters/examples/texto):
 
 ```toml
 # pongate-adapter.toml
@@ -1667,7 +1628,7 @@ completo está em [`adapters/examples/texto`](adapters/examples/texto):
 name = "texto"
 version = "0.1.0"
 description = "Exemplo: tratamento de texto"
-pongate = ">=0.15"          # versões do pongate aceitas (semver)
+pongate = ">=0.15"          # pongate versions supported (semver)
 wasm = "adapter.wasm"
 
 [provides]
@@ -1675,12 +1636,12 @@ tags = ["texto", "eco"]
 drivers = ["texto_cli"]     # drivers/texto_cli.toml
 
 [permissions]
-net = ["127.0.0.1:*"]       # host:porta; *.dominio.com:443 também vale
+net = ["127.0.0.1:*"]       # host:port; *.dominio.com:443 is also valid
 secrets = ["texto_token"]
-# db = ["10.0.0.5:3306"]    # bancos para a função sql (host:porta)
+# db = ["10.0.0.5:3306"] # banks for sql function (host:port)
 
 [config.prefixo]
-type = "string"             # string, integer ou boolean
+type = "string"             # string, integer or boolean
 default = ">> "
 description = "Texto posto antes de cada linha no op=prefix"
 ```
@@ -1701,58 +1662,63 @@ Copy-Item target\wasm32-wasip2\release\pongate_adapter_texto.wasm adapter.wasm
 pongate adapter install . --yes
 ```
 
-Nomes de tag dos blocos embutidos (`ssh`, `netconf`, `transaction`...) são
-recusados no manifesto, e a mesma tag em dois adapters ligados é erro na
-carga até um ser desligado (ou use sempre `<adapter:tag>`).
+Tag names of built-in blocks (`ssh`, `netconf`, `transaction`...) are rejected in the
+manifest, and the same tag on two enabled adapters is an error when loaded until one
+is disabled (or always use `<adapter:tag>`).
 
-## Arquitetura
+## Architecture
 
-Workspace com um crate por responsabilidade. Hoje existem:
+Workspace with a crate for responsibility. Today there are:
 
-| Crate | O que faz |
+| Crate | What it does |
 | --- | --- |
-| [`pongate-core`](crates/pongate-core) | Tipos de domínio (`Device`, `Credential`, `Output`), `Secret` que nunca aparece em logs, erros e a trait `Transport` |
-| [`pongate-script`](crates/pongate-script) | Parser e AST dos scripts `.pg`, com erros de linha e coluna |
-| [`pongate-template`](crates/pongate-template) | Interpolação `{{ var }}` com filtros |
-| [`pongate-drivers`](crates/pongate-drivers) | Drivers de fabricante em TOML e a `CliSession` (prompt, paginação, enable, config, erros) |
-| [`pongate-snmp`](crates/transports/pongate-snmp) | Transporte SNMP v1/v2c com BER próprio (`get`, `get-next`, `walk`, `bulk-walk`, `set`) |
-| [`pongate-ssh`](crates/transports/pongate-ssh) | Transporte SSH com PTY (senha, keyboard-interactive, chave, `known_hosts`) |
-| [`pongate-netconf`](crates/transports/pongate-netconf) | Transporte NETCONF sobre SSH (framing 1.0 e 1.1, operações do RFC 6241, XML para JSON) |
-| [`pongate-telnet`](crates/transports/pongate-telnet) | Transporte Telnet (negociação de opções, login `Username:`/`Password:`) usando a mesma `CliSession` do SSH |
-| [`pongate-engine`](crates/pongate-engine) | Executa o script num equipamento e guarda as saídas como variáveis |
-| [`pongate-store`](crates/pongate-store) | Trait `Store` (inventário e histórico) e os bancos SQLite, PostgreSQL, MySQL/MariaDB e MongoDB |
-| [`pongate-schedule`](crates/pongate-schedule) | Agendamentos: script + seletor de equipamentos + cron, com paralelismo limitado |
-| [`pongate-runner`](crates/pongate-runner) | Executa rodadas (script em N equipamentos, no máximo X por vez, gravando no histórico) para a CLI, o agendador e a API |
-| [`pongate-auth`](crates/pongate-auth) | Chaves da API: escopos `read`/`run`/`admin`, expiração, último uso e só o hash no banco |
-| [`pongate-api`](crates/pongate-api) | API REST (axum) com OpenAPI 3.1 |
-| [`pongate-history`](crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
-| [`pongate-inventory`](crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
-| [`pongate-adapter-host`](crates/pongate-adapter-host) | Adapters: manifesto, pasta dos instalados e execução isolada no wasmtime (Component Model, interface WIT) |
-| [`pongate-testkit`](crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
-| [`pongate`](bins/pongate) | O pacote dos binários: a CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `adapter`, `drivers`, `databases`) e o daemon `pongated` (API REST + agendador no mesmo processo, em `src/bin/pongated.rs`) |
+| [`pongate-core`](crates/pongate-core) | Domain types (`Device`, `Credential`, `Output`), `Secret` that never appears in logs, errors and the `Transport` trait |
+| [`pongate-script`](crates/pongate-script) | Parser and AST of `.pg` scripts, with row and column errors |
+| [`pongate-template`](crates/pongate-template) | `{{ var }}` interpolation with filters |
+| [`pongate-drivers`](crates/pongate-drivers) | Manufacturer drivers in TOML and `CliSession` (prompt, paging, enable, config, errors) |
+| [`pongate-snmp`](crates/transports/pongate-snmp) | SNMP v1/v2c transport with own BER (`get`, `get-next`, `walk`, `bulk-walk`, `set`) |
+| [`pongate-ssh`](crates/transports/pongate-ssh) | SSH transport with PTY (password, keyboard-interactive, key, `known_hosts`) |
+| [`pongate-netconf`](crates/transports/pongate-netconf) | NETCONF transport over SSH (framing 1.0 and 1.1, RFC 6241 operations, XML to JSON) |
+| [`pongate-telnet`](crates/transports/pongate-telnet) | Telnet transport (option negotiation, `Username:`/`Password:` login) using the same `CliSession` as SSH |
+| [`pongate-engine`](crates/pongate-engine) | Run the script on a device and save the outputs as variables |
+| [`pongate-store`](crates/pongate-store) | Trait `Store` (inventory and history) and SQLite, PostgreSQL, MySQL/MariaDB and MongoDB databases |
+| [`pongate-schedule`](crates/pongate-schedule) | Scheduling: script + device selector + cron, with limited parallelism |
+| [`pongate-runner`](crates/pongate-runner) | Executes batches (script on N devices, maximum X at a time, recording in history) for the CLI, scheduler and API |
+| [`pongate-auth`](crates/pongate-auth) | API keys: `read`/`run`/`admin` scopes, expiration, last use and only the hash in the database |
+| [`pongate-api`](crates/pongate-api) | REST API (axum) with OpenAPI 3.1 |
+| [`pongate-history`](crates/pongate-history) | Execution history: each execution and each step recorded in the database, with filters and retention |
+| [`pongate-inventory`](crates/pongate-inventory) | Device, groups with inheritance, credential vault (AES-256-GCM) and YAML import/export |
+| [`pongate-adapter-host`](crates/pongate-adapter-host) | Adapter manifests and registry, sandboxed WASM execution (Component Model, WIT) and trusted native workers (framed stdio) |
+| [`pongate-testkit`](crates/pongate-testkit) | Fake Cisco IOS, SSH, Telnet and NETCONF servers and local SNMP agent for testing (unpublished) |
+| [`pongate`](bins/pongate) | Binaries package: CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `adapter`, `drivers`, `databases`) and the `pongated` daemon (REST API + scheduler in the same process, in `src/bin/pongated.rs`) |
 
-O desenho completo está no [PLAN.md](PLAN.md).
+The full architecture plan is in [PLAN.md](PLAN.md).
 
 ## Roadmap
 
-1. **Fundação**: workspace, core, parser de scripts, CI ✅
-2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
-3. **Inventário e cofre** de credenciais (SQLite, PostgreSQL, MySQL, MongoDB) ✅
-4. **Telnet** com a mesma CLI do SSH e uso cruzado entre protocolos (v0.5) ✅
-5. **NETCONF** sobre SSH com saída estruturada em JSON (v0.6) ✅
-6. **SNMP** v1/v2c com `get`, `walk` e `set` e credencial por protocolo (v0.7) ✅
-7. **Histórico de execuções** no banco e `pongate history` (v0.8) ✅
-8. **Motor de scripts à prova de falhas**: propriedade, fuzzing, modelo e cobertura no CI (v0.9) ✅
-9. **Tipos de dispositivo** (OLT, switch, roteador...) no cadastro, com tipos personalizados (v0.10) ✅
-10. **Agendamentos**: script + alvos ("todas as OLTs Huawei") + cron, com no máximo N equipamentos por vez (v0.11) ✅
-11. **Rollback**: `<transaction>`/`<rollback>`/`<verify>`, NETCONF na candidate com confirmed-commit, backup no histórico e `pongate rollback` (v0.14) ✅
-12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
-13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
-14. **Agents distribuídos** em vários servidores, com atualização automática
-15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅; catálogo e adapter Datacom (v0.16) ✅; adapter MySQL com a função `sql` do host (v0.17) ✅
-16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
+1. **Foundation**: workspace, core, script parser, CI ✅
+2. **SSH CLI** with `generic` and `cisco_ios` drivers; `pongate run` working ✅
+3. **Inventory and vault** of credentials (SQLite, PostgreSQL, MySQL, MongoDB) ✅
+4. **Telnet** with the same CLI as SSH and cross-protocol use (v0.5) ✅
+5. **NETCONF** over SSH with JSON structured output (v0.6) ✅
+6. **SNMP** v1/v2c with `get`, `walk` and `set` and credential per protocol (v0.7) ✅
+7. **Execution history** in the database and `pongate history` (v0.8) ✅
+8. **Fail-safe script engine**: property tests, fuzzing, model and coverage in CI (v0.9) ✅
+9. **Device types** (OLT, switch, router...) in registration, with custom types (v0.10)
+   ✅
+10. **Schedules**: script + targets ("all Huawei OLTs") + cron, with a maximum of N
+    devices at a time (v0.11) ✅
+11. **Rollback**: `<transaction>`/`<rollback>`/`<verify>`, NETCONF in candidate with
+    confirmed-commit, backup in history and `pongate rollback` (v0.14) ✅
+12. **`if`/`for`** in script, `<inventory>` and more drivers (Huawei, Juniper, MikroTik)
+13. **REST API and daemon** `pongated`, with scoped keys and OpenAPI (v0.12) ✅
+14. **Agents distributed** across multiple servers, with automatic updating
+15. **WASM Adapters**: tags and drivers in isolated components, with permissions in the
+    manifest and `pongate adapter` (v0.15) ✅; Datacom catalog and adapter (v0.16) ✅;
+    MySQL adapter with host function `sql` (v0.17) ✅; opt-in native workers (v0.18) ✅
+16. **Parsing** with TextFSM, regex and JSON; `<rhai>`
 
-## Build e testes
+## Build and testing
 
 ```bash
 cargo build --workspace
@@ -1761,8 +1727,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Os testes de banco rodam sempre no SQLite. Para rodar a mesma bateria nos
-outros bancos, suba os serviços e passe as URLs:
+Tests always run on SQLite. To run the same suite on the other databases, start the
+services and provide their URLs:
 
 ```bash
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=pongate -e POSTGRES_DB=pongate postgres:16-alpine
@@ -1775,44 +1741,41 @@ PONGATE_TEST_MONGODB=mongodb://127.0.0.1/pongate_test \
   cargo test -p pongate-store -p pongate-inventory --all-features
 ```
 
-Requer Rust 1.95+ (conferido no CI). O CI roda em Linux, macOS e Windows,
-além da checagem de MSRV, do `cargo audit` e de um job com PostgreSQL,
-MySQL e MongoDB reais. Os testes de SSH sobem um
-servidor SSH local que se comporta como um Cisco IOS (login, enable,
-`--More--`, modo de configuração, VLANs e erros), então nenhum teste
-precisa de equipamento real.
+Requires Rust 1.95+ (checked on CI). The CI runs on Linux, macOS and Windows, in
+addition to checking MSRV, `cargo audit` and a job with real PostgreSQL, MySQL and
+MongoDB. SSH tests run on a local SSH server that behaves like a Cisco IOS (login,
+enable, `--More--`, configuration mode, VLANs and errors), so no tests need real device.
 
-### Publicar no crates.io
+### Publish to crates.io
 
-Cada crate do workspace é publicado separado, e o pacote `pongate` (com os
-binários `pongate` e `pongated`) depende de todos. O workflow **Publicar no
-crates.io** (Actions > Run workflow, no `main`) faz isso em ordem de
-dependência com `cargo publish --workspace`. Por padrão ele só ensaia
-(`--dry-run`: empacota e compila cada crate sem enviar); desmarcando "Só
-ensaio", publica usando o secret `CARGO_REGISTRY_TOKEN`. Para ensaiar na
-sua máquina:
+Each workspace crate is published separately, and the `pongate` package (with the
+`pongate` and `pongated` binaries) depends on them all. The **Publish to crates.io**
+workflow (Actions > Run workflow, in `main`) does this in order of dependency with
+`cargo publish --workspace`. By default it only rehearses (`--dry-run`: packages and
+compiles each crate without shipping); unchecking "Rehearsal only", publish using the
+secret `CARGO_REGISTRY_TOKEN`. To test on your machine:
 
 ```bash
 cargo publish --workspace --dry-run
 ```
 
-A versão das dependências internas fica no `Cargo.toml` da raiz
-(`pongate-core = { version = "0.17.0", path = ... }`) e sobe junto com a
-versão do workspace; o workflow confere isso antes de publicar. Uma versão
-publicada não pode ser trocada, só retirada (`cargo yank`).
+The version of internal dependencies is at the root's `Cargo.toml` (`pongate-core = {
+version = "0.17.0", path = ... }`) and goes up along with the workspace version; the
+workflow checks this before publishing. A published version cannot be exchanged, only
+removed (`cargo yank`).
 
-### Como o motor de scripts é testado
+### How the scripting engine is tested
 
-| Camada | O que é testado |
+| Layer | What is tested |
 | --- | --- |
-| Parser | Testes de propriedade com milhares de scripts gerados: um AST aleatório escrito como texto (indentação, CRLF, comentários, Unicode, `<`/`>`/`|` nos comandos) volta igual; qualquer texto dá script ou erro com linha e coluna válidas, nunca pânico. Mais os casos de borda um a um (BOM, aninhamento de 1 milhão de níveis, 200 mil blocos) |
-| Templates | Qualquer valor entra sem escape nem reinterpretação; laços gigantes e saídas enormes param com erro |
-| Engine | Transporte simulado (`MockProtocol` no `pongate-testkit`) que confere o contrato de cada sessão: variáveis entre SSH, NETCONF e SNMP, `on_error`, `retry(N)`, queda e reconexão, `<wait>` aninhado, erros de template, sessões sempre fechadas, 31 execuções simultâneas. Um teste por modelo compara o engine com um modelo independente em centenas de scripts aleatórios |
-| Terminal | Saída picotada em pedaços de 1 a 64 bytes (UTF-8 cortado no meio), paginação de vários fabricantes, cores e títulos ANSI, prompt mudando, conexão caindo no meio do comando |
-| Fuzzing | [`fuzz/`](fuzz) com `cargo-fuzz` para o parser e os templates |
+| parser | Property tests with thousands of generated scripts: a random AST written as text (indentation, CRLF, comments, Unicode, `<`/`>`/`|` in commands) comes back the same; any text gives script or error with valid line and column, never panic. Plus edge cases one by one (BOM, 1M level nesting, 200K blocks) |
+| Templates | Any value enters without escaping or reinterpretation; Giant loops and huge exits stop with error |
+| engine | Simulated transport (`MockProtocol` in `pongate-testkit`) that checks the contract of each session: variables between SSH, NETCONF and SNMP, `on_error`, `retry(N)`, drop and reconnection, nested `<wait>`, template errors, sessions always closed, 31 simultaneous executions. A per-model test compares the engine to an independent model across hundreds of random scripts |
+| Terminal | Output chopped into 1 to 64 byte chunks (UTF-8 cut in half), multi-vendor paging, ANSI colors and titles, prompt changing, connection dropping mid-command |
+| Fuzzing | [`fuzz/`](fuzz) with `cargo-fuzz` for the parser and templates |
 
 ```bash
-# Propriedades com mais casos (o CI usa 10 mil)
+# Properties with most cases (CI uses 10 thousand)
 PROPTEST_CASES=10000 cargo test --release -p pongate-script --test properties
 
 # Cobertura (o CI publica o resumo e exige no mínimo 78% das linhas)
@@ -1829,6 +1792,6 @@ $env:PROPTEST_CASES = "10000"; cargo test --release -p pongate-script --test pro
 cargo llvm-cov --workspace --summary-only
 ```
 
-## Licença
+## License
 
 [Apache 2.0](LICENSE).

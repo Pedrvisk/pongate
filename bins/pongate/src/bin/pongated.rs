@@ -16,48 +16,47 @@ use pongate_inventory::{Inventory, MasterKey, Vault};
 use pongate_runner::{BatchReport, DeviceLocks, DeviceResult, Observer, Services, config};
 use pongate_schedule::Schedules;
 
-/// Daemon do pongate: API REST + agendador.
+/// Pongate daemon: REST API and scheduler.
 #[derive(Parser)]
 #[command(name = "pongated", version, about)]
 struct Args {
-    /// Endereço e porta da API. Use 0.0.0.0:8080 para aceitar de outras
-    /// máquinas (de preferência atrás de um proxy com TLS)
+    /// API address and port. Use 0.0.0.0:8080 to accept remote connections,
+    /// preferably behind a proxy with TLS
     #[arg(long, env = "PONGATE_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
 
-    /// Banco: caminho SQLite ou URL `sqlite://`, `postgres://`, `mysql://`,
-    /// `mongodb://`. Padrão: o mesmo da CLI
+    /// Database: SQLite file path or a `sqlite://`, `postgres://`, `mysql://`,
+    /// or `mongodb://` URL. Same default as the CLI
     #[arg(long, env = "PONGATE_DB", hide_env_values = true)]
     db: Option<String>,
 
-    /// Arquivo da chave mestra (PONGATE_MASTER_KEY tem prioridade)
-    #[arg(long, env = "PONGATE_MASTER_KEY_FILE", value_name = "ARQUIVO")]
+    /// Master key file (PONGATE_MASTER_KEY takes precedence)
+    #[arg(long, env = "PONGATE_MASTER_KEY_FILE", value_name = "FILE")]
     master_key_file: Option<PathBuf>,
 
-    /// Pasta dos scripts .pg que a API lista, grava e usa nos agendamentos
+    /// Directory for .pg scripts managed by the API and used by the scheduler
     #[arg(long, env = "PONGATE_SCRIPTS_DIR", value_name = "DIR")]
     scripts_dir: Option<PathBuf>,
 
-    /// Diretório com drivers próprios em TOML
+    /// Directory containing custom TOML drivers
     #[arg(long, value_name = "DIR")]
     drivers_dir: Option<PathBuf>,
 
-    /// Pasta dos adapters instalados (os ligados são carregados ao subir).
-    /// Padrão: a mesma da CLI
+    /// Installed adapter directory (enabled adapters load at startup).
+    /// Same default as the CLI
     #[arg(long, env = "PONGATE_ADAPTERS_DIR", value_name = "DIR")]
     adapters_dir: Option<PathBuf>,
 
-    /// known_hosts usado nas conexões SSH/NETCONF das rodadas. Padrão: o
-    /// ~/.ssh/known_hosts do usuário do serviço
-    #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "ARQUIVO")]
+    /// known_hosts file for SSH and NETCONF connections. Defaults to
+    /// ~/.ssh/known_hosts for the service user
+    #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "FILE")]
     known_hosts: Option<PathBuf>,
 
-    /// Só a API, sem disparar agendamentos (para quando outro processo
-    /// roda o agendador)
+    /// Serve only the API, for deployments with a separate scheduler process
     #[arg(long)]
     no_scheduler: bool,
 
-    /// Mais detalhes no log (-v, -vv)
+    /// Increase log verbosity (-v, -vv)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
 }
@@ -68,20 +67,20 @@ struct LogObserver;
 impl Observer for LogObserver {
     fn batch_started(&self, batch: &str, name: &str, devices: usize, max_parallel: u32) {
         tracing::info!(
-            "rodada {batch} de {name}: {devices} equipamento(s), até {max_parallel} por vez"
+            "Batch {batch} for {name}: {devices} device(s), up to {max_parallel} at a time"
         );
     }
 
     fn device_finished(&self, result: &DeviceResult) {
         match &result.error {
-            None => tracing::info!("[{}] ok em {} ms", result.device, result.duration_ms),
-            Some(error) => tracing::warn!("[{}] falhou: {error}", result.device),
+            None => tracing::info!("[{}] ok in {} ms", result.device, result.duration_ms),
+            Some(error) => tracing::warn!("[{}] failed: {error}", result.device),
         }
     }
 
     fn batch_finished(&self, report: &BatchReport) {
         tracing::info!(
-            "rodada {} de {}: {} ok, {} falha(s) de {}",
+            "Batch {} for {}: {} succeeded, {} failed, {} total",
             report.batch,
             report.name,
             report.ok,
@@ -106,26 +105,26 @@ fn master_key(args: &Args) -> anyhow::Result<MasterKey> {
     let path = match &args.master_key_file {
         Some(path) => path.clone(),
         None => config::default_key_path()
-            .context("não achei a pasta de configuração; informe --master-key-file")?,
+            .context("configuration directory not found. Set --master-key-file")?,
     };
     if !path.exists() {
         bail!(
-            "chave mestra não encontrada em {} (crie com `pongate vault init` ou defina PONGATE_MASTER_KEY)",
+            "master key not found at {} (run `pongate vault init` or set PONGATE_MASTER_KEY)",
             path.display()
         );
     }
-    MasterKey::load(&path)
-        .with_context(|| format!("não consegui ler a chave mestra {}", path.display()))
+    MasterKey::load(&path).with_context(|| format!("could not read master key {}", path.display()))
 }
 
 async fn serve(args: Args) -> anyhow::Result<()> {
     let url = match &args.db {
         Some(db) => db.clone(),
-        None => config::default_db_url()
-            .context("não achei a pasta de dados; informe --db ou PONGATE_DB")?,
+        None => {
+            config::default_db_url().context("data directory not found. Set --db or PONGATE_DB")?
+        }
     };
     let redacted = pongate_store::redact_url(&url);
-    let open_error = || format!("não consegui abrir o banco {redacted}");
+    let open_error = || format!("could not open database {redacted}");
     // Uma conexão (um pool) para inventário, histórico, agendamentos e
     // chaves.
     let store = pongate_store::connect_shared(&url)
@@ -136,7 +135,7 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     inventory
         .verify_key(&vault)
         .await
-        .context("a chave mestra não confere com o cofre deste banco")?;
+        .context("master key does not match the vault in this database")?;
     let history = History::new(Box::new(store.clone()));
     // Execuções da API desta máquina que ficaram abertas (o processo caiu
     // ou foi morto) são fechadas como interrompidas.
@@ -150,31 +149,28 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         .await
     {
         Ok(0) => {}
-        Ok(n) => tracing::warn!("{n} execução(ões) da API interrompida(s) na última parada"),
-        Err(err) => tracing::warn!("não consegui conferir execuções abertas: {err}"),
+        Ok(n) => tracing::warn!("Marked {n} API run(s) from the previous process as interrupted"),
+        Err(err) => tracing::warn!("could not check unfinished runs: {err}"),
     }
     let schedules = Schedules::new(Box::new(store.clone()));
     let keys = ApiKeys::new(Box::new(store));
     let scripts_dir = match args.scripts_dir {
         Some(dir) => dir,
-        None => config::default_scripts_dir()
-            .context("não achei a pasta de dados; informe --scripts-dir")?,
+        None => {
+            config::default_scripts_dir().context("data directory not found. Set --scripts-dir")?
+        }
     };
     std::fs::create_dir_all(&scripts_dir)
-        .with_context(|| format!("não consegui criar {}", scripts_dir.display()))?;
+        .with_context(|| format!("could not create {}", scripts_dir.display()))?;
     let adapters_dir = match &args.adapters_dir {
         Some(dir) => dir.clone(),
         None => config::default_adapters_dir()
-            .context("não achei a pasta de dados; informe --adapters-dir")?,
+            .context("data directory not found. Set --adapters-dir")?,
     };
-    let adapters = pongate_runner::load_adapters(&adapters_dir).with_context(|| {
-        format!(
-            "não consegui carregar os adapters de {}",
-            adapters_dir.display()
-        )
-    })?;
+    let adapters = pongate_runner::load_adapters(&adapters_dir)
+        .with_context(|| format!("could not load adapters from {}", adapters_dir.display()))?;
     for (name, version) in adapters.names() {
-        tracing::info!("adapter {name} {version} carregado");
+        tracing::info!("loaded adapter {name} {version}");
     }
     let services = Arc::new(Services {
         inventory,
@@ -191,21 +187,21 @@ async fn serve(args: Args) -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
-        .with_context(|| format!("não consegui escutar em {}", args.listen))?;
-    let address = listener.local_addr().context("endereço local")?;
+        .with_context(|| format!("could not listen on {}", args.listen))?;
+    let address = listener.local_addr().context("local address")?;
     // Linha fixa: scripts e testes leem a porta daqui.
-    println!("pongated escutando em http://{address}/api/v1");
-    tracing::info!("banco {redacted}; scripts em {}", scripts_dir.display());
+    println!("pongated listening on http://{address}/api/v1");
+    tracing::info!("database {redacted}, scripts in {}", scripts_dir.display());
 
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let wait_stop = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
         let _ = rx.wait_for(|stop| *stop).await;
     };
     let scheduler = if args.no_scheduler {
-        tracing::info!("agendador desligado (--no-scheduler)");
+        tracing::info!("scheduler disabled (--no-scheduler)");
         None
     } else {
-        tracing::info!("agendador ligado");
+        tracing::info!("scheduler enabled");
         Some(tokio::spawn(pongate_runner::scheduler(
             services,
             Arc::new(LogObserver),
@@ -217,17 +213,17 @@ async fn serve(args: Args) -> anyhow::Result<()> {
     let server = axum::serve(listener, app).with_graceful_shutdown(wait_stop(stop_rx));
     let signal = async move {
         stop_signal().await;
-        eprintln!("parando: esperando as rodadas em andamento");
+        eprintln!("stopping: waiting for active batches to finish");
         let _ = stop_tx.send(true);
     };
     tokio::spawn(signal);
-    server.await.context("servidor HTTP")?;
+    server.await.context("HTTP server")?;
     // Rodadas disparadas pela API (com ou sem `wait`) vão até o fim.
     state.wait_runs().await;
     if let Some(task) = scheduler {
-        task.await.context("agendador")??;
+        task.await.context("scheduler")??;
     }
-    eprintln!("parado");
+    eprintln!("stopped");
     Ok(())
 }
 
@@ -245,7 +241,7 @@ async fn stop_signal() {
                 }
             }
             Err(err) => {
-                tracing::warn!("não consegui ouvir o SIGTERM: {err}");
+                tracing::warn!("could not listen for SIGTERM: {err}");
                 let _ = tokio::signal::ctrl_c().await;
             }
         }
@@ -274,14 +270,14 @@ fn main() -> ExitCode {
     {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("erro: não consegui iniciar o runtime: {err}");
+            eprintln!("error: could not start the runtime: {err}");
             return ExitCode::FAILURE;
         }
     };
     match runtime.block_on(serve(args)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("erro: {err:#}");
+            eprintln!("error: {err:#}");
             ExitCode::FAILURE
         }
     }

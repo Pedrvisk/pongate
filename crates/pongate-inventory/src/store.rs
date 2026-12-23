@@ -20,10 +20,10 @@ const KEY_CHECK: &str = "key_check";
 const KEY_CHECK_AAD: &[u8] = b"pongate:meta:key_check";
 const KEY_CHECK_TEXT: &[u8] = b"pongate";
 
-const DEVICE: &str = "equipamento";
-const GROUP: &str = "grupo";
-const CREDENTIAL: &str = "credencial";
-const KIND: &str = "tipo de dispositivo";
+const DEVICE: &str = "device";
+const GROUP: &str = "group";
+const CREDENTIAL: &str = "credential";
+const KIND: &str = "device kind";
 
 /// Inventário de equipamentos, grupos e credenciais sobre qualquer
 /// [`Store`].
@@ -193,7 +193,7 @@ impl Inventory {
         check_name(&device.name)?;
         if device.host.trim().is_empty() {
             return Err(InventoryError::Corrupt(format!(
-                "o equipamento `{}` está sem host",
+                "device `{}` has no host",
                 device.name
             )));
         }
@@ -201,7 +201,7 @@ impl Inventory {
         for group in &device.groups {
             if !seen.insert(group) {
                 return Err(InventoryError::Corrupt(format!(
-                    "o grupo `{group}` aparece duas vezes em `{}`",
+                    "group `{group}` appears twice in `{}`",
                     device.name
                 )));
             }
@@ -229,7 +229,7 @@ impl Inventory {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == ':');
             if !valid {
                 return Err(InventoryError::Corrupt(format!(
-                    "protocolo `{protocol}` inválido (use o nome da tag, ex.: snmp)"
+                    "invalid protocol `{protocol}` (use the tag name, e.g. snmp)"
                 )));
             }
             self.check_credential_ref(Some(credential)).await?;
@@ -323,7 +323,7 @@ impl Inventory {
             return Err(InventoryError::InUse {
                 kind: GROUP,
                 name: name.to_owned(),
-                by: format!("{} equipamento(s): {}", members.len(), members.join(", ")),
+                by: format!("{} device(s): {}", members.len(), members.join(", ")),
             });
         }
         self.remove(Collection::Groups, GROUP, name).await
@@ -389,7 +389,7 @@ impl Inventory {
         }
         if kind.label.trim().is_empty() {
             return Err(InventoryError::Corrupt(format!(
-                "o tipo `{}` está sem nome para mostrar (label)",
+                "kind `{}` has no display name (label)",
                 kind.name
             )));
         }
@@ -437,7 +437,7 @@ impl Inventory {
             .await?
             .into_iter()
             .filter(|e| e.device.kind.as_deref() == Some(name))
-            .map(|e| format!("equipamento {}", e.device.name))
+            .map(|e| format!("device {}", e.device.name))
             .collect();
         users.extend(
             self.groups()
@@ -591,7 +591,7 @@ impl Inventory {
             .await?
             .into_iter()
             .filter(|e| e.uses_credential(name))
-            .map(|e| format!("equipamento {}", e.device.name))
+            .map(|e| format!("device {}", e.device.name))
             .collect();
         users.extend(
             self.groups()
@@ -718,7 +718,7 @@ impl Inventory {
             self.check_custom_kind(kind)?;
             if !file_kinds.insert(kind.name.clone()) {
                 return Err(InventoryError::Corrupt(format!(
-                    "o tipo `{}` aparece duas vezes no arquivo",
+                    "kind `{}` appears twice in the file",
                     kind.name
                 )));
             }
@@ -728,7 +728,7 @@ impl Inventory {
             self.check_group_with(group, &file_kinds).await?;
             if !file_groups.insert(group.name.clone()) {
                 return Err(InventoryError::Corrupt(format!(
-                    "o grupo `{}` aparece duas vezes no arquivo",
+                    "group `{}` appears twice in the file",
                     group.name
                 )));
             }
@@ -739,7 +739,7 @@ impl Inventory {
                 .await?;
             if !file_devices.insert(entry.device.name.clone()) {
                 return Err(InventoryError::Corrupt(format!(
-                    "o equipamento `{}` aparece duas vezes no arquivo",
+                    "device `{}` appears twice in the file",
                     entry.device.name
                 )));
             }

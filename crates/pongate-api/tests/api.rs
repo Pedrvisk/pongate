@@ -128,7 +128,7 @@ async fn auth_and_scopes() {
     assert_eq!(body["openapi"], "3.1.0");
     let (status, body) = api.call(Method::GET, "/api/v1/devices", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(body["error"].as_str().unwrap().contains("chave"));
+    assert!(body["error"].as_str().unwrap().contains("API key"));
     let (status, _) = api
         .call(
             Method::GET,
@@ -291,7 +291,10 @@ async fn inventory_crud_and_secrets_never_leave() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     let device = api.get("/api/v1/devices/bng-1").await;
-    assert_eq!(device["device"]["kind"], "bng", "herda do grupo: {device}");
+    assert_eq!(
+        device["device"]["kind"], "bng",
+        "inherited from the group: {device}"
+    );
     assert_eq!(device["credential"], "noc");
     assert_eq!(
         device["protocol_credentials"]["snmp"]["credential"],
@@ -338,7 +341,7 @@ async fn inventory_crud_and_secrets_never_leave() {
     let (status, body) = api
         .call(Method::DELETE, "/api/v1/kinds/bng", Some(&api.admin), None)
         .await;
-    assert_eq!(status, StatusCode::CONFLICT, "em uso: {body}");
+    assert_eq!(status, StatusCode::CONFLICT, "in use: {body}");
 
     let group = api.get("/api/v1/groups/pops").await;
     assert_eq!(group["members"], json!(["bng-1"]));
@@ -357,7 +360,10 @@ async fn inventory_crud_and_secrets_never_leave() {
         everything.push_str(&api.get(path).await.to_string());
     }
     for secret in ["s3nh4", "en4ble", "c0mmunity", "outr4"] {
-        assert!(!everything.contains(secret), "vazou {secret}: {everything}");
+        assert!(
+            !everything.contains(secret),
+            "leaked {secret}: {everything}"
+        );
     }
     assert!(everything.contains("snmp_community"));
 
@@ -550,7 +556,7 @@ async fn runs_record_the_key_in_history() {
     let id = item["id"].as_str().unwrap();
     let full = api.get(&format!("/api/v1/history/{id}")).await;
     assert_eq!(full["id"], id);
-    assert!(full.to_string().contains("api"), "variável no log: {full}");
+    assert!(full.to_string().contains("api"), "variable in log: {full}");
     assert!(!full.to_string().contains("enable123"));
     assert_eq!(api.get("/api/v1/history?device=sw-1").await["total"], 0);
     let (status, _) = api
@@ -717,7 +723,10 @@ async fn schedules() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.get("next_run").is_none());
-    assert_eq!(body["last_run"]["ok"], 3, "PUT mantém o resumo: {body}");
+    assert_eq!(
+        body["last_run"]["ok"], 3,
+        "PUT preserves the summary: {body}"
+    );
     let (status, _) = api
         .call(
             Method::DELETE,
@@ -758,8 +767,8 @@ async fn openapi_matches_router() {
             assert_ne!(status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
             let unknown = reply["error"]
                 .as_str()
-                .is_some_and(|e| e.contains("rota não existe"));
-            assert!(!unknown, "{method} {path} não está no router");
+                .is_some_and(|e| e.contains("route not found"));
+            assert!(!unknown, "{method} {path} is missing from the router");
             assert!(
                 status != StatusCode::INTERNAL_SERVER_ERROR,
                 "{method} {path}: {reply}"

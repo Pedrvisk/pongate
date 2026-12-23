@@ -1,17 +1,7 @@
-//! Adapters do pongate: componentes WebAssembly que acrescentam tags de
-//! script e drivers de fabricante sem recompilar o pongate.
-//!
-//! - [`Registry`]: a pasta dos adapters instalados (instalar, listar,
-//!   ligar/desligar, configurar, remover).
-//! - [`Adapters`]: os adapters ligados já compilados no wasmtime, prontos
-//!   para registrar as tags no engine ([`Adapters::transports`]).
-//!
-//! Cada adapter roda isolado: memória própria por execução, limite de
-//! memória, prazo por chamada e nada de rede, disco, ambiente ou segredos
-//! além do que o manifesto pede e a instalação libera. A interface é a do
-//! arquivo `wit/adapter.wit` (`pongate:adapter@0.1.0`).
+//! WebAssembly and trusted native adapters for Pongate.
 
 mod manifest;
+mod native;
 mod registry;
 mod runtime;
 mod sql;
@@ -27,35 +17,33 @@ pub use manifest::{
 pub use registry::{Installed, Registry, State};
 pub use runtime::AdapterTransport;
 
-use runtime::{Loaded, Runtime};
+use runtime::{Backend, Loaded, Runtime};
 
-/// Versão da interface WIT que este pongate fala.
 pub const WIT_VERSION: &str = "0.1.0";
 
-/// Erros de instalação, carga e configuração de adapters.
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterError {
-    #[error("manifesto do adapter: {0}")]
+    #[error("adapter manifest: {0}")]
     Manifest(String),
 
-    #[error("adapter {0} não está instalado")]
+    #[error("adapter {0} is not installed")]
     NotFound(String),
 
-    #[error("o adapter {name} pede pongate {wants}, e este é o {have}")]
+    #[error("adapter {name} requires Pongate {wants}, found {have}")]
     Incompatible {
         name: String,
         wants: String,
         have: String,
     },
 
-    #[error("componente do adapter {name} inválido: {message}")]
+    #[error("invalid component for adapter {name}: {message}")]
     Wasm { name: String, message: String },
 
-    #[error("configuração: {0}")]
+    #[error("configuration: {0}")]
     Config(String),
 
     #[error(
-        "tag <{tag}> está em dois adapters: {first} e {second} (use <{first}:{tag}> ou desligue um)"
+        "tag <{tag}> is provided by two adapters: {first} and {second} (use <{first}:{tag}> or disable one)"
     )]
     TagConflict {
         tag: String,
@@ -74,12 +62,9 @@ pub enum AdapterError {
     },
 }
 
-/// Limites de cada instância de adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// Memória máxima de cada instância.
     pub memory_bytes: usize,
-    /// Prazo padrão de cada chamada (o `timeout` do bloco vence).
     pub call_timeout: Duration,
 }
 
@@ -92,7 +77,6 @@ impl Default for Limits {
     }
 }
 
-/// Uma tag pronta para o engine: nome no script e a fábrica de sessões.
 pub struct TagTransport {
     pub tag: String,
     pub adapter: String,
@@ -100,30 +84,25 @@ pub struct TagTransport {
 }
 
 impl TagTransport {
-    /// Fábrica no formato de `Engine::register_transport`.
     pub fn factory(&self) -> Arc<dyn Fn() -> Box<dyn pongate_core::Transport> + Send + Sync> {
         Arc::clone(&self.factory)
     }
 }
 
-/// Um adapter carregado, como a API mostra.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LoadedSummary {
     pub name: String,
     pub version: String,
     pub tags: Vec<String>,
-    /// Destinos de rede liberados.
     pub net: Vec<String>,
-    /// Nomes dos segredos liberados (nunca os valores).
     pub secrets: Vec<String>,
-    /// Bancos liberados para a função `sql`.
     pub db: Vec<String>,
 }
 
-/// Adapters ligados, compilados e prontos para usar.
 #[derive(Clone)]
 pub struct Adapters {
     runtime: Option<Arc<Runtime>>,
+    limits: Limits,
     loaded: Vec<Arc<Loaded>>,
     drivers: Vec<PathBuf>,
 }
@@ -149,26 +128,25 @@ impl Default for Adapters {
     }
 }
 
-/// Compila um adapter instalado (ligado ou não) e confere a interface,
-/// sem rodar nada. Serve para avisar na instalação.
 pub fn verify(installed: &Installed, limits: Limits) -> Result<(), AdapterError> {
-    let runtime = Runtime::new(limits)?;
-    Loaded::compile(&runtime, installed).map(|_| ())
+    let runtime = installed
+        .native_path()
+        .is_none()
+        .then(|| Runtime::new(limits))
+        .transpose()?;
+    Loaded::compile(runtime.as_ref(), installed).map(|_| ())
 }
 
 impl Adapters {
-    /// Nenhum adapter.
     pub fn none() -> Self {
         Self {
             runtime: None,
+            limits: Limits::default(),
             loaded: Vec::new(),
             drivers: Vec::new(),
         }
     }
 
-    /// Compila os adapters ligados da pasta. Adapter incompatível com esta
-    /// versão do pongate ou com configuração obrigatória faltando é erro,
-    /// assim como duas tags iguais em adapters diferentes.
     pub fn load(
         registry: &Registry,
         pongate_version: &str,
@@ -182,7 +160,11 @@ impl Adapters {
         if enabled.is_empty() {
             return Ok(Self::none());
         }
-        let runtime = Arc::new(Runtime::new(limits)?);
+        let runtime = enabled
+            .iter()
+            .any(|a| a.native_path().is_none())
+            .then(|| Runtime::new(limits).map(Arc::new))
+            .transpose()?;
         let mut loaded = Vec::new();
         let mut drivers = Vec::new();
         let mut owners: Vec<(String, String)> = Vec::new();
@@ -198,7 +180,7 @@ impl Adapters {
             let missing = installed.missing_config();
             if !missing.is_empty() {
                 return Err(AdapterError::Config(format!(
-                    "o adapter {name} precisa de {} (pongate adapter config {name} {}=...)",
+                    "adapter {name} requires {} (pongate adapter config {name} {}=...)",
                     missing.join(", "),
                     missing[0]
                 )));
@@ -214,10 +196,11 @@ impl Adapters {
                 owners.push((tag.clone(), name.clone()));
             }
             drivers.extend(installed.driver_files());
-            loaded.push(Arc::new(Loaded::compile(&runtime, installed)?));
+            loaded.push(Arc::new(Loaded::compile(runtime.as_deref(), installed)?));
         }
         Ok(Self {
-            runtime: Some(runtime),
+            runtime,
+            limits,
             loaded,
             drivers,
         })
@@ -227,7 +210,6 @@ impl Adapters {
         self.loaded.is_empty()
     }
 
-    /// Resumo dos adapters carregados (sem configuração nem segredos).
     pub fn summary(&self) -> Vec<LoadedSummary> {
         self.loaded
             .iter()
@@ -242,7 +224,6 @@ impl Adapters {
             .collect()
     }
 
-    /// Nome e versão dos adapters carregados.
     pub fn names(&self) -> Vec<(String, String)> {
         self.loaded
             .iter()
@@ -250,12 +231,10 @@ impl Adapters {
             .collect()
     }
 
-    /// Arquivos TOML dos drivers trazidos pelos adapters.
     pub fn driver_files(&self) -> &[PathBuf] {
         &self.drivers
     }
 
-    /// Segredos liberados que cada adapter pode pedir: (adapter, nome).
     pub fn wanted_secrets(&self) -> Vec<(String, String)> {
         self.loaded
             .iter()
@@ -268,13 +247,10 @@ impl Adapters {
             .collect()
     }
 
-    /// Entrega o valor de um segredo liberado ao adapter.
     pub fn set_secret(&self, adapter: &str, name: &str, value: String) {
         self.set_credential(adapter, name, None, value);
     }
 
-    /// Entrega usuário e senha de um segredo liberado (a função `sql` usa
-    /// os dois; o adapter só vê a senha, por `secret()`).
     pub fn set_credential(
         &self,
         adapter: &str,
@@ -287,34 +263,44 @@ impl Adapters {
         }
     }
 
-    /// Valores dos segredos entregues, para mascarar no histórico.
     pub fn secret_values(&self) -> Vec<String> {
         self.loaded.iter().flat_map(|a| a.secret_values()).collect()
     }
 
-    /// Uma entrada por tag: a curta (`zabbix`) e a qualificada
-    /// (`adapter:zabbix`).
     pub fn transports(&self) -> Vec<TagTransport> {
-        let Some(runtime) = &self.runtime else {
-            return Vec::new();
-        };
         let mut out = Vec::new();
         for adapter in &self.loaded {
             for tag in &adapter.tags {
+                let loaded = Arc::clone(adapter);
+                let tag_name = tag.clone();
+                let limits = self.limits;
+                let factory: Arc<dyn Fn() -> Box<dyn pongate_core::Transport> + Send + Sync> =
+                    match &adapter.backend {
+                        Backend::Wasm(_) => {
+                            let Some(runtime) = self.runtime.as_ref().map(Arc::clone) else {
+                                continue;
+                            };
+                            Arc::new(move || {
+                                Box::new(AdapterTransport::new(
+                                    Arc::clone(&runtime),
+                                    Arc::clone(&loaded),
+                                    tag_name.clone(),
+                                ))
+                            })
+                        }
+                        Backend::Native(_) => Arc::new(move || {
+                            Box::new(native::NativeTransport::new(
+                                Arc::clone(&loaded),
+                                tag_name.clone(),
+                                limits,
+                            ))
+                        }),
+                    };
                 for name in [tag.clone(), format!("{}:{tag}", adapter.name)] {
-                    let runtime = Arc::clone(runtime);
-                    let loaded = Arc::clone(adapter);
-                    let tag = tag.clone();
                     out.push(TagTransport {
                         tag: name,
                         adapter: adapter.name.clone(),
-                        factory: Arc::new(move || {
-                            Box::new(AdapterTransport::new(
-                                Arc::clone(&runtime),
-                                Arc::clone(&loaded),
-                                tag.clone(),
-                            ))
-                        }),
+                        factory: Arc::clone(&factory),
                     });
                 }
             }

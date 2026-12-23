@@ -1,6 +1,6 @@
 [package]
 name = "pongate-testkit"
-description = "Equipamentos e servidores falsos para os testes do pongate (não publicado)"
+description = "Mock devices and servers for pongate tests (unpublished)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

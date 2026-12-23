@@ -243,7 +243,7 @@ async fn block_timeout_attribute() {
     assert!(matches!(err, Error::Timeout(_)), "{err}");
     assert!(
         !ssh.is_connected(),
-        "sessão em estado desconhecido é descartada"
+        "session in an unknown state is discarded"
     );
 }
 
@@ -260,7 +260,7 @@ async fn unknown_platform() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("plataforma desconhecida"), "{err}");
+    assert!(err.to_string().contains("unknown platform"), "{err}");
 }
 
 #[tokio::test]
@@ -305,7 +305,7 @@ async fn known_hosts_accept_new_then_strict() {
         .connect(&target(&server, "cisco_ios"), &creds)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("host desconhecido"), "{err}");
+    assert!(err.to_string().contains("unknown host"), "{err}");
 
     // accept-new grava a chave...
     let mut ssh = transport(HostKeyPolicy::AcceptNew {
@@ -341,6 +341,6 @@ async fn known_hosts_accept_new_then_strict() {
         .connect(&target(&other, "cisco_ios"), &creds)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("MUDOU"), "{err}");
+    assert!(err.to_string().contains("CHANGED"), "{err}");
     let _ = std::fs::remove_file(&path);
 }

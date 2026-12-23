@@ -181,7 +181,7 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
                 "0 3 * * *",
             ],
         );
-        assert!(err.contains("diga em quais equipamentos"), "{err}");
+        assert!(err.contains("specify target devices"), "{err}");
         let (_, err) = fails(
             d,
             &[
@@ -196,7 +196,7 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
                 "oltt",
             ],
         );
-        assert!(err.contains("não existe"), "{err}");
+        assert!(err.contains("does not exist"), "{err}");
         let (_, err) = fails(
             d,
             &[
@@ -226,7 +226,7 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
                 "olt",
             ],
         );
-        assert!(err.contains("não achei o script"), "{err}");
+        assert!(err.contains("script not found"), "{err}");
 
         // Só as OLTs com tag huawei, 2 por vez.
         let out = ok(
@@ -253,7 +253,7 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
                 "janela=madrugada",
             ],
         );
-        assert!(out.contains("4 equipamento(s)"), "{out}");
+        assert!(out.contains("4 device(s)"), "{out}");
         let dry = ok(d, &["schedule", "run-now", "coleta-huawei", "--dry-run"]);
         assert!(
             dry.contains("olt-1") && dry.contains("olt-4") && !dry.contains("olt-5"),
@@ -330,20 +330,20 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
         assert_eq!(report["ok"], 4);
         assert_eq!(report["failed"], 2);
         assert!(
-            stderr.contains("[olt-5] falhou: plataforma desconhecida"),
+            stderr.contains("[olt-5] failed: unknown platform"),
             "{stderr}"
         );
         assert!(!stdout.contains("cisco\"") && !stderr.contains("enable123"));
 
         // Ligar, desligar, remover.
         ok(d, &["schedule", "disable", "coleta-huawei"]);
-        assert!(ok(d, &["schedule", "list"]).contains("desligado"));
+        assert!(ok(d, &["schedule", "list"]).contains("disabled"));
         ok(d, &["schedule", "enable", "coleta-huawei"]);
         ok(d, &["schedule", "remove", "coleta-huawei"]);
         assert!(
             fails(d, &["schedule", "show", "coleta-huawei"])
                 .1
-                .contains("não existe")
+                .contains("does not exist")
         );
     })
     .await

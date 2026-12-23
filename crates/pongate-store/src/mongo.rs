@@ -152,12 +152,12 @@ fn from_document(collection: Collection, document: Document) -> Result<Record> {
     };
     let name = match document.get("_id") {
         Some(Bson::String(name)) => name.clone(),
-        _ => return Err(corrupt("?", "`_id` não é texto")),
+        _ => return Err(corrupt("?", "`_id` is not a string")),
     };
     let data = document
         .get("data")
         .cloned()
-        .ok_or_else(|| corrupt(&name, "sem o campo `data`"))?
+        .ok_or_else(|| corrupt(&name, "missing `data` field"))?
         .into_relaxed_extjson();
     Ok(Record { name, data })
 }

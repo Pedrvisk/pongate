@@ -1,6 +1,6 @@
 [package]
 name = "pongate-auth"
-description = "Chaves da API do pongate: criação, escopos, expiração e verificação (só o hash fica no banco)"
+description = "pongate API key creation, scopes, expiration, and verification (only the hash is stored)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -92,16 +92,8 @@ async fn exercise(url: &str) {
     assert_eq!(resolved.credential.name, "noc");
     assert_eq!(resolved.credential_source, "group:core");
     assert_eq!(resolved.device.vars["site"], json!("sp"));
-    assert_eq!(
-        resolved.device.vars["vlan"],
-        json!(20),
-        "último grupo vence"
-    );
-    assert_eq!(
-        resolved.device.vars["env"],
-        json!("prod"),
-        "equipamento vence"
-    );
+    assert_eq!(resolved.device.vars["vlan"], json!(20), "last group wins");
+    assert_eq!(resolved.device.vars["env"], json!("prod"), "device wins");
 
     let resolved = inv.resolve(&vault, "sw02").await.unwrap();
     assert_eq!(resolved.credential.name, "local");
@@ -119,7 +111,7 @@ async fn exercise(url: &str) {
     // Referências conferidas.
     assert!(matches!(
         inv.add_device(&device("sw04", &["fantasma"])).await,
-        Err(InventoryError::NotFound { kind: "grupo", .. })
+        Err(InventoryError::NotFound { kind: "group", .. })
     ));
     let mut bad = device("sw04", &[]);
     bad.credential = Some("fantasma".to_owned());

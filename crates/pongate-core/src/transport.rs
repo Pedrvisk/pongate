@@ -22,7 +22,7 @@ impl BlockRequest {
     pub fn timeout(&self, default: Duration) -> Result<Duration> {
         match self.attrs.get("timeout") {
             Some(v) => {
-                parse_duration(v).ok_or_else(|| Error::Other(format!("timeout=\"{v}\" inválido")))
+                parse_duration(v).ok_or_else(|| Error::Other(format!("invalid timeout=\"{v}\"")))
             }
             None => Ok(default),
         }
@@ -107,7 +107,7 @@ pub trait Transport: Send {
     /// [`backup`](Transport::backup).
     async fn restore(&mut self, _config: &str) -> Result<Output> {
         Err(Error::Other(format!(
-            "o transporte {} não sabe restaurar configuração",
+            "transport {} does not support restoring configurations",
             self.name()
         )))
     }

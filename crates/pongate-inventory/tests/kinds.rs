@@ -75,7 +75,7 @@ async fn custom_kind_lifecycle() {
         .unwrap();
     assert_eq!(
         inv.kind_users("olt_xgs").await.unwrap(),
-        vec!["equipamento olt1"]
+        vec!["device olt1"]
     );
     assert!(matches!(
         inv.remove_kind("olt_xgs").await,
@@ -129,10 +129,7 @@ async fn kind_is_inherited_from_group() {
 
     // Quem referencia direto: o grupo (olt1 herda por ele).
     assert_eq!(inv.kind_users("olt").await.unwrap(), vec!["grupo olts"]);
-    assert_eq!(
-        inv.kind_users("switch").await.unwrap(),
-        vec!["equipamento sw1"]
-    );
+    assert_eq!(inv.kind_users("switch").await.unwrap(), vec!["device sw1"]);
 
     // `{{ device.kind }}` existe mesmo sem tipo.
     let value = serde_json::to_value(&solto).unwrap();

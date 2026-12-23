@@ -1,6 +1,6 @@
 [package]
 name = "pongate-history"
-description = "Histórico de execuções do pongate: cada execução e cada passo gravados no banco"
+description = "pongate run history with database records for each run and step"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

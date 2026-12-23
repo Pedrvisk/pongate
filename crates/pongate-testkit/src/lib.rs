@@ -64,9 +64,9 @@ pub fn client_key() -> (String, russh::keys::PublicKey) {
     use russh::keys::{Algorithm, PrivateKey};
 
     let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519)
-        .unwrap_or_else(|e| panic!("não consegui gerar a chave: {e}"));
+        .unwrap_or_else(|e| panic!("failed to generate the key: {e}"));
     let pem = key
         .to_openssh(LineEnding::LF)
-        .unwrap_or_else(|e| panic!("não consegui serializar a chave: {e}"));
+        .unwrap_or_else(|e| panic!("failed to serialize the key: {e}"));
     (pem.to_string(), key.public_key().clone())
 }

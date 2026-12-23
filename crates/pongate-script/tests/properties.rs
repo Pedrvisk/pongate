@@ -75,14 +75,14 @@ fn check_error_position(source: &str) {
         let lines: Vec<&str> = source.split('\n').collect();
         assert!(
             err.line >= 1 && err.line <= lines.len(),
-            "linha {} fora do texto ({} linhas): {err}",
+            "line {} outside the source ({} lines): {err}",
             err.line,
             lines.len()
         );
         let width = lines[err.line - 1].chars().count() + 2; // +1 do BOM, +1 do fim
         assert!(
             err.column >= 1 && err.column <= width,
-            "coluna {} fora da linha {}: {err}",
+            "column {} outside line {}: {err}",
             err.column,
             err.line
         );
@@ -436,7 +436,7 @@ fn strip_lines(nodes: &mut [Node], source_lines: &[&str]) {
         let text = source_lines.get(line - 1).copied().unwrap_or_default();
         assert!(
             text.trim_start().starts_with(&format!("<{tag}")),
-            "linha {line} deveria abrir <{tag}>: {text:?}"
+            "line {line} should open <{tag}>: {text:?}"
         );
     };
     for node in nodes {

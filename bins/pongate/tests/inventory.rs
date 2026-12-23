@@ -58,7 +58,7 @@ async fn run_device_from_inventory() {
     let (stdout, db) = tokio::task::spawn_blocking(move || {
         let d = d.as_path();
         ok(d, &["vault", "init"], &[]);
-        assert!(fails(d, &["vault", "init"]).contains("não será sobrescrita"));
+        assert!(fails(d, &["vault", "init"]).contains("will not be overwritten"));
 
         ok(
             d,
@@ -140,12 +140,12 @@ async fn run_device_from_inventory() {
             )],
         );
         assert!(!wrong.status.success());
-        assert!(String::from_utf8_lossy(&wrong.stderr).contains("não confere"));
+        assert!(String::from_utf8_lossy(&wrong.stderr).contains("master key does not match"));
 
-        assert!(fails(d, &["group", "remove", "lab"]).contains("em uso"));
+        assert!(fails(d, &["group", "remove", "lab"]).contains("is in use"));
         assert!(
             fails(d, &["device", "add", "x", "--host", "h", "--group", "nada"])
-                .contains("não existe")
+                .contains("does not exist")
         );
 
         let yaml = ok(d, &["inventory", "export"], &[]);
@@ -162,7 +162,7 @@ async fn run_device_from_inventory() {
             list.contains(&id[..17]) && list.contains("cisco_vlan.pg"),
             "{list}"
         );
-        assert!(ok(d, &["history", "list", "--status", "failed"], &[]).contains("nenhuma"));
+        assert!(ok(d, &["history", "list", "--status", "failed"], &[]).contains("No runs found"));
         let show = ok(d, &["history", "show", &id[..17], "--json"], &[]);
         let run: serde_json::Value = serde_json::from_str(&show).unwrap();
         assert_eq!(run["id"], id.as_str());
@@ -185,7 +185,7 @@ async fn run_device_from_inventory() {
         );
         let text = ok(d, &["history", "show"], &[]);
         assert!(
-            text.contains("status     ok") && text.contains("passos"),
+            text.contains("status     ok") && text.contains("steps"),
             "{text}"
         );
         assert!(ok(d, &["history", "prune", "--older-than", "1d"], &[]).starts_with("0 "));
@@ -272,7 +272,7 @@ async fn snmp_credential_per_protocol() {
         let list = ok(d, &["credential", "list", "--json"], &[]);
         assert!(list.contains("snmp-rw"), "{list}");
         assert!(
-            fails(d, &["credential", "remove", "snmp-rw"]).contains("em uso"),
+            fails(d, &["credential", "remove", "snmp-rw"]).contains("is in use"),
             "credencial usada só por protocolo também conta"
         );
         assert!(
@@ -280,7 +280,7 @@ async fn snmp_credential_per_protocol() {
                 d,
                 &["device", "edit", "r1", "--credential-for", "snmp=nada"]
             )
-            .contains("não existe")
+            .contains("does not exist")
         );
 
         let out = pongate(
@@ -349,8 +349,8 @@ fn device_kinds_from_cli() {
         ],
         &[],
     );
-    assert!(fails(d, &["kind", "add", "OLT", "--label", "x"]).contains("nome de tipo inválido"));
-    assert!(fails(d, &["kind", "remove", "olt"]).contains("embutido"));
+    assert!(fails(d, &["kind", "add", "OLT", "--label", "x"]).contains("invalid kind name"));
+    assert!(fails(d, &["kind", "remove", "olt"]).contains("built-in"));
     ok(d, &["kind", "edit", "olt_xgs", "--label", "OLT 10G"], &[]);
 
     ok(d, &["group", "add", "olts", "--kind", "olt"], &[]);
@@ -376,7 +376,8 @@ fn device_kinds_from_cli() {
         &[],
     );
     assert!(
-        fails(d, &["device", "add", "x", "--host", "x", "--kind", "nope"]).contains("não existe")
+        fails(d, &["device", "add", "x", "--host", "x", "--kind", "nope"])
+            .contains("does not exist")
     );
 
     // Filtro pelo tipo efetivo (olt1 herda do grupo).
@@ -392,14 +393,14 @@ fn device_kinds_from_cli() {
     ))
     .unwrap();
     assert_eq!(json.as_array().unwrap().len(), 1);
-    assert!(fails(d, &["device", "list", "--kind", "nope"]).contains("não existe"));
+    assert!(fails(d, &["device", "list", "--kind", "nope"]).contains("does not exist"));
 
     let show = ok(d, &["kind", "show", "olt_xgs"], &[]);
     assert!(
-        show.contains("OLT 10G") && show.contains("equipamento olt2"),
+        show.contains("OLT 10G") && show.contains("device olt2"),
         "{show}"
     );
-    assert!(fails(d, &["kind", "remove", "olt_xgs"]).contains("em uso"));
+    assert!(fails(d, &["kind", "remove", "olt_xgs"]).contains("is in use"));
 
     // Tirar o tipo próprio e trocar.
     ok(d, &["device", "edit", "olt2", "--unset-kind"], &[]);
@@ -417,11 +418,11 @@ fn device_kinds_from_cli() {
     );
 }
 
-/// Id gravado no histórico, da linha `histórico: execução <id> (...)`.
+/// Id gravado no histórico, da linha `history: run <id> (...)`.
 fn history_id(stderr: &str) -> String {
     stderr
         .lines()
-        .find_map(|l| l.strip_prefix("histórico: execução "))
+        .find_map(|l| l.strip_prefix("history: run "))
         .and_then(|rest| rest.split_whitespace().next())
         .unwrap()
         .to_owned()
@@ -508,12 +509,12 @@ async fn transaction_backup_and_rollback() {
         let stdout = String::from_utf8_lossy(&failed.stdout);
         let stderr = String::from_utf8_lossy(&failed.stderr);
         assert!(
-            stdout.contains("<transaction> falhou, desfazendo"),
+            stdout.contains("<transaction> transaction failed, rolling back"),
             "{stdout}\n{stderr}"
         );
         assert!(stderr.contains("(rolled_back)"), "{stderr}");
         let listed = ok(d, &["history", "list", "--status", "rolled_back"], &[]);
-        assert!(listed.contains("desfeita"), "{listed}");
+        assert!(listed.contains("rolled back"), "{listed}");
 
         // Agora dá certo, com backup antes.
         let applied = run(&["desc=uplink-novo", "check=clock"]);
@@ -523,7 +524,7 @@ async fn transaction_backup_and_rollback() {
         let show = ok(d, &["history", "show", &id], &[]);
         assert!(show.contains("backup 1   via netconf"), "{show}");
         assert!(
-            show.contains("<transaction> transação confirmada"),
+            show.contains("<transaction> transaction committed"),
             "{show}"
         );
         let backup = ok(d, &["history", "backup", &id], &[]);
@@ -534,7 +535,7 @@ async fn transaction_backup_and_rollback() {
         args.extend(host_key);
         let diff = ok(d, &args, &[]);
         assert!(diff.contains("uplink-novo"), "{diff}");
-        assert!(diff.contains("linha(s) diferente(s)"), "{diff}");
+        assert!(diff.contains("differing line(s)"), "{diff}");
 
         // Sem terminal e sem --yes, não mexe em nada.
         let mut args = vec!["rollback", id.as_str()];
@@ -548,16 +549,10 @@ async fn transaction_backup_and_rollback() {
         let stdout = String::from_utf8_lossy(&restored.stdout);
         let stderr = String::from_utf8_lossy(&restored.stderr);
         assert!(restored.status.success(), "{stdout}\n{stderr}");
-        assert!(
-            stdout.contains("voltou à configuração do backup"),
-            "{stdout}"
-        );
+        assert!(stdout.contains("restored from the backup"), "{stdout}");
         let rollback_id = history_id(&stderr);
         let show = ok(d, &["history", "show", &rollback_id], &[]);
-        assert!(
-            show.contains(&format!("rollback   da execução {id}")),
-            "{show}"
-        );
+        assert!(show.contains(&format!("rollback   of run {id}")), "{show}");
 
         let mut args = vec!["run", read, "--device", "r1"];
         args.extend(host_key);
@@ -567,7 +562,7 @@ async fn transaction_backup_and_rollback() {
         // Já igual ao backup: nada a fazer.
         let mut args = vec!["rollback", id.as_str(), "--yes"];
         args.extend(host_key);
-        assert!(ok(d, &args, &[]).contains("nada a fazer"));
+        assert!(ok(d, &args, &[]).contains("No changes needed"));
     })
     .await
     .unwrap();

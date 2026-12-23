@@ -1,5 +1,5 @@
 # Driver genérico: qualquer CLI cujo prompt termine em >, #, $ ou %.
 # Não desliga paginação nem conhece modo enable/config.
 name = "generic"
-description = "CLI genérica (prompt terminando em >, #, $ ou %)"
+description = "Generic CLI (prompt ending in >, #, $, or %)"
 prompt = '^(?P<host>[^\s>#$%]{0,63}).*[>#$%]\s*$'

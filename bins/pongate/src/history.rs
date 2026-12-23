@@ -15,61 +15,61 @@ const PREVIEW_LINES: usize = 15;
 
 #[derive(Subcommand)]
 pub enum HistoryCommand {
-    /// Lista as execuções, da mais recente para a mais antiga
+    /// List runs from newest to oldest
     List {
-        /// Só deste equipamento
+        /// Filter by device
         #[arg(long)]
         device: Option<String>,
-        /// Só deste script (nome do arquivo, ex.: backup.pg)
+        /// Filter by script filename, e.g. backup.pg
         #[arg(long)]
         script: Option<String>,
-        /// Só com este status: running, ok, failed ou rolled_back
+        /// Filter by status: running, ok, failed, or rolled_back
         #[arg(long, value_parser = ["running", "ok", "failed", "rolled_back"])]
         status: Option<String>,
-        /// Só desta origem: manual, schedule ou api
+        /// Filter by source: manual, schedule, or api
         #[arg(long)]
         trigger: Option<Trigger>,
-        /// A partir de: duração para trás (30m, 24h, 7d, 2w) ou data UTC
+        /// Runs starting at or after a relative time (30m, 24h, 7d, 2w) or UTC date
         /// (2026-12-01, 2026-12-01T10:00)
         #[arg(long, value_name = "QUANDO")]
         since: Option<String>,
-        /// Antes de: mesmo formato de --since
+        /// Runs starting before this time (same format as --since)
         #[arg(long, value_name = "QUANDO")]
         until: Option<String>,
-        /// Quantas mostrar (0 = todas)
+        /// Number of runs to show (0 = all)
         #[arg(long, default_value_t = 20)]
         limit: u32,
-        /// Pula as N primeiras (paginação)
+        /// Skip the first N runs (pagination)
         #[arg(long, default_value_t = 0)]
         offset: u32,
-        /// Saída em JSON (execuções completas, com os passos)
+        /// Output full runs and steps as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Mostra uma execução com todos os passos
+    /// Show a run and all its steps
     Show {
-        /// Id da execução, o começo dele (basta ser único) ou `last`
+        /// Run ID, unique prefix, or `last`
         #[arg(default_value = "last")]
         id: String,
-        /// Mostra a saída inteira de cada bloco e o script
+        /// Show each block's full output and the script
         #[arg(long)]
         full: bool,
-        /// Saída em JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Mostra a configuração guardada no backup de uma execução
+    /// Show the configuration saved in a run backup
     Backup {
-        /// Id da execução, o começo dele ou `last`
+        /// Run ID, unique prefix, or `last`
         #[arg(default_value = "last")]
         id: String,
-        /// Qual backup, quando há mais de um (1 = o primeiro)
+        /// Backup to show when there are multiple (1 = the first)
         #[arg(long, default_value_t = 1)]
         index: usize,
     },
-    /// Apaga execuções antigas
+    /// Delete old runs
     Prune {
-        /// Apaga as que começaram antes disso: duração (90d, 4w) ou data UTC
+        /// Delete runs started before this relative time (90d, 4w) or UTC date
         #[arg(long, value_name = "QUANDO")]
         older_than: String,
     },
@@ -79,7 +79,7 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
     let url = store.db_url()?;
     let history = History::connect(&url).await.with_context(|| {
         format!(
-            "não consegui abrir o banco {}",
+            "could not open database {}",
             pongate_store::redact_url(&url)
         )
     })?;
@@ -113,7 +113,7 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
                 return Ok(ExitCode::SUCCESS);
             }
             if runs.is_empty() {
-                println!("nenhuma execução encontrada");
+                println!("No runs found");
                 return Ok(ExitCode::SUCCESS);
             }
             let total = history.count(&filter).await?;
@@ -121,7 +121,7 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
             let shown = u64::from(offset) + runs.len() as u64;
             if shown < total {
                 println!(
-                    "\nmostrando {} de {total}; use --offset {shown} para ver mais",
+                    "\nShowing {} of {total}. Use --offset {shown} to see more",
                     runs.len()
                 );
             }
@@ -146,7 +146,7 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
             let before = instant(&older_than, now, "--older-than")?;
             let removed = history.prune(before).await?;
             println!(
-                "{removed} execução(ões) anteriores a {} apagada(s)",
+                "{removed} run(s) deleted from before {}",
                 time::display(before)
             );
         }
@@ -158,14 +158,14 @@ pub async fn history(command: HistoryCommand, store: &StoreArgs) -> anyhow::Resu
 pub fn pick_backup(run: &Run, index: usize) -> anyhow::Result<&pongate_history::Backup> {
     if run.backups.is_empty() {
         bail!(
-            "a execução {} não tem backup (use `pongate run --backup` ou <transaction backup=\"true\">)",
+            "run {} has no backup (use `pongate run --backup` or <transaction backup=\"true\">)",
             run.id
         );
     }
     match index.checked_sub(1).and_then(|i| run.backups.get(i)) {
         Some(backup) => Ok(backup),
         None => bail!(
-            "a execução {} tem {} backup(s); --index vai de 1 a {}",
+            "run {} has {} backup(s). --index must be between 1 and {}",
             run.id,
             run.backups.len(),
             run.backups.len()
@@ -177,17 +177,17 @@ fn instant(text: &str, now: i64, flag: &str) -> anyhow::Result<i64> {
     match time::parse_instant(text, now) {
         Some(ms) => Ok(ms),
         None => bail!(
-            "{flag} {text:?}: use uma duração (30m, 24h, 7d, 2w) ou uma data UTC (2026-12-01, 2026-12-01T10:00)"
+            "{flag} {text:?}: use a duration (30m, 24h, 7d, 2w) or a UTC date (2026-12-01, 2026-12-01T10:00)"
         ),
     }
 }
 
 fn status_label(status: RunStatus) -> &'static str {
     match status {
-        RunStatus::Running => "rodando",
+        RunStatus::Running => "running",
         RunStatus::Ok => "ok",
-        RunStatus::Failed => "falhou",
-        RunStatus::RolledBack => "desfeita",
+        RunStatus::Failed => "failed",
+        RunStatus::RolledBack => "rolled back",
     }
 }
 
@@ -211,13 +211,13 @@ fn print_list(runs: &[Run]) {
         .collect();
     let header = [
         "ID",
-        "INÍCIO",
+        "START",
         "STATUS",
-        "ORIGEM",
-        "EQUIPAMENTO",
+        "SOURCE",
+        "DEVICE",
         "SCRIPT",
-        "DURAÇÃO",
-        "BLOCOS OK",
+        "DURATION",
+        "BLOCKS OK",
     ];
     let mut widths = header.map(|h| h.chars().count());
     for row in &rows {
@@ -245,23 +245,23 @@ fn short_id(id: &str) -> &str {
 }
 
 fn print_run(run: &Run, full: bool) {
-    println!("execução   {}", run.id);
+    println!("run        {}", run.id);
     println!("status     {}", status_label(run.status));
     if let Some(error) = &run.error {
-        println!("erro       {error}");
+        println!("error      {error}");
     }
     let mut origin = run.trigger.as_str().to_owned();
     if let Some(name) = &run.trigger_name {
         origin.push_str(&format!(" ({name})"));
     }
     if let Some(batch) = &run.batch {
-        origin.push_str(&format!(", rodada {batch}"));
+        origin.push_str(&format!(", batch {batch}"));
     }
-    println!("origem     {origin}");
+    println!("source     {origin}");
     if let Some(user) = &run.user {
         match &run.machine {
-            Some(machine) => println!("usuário    {user}@{machine}"),
-            None => println!("usuário    {user}"),
+            Some(machine) => println!("user       {user}@{machine}"),
+            None => println!("user       {user}"),
         }
     }
     println!(
@@ -269,40 +269,40 @@ fn print_run(run: &Run, full: bool) {
         run.script.path.as_deref().unwrap_or(&run.script.name)
     );
     println!(
-        "equip.     {} ({}, {}{})",
+        "device     {} ({}, {}{})",
         run.device.name,
         run.device.host,
         run.device.platform,
         run.device
             .kind
             .as_deref()
-            .map(|k| format!(", tipo {k}"))
+            .map(|k| format!(", kind {k}"))
             .unwrap_or_default()
     );
     let mut credentials = run.credential.clone();
     for (protocol, name) in &run.protocol_credentials {
         credentials.push_str(&format!(", {protocol}: {name}"));
     }
-    println!("credencial {credentials}");
-    println!("início     {}", time::display(run.started_at_ms));
+    println!("credential {credentials}");
+    println!("start      {}", time::display(run.started_at_ms));
     if let Some(finished) = run.finished_at_ms {
-        println!("fim        {}", time::display(finished));
+        println!("end        {}", time::display(finished));
     }
     if let Some(duration) = run.duration_ms {
         println!(
-            "duração    {}",
+            "duration   {}",
             time::human_duration(i64::try_from(duration).unwrap_or(i64::MAX))
         );
     }
     println!(
-        "blocos     {} ok, {} com falha, {} no total",
+        "blocks     {} succeeded, {} failed, {} total",
         run.blocks.ok, run.blocks.failed, run.blocks.total
     );
     if !run.input_vars.is_empty() {
-        println!("entrada    {}", inline_vars(&run.input_vars));
+        println!("input      {}", inline_vars(&run.input_vars));
     }
     if let Some(original) = &run.rollback_of {
-        println!("rollback   da execução {original}");
+        println!("rollback   of run {original}");
     }
     for (i, backup) in run.backups.iter().enumerate() {
         println!(
@@ -310,18 +310,18 @@ fn print_run(run: &Run, full: bool) {
             i + 1,
             backup.protocol,
             backup.config.len(),
-            if backup.truncated { ", cortado" } else { "" },
+            if backup.truncated { ", truncated" } else { "" },
             short_id(&run.id),
             i + 1
         );
     }
 
-    println!("\npassos");
+    println!("\nsteps");
     for step in &run.steps {
         print_step(step, full);
     }
     if !run.vars.is_empty() {
-        println!("\nvariáveis no fim");
+        println!("\nfinal variables");
         for (name, value) in &run.vars {
             println!("  {name} = {value}");
         }
@@ -357,14 +357,14 @@ fn print_step(step: &Step, full: bool) {
                 .unwrap_or_default();
             let duration = step
                 .duration_ms
-                .map(|d| format!(" em {d} ms"))
+                .map(|d| format!(" in {d} ms"))
                 .unwrap_or_default();
             let status = match step.status.as_str() {
                 "ok" => "ok",
-                "failed" => "falhou",
-                _ => "não terminou",
+                "failed" => "failed",
+                _ => "unfinished",
             };
-            println!("{n:>3}. [linha {line}] <{tag}{var}> {status}{duration}");
+            println!("{n:>3}. [line {line}] <{tag}{var}> {status}{duration}");
             if let Some(request) = &step.request {
                 for l in request.lines().filter(|l| !l.trim().is_empty()) {
                     println!("       > {}", l.trim());
@@ -372,11 +372,11 @@ fn print_step(step: &Step, full: bool) {
             }
             for failure in &step.failures {
                 if step.error.as_deref() != Some(failure.as_str()) {
-                    println!("       tentativa falhou: {failure}");
+                    println!("       attempt failed: {failure}");
                 }
             }
             if let Some(error) = &step.error {
-                println!("       erro: {error}");
+                println!("       error: {error}");
             }
             if let Some(raw) = step
                 .output
@@ -391,7 +391,7 @@ fn print_step(step: &Step, full: bool) {
                 }
                 if lines.len() > limit {
                     println!(
-                        "       | ... mais {} linha(s) (use --full)",
+                        "       | ... {} more line(s) (use --full)",
                         lines.len() - limit
                     );
                 }
@@ -400,28 +400,28 @@ fn print_step(step: &Step, full: bool) {
         "var" => {
             let value = step.value.clone().unwrap_or(Value::Null);
             println!(
-                "{n:>3}. [linha {line}] {} = {value}",
+                "{n:>3}. [line {line}] {} = {value}",
                 step.var.as_deref().unwrap_or("?")
             );
         }
         "wait" => println!(
-            "{n:>3}. [linha {line}] <wait> {}",
+            "{n:>3}. [line {line}] <wait> {}",
             step.value.as_ref().and_then(Value::as_str).unwrap_or("")
         ),
         "transaction" => println!(
-            "{n:>3}. [linha {line}] <transaction> {}",
+            "{n:>3}. [line {line}] <transaction> {}",
             step.value.as_ref().and_then(Value::as_str).unwrap_or("")
         ),
         "backup" => {
             let value = step.value.clone().unwrap_or(Value::Null);
             println!(
-                "{n:>3}. [linha {line}] backup via {} ({} bytes)",
+                "{n:>3}. [line {line}] backup via {} ({} bytes)",
                 step.tag.as_deref().unwrap_or("?"),
                 value.get("bytes").and_then(Value::as_u64).unwrap_or(0)
             );
         }
         _ => println!(
-            "{n:>3}. [linha {line}] {}",
+            "{n:>3}. [line {line}] {}",
             step.value.as_ref().and_then(Value::as_str).unwrap_or("")
         ),
     }

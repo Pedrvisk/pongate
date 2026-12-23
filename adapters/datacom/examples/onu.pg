@@ -15,4 +15,4 @@
 <ssh as="sinal">show interface gpon {{ porta }} onu {{ onu }} rssi</ssh>
 <datacom op="rssi" from="sinal" as="rx"/>
 
-<log>ONU {{ info.structured.serial_number }} ({{ info.structured.equipment_id }}): {{ info.structured.oper_state }}, {{ info.structured.distance }}, RX na ONU {{ info.structured.rx_optical_power_dbm }} dBm, RX na OLT {{ rx.structured.rssi_dbm }} dBm</log>
+<log>ONU {{ info.structured.serial_number }} ({{ info.structured.equipment_id }}): {{ info.structured.oper_state }}, {{ info.structured.distance }}, RX at ONU {{ info.structured.rx_optical_power_dbm }} dBm, RX at OLT {{ rx.structured.rssi_dbm }} dBm</log>

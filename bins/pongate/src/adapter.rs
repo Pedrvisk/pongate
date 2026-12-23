@@ -1,5 +1,5 @@
-//! `pongate adapter`: instala, lista, liga/desliga, configura e remove
-//! adapters (componentes WebAssembly com tags de script e drivers).
+//! `pongate adapter`: manages WebAssembly and trusted native adapters that
+//! add script tags and drivers.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::Subcommand;
 use pongate_runner::pongate_adapter_host::{
-    self as host, Installed, Limits, Manifest, Permissions, Registry,
+    self as host, Installed, Limits, Manifest, Permissions, Registry, State,
 };
 use serde_json::json;
 
@@ -17,65 +17,62 @@ use crate::context::StoreArgs;
 
 #[derive(Subcommand)]
 pub enum AdapterCommand {
-    /// Adapters oficiais que vêm com o pongate (instale pelo nome)
+    /// List bundled adapters (install them by name)
     Available {
-        /// Saída em JSON
+        /// Output JSON
         #[arg(long)]
         json: bool,
     },
-    /// Instala (ou atualiza) um adapter: o nome de um oficial (veja
-    /// `available`) ou a pasta com o pongate-adapter.toml. Mostra as
-    /// permissões pedidas e pede confirmação
+    /// Install or upgrade an adapter, prompting for requested permissions
     Install {
-        /// Nome do catálogo ou pasta do adapter (ou o caminho do
-        /// pongate-adapter.toml)
+        /// Catalog name, package directory, or path to pongate-adapter.toml
         source: PathBuf,
-        /// Libera as permissões sem perguntar (obrigatório fora de um
-        /// terminal quando o adapter pede rede ou segredos)
+        /// Grant requested permissions without prompting, including in non-interactive sessions
         #[arg(long, short = 'y')]
         yes: bool,
+        /// Trust this native executable to run with your account's permissions, without a sandbox
+        #[arg(long)]
+        trust_native: bool,
     },
-    /// Lista os adapters instalados
+    /// List installed adapters
     List {
-        /// Saída em JSON
+        /// Output JSON
         #[arg(long)]
         json: bool,
     },
-    /// Detalhes de um adapter: tags, drivers, permissões e configuração
+    /// Show an adapter's tags, drivers, permissions, and settings
     Show {
         name: String,
-        /// Saída em JSON
+        /// Output JSON
         #[arg(long)]
         json: bool,
     },
-    /// Liga um adapter (as tags passam a valer nos scripts)
+    /// Enable an adapter and its script tags
     Enable { name: String },
-    /// Desliga um adapter sem remover
+    /// Disable an adapter without removing it
     Disable { name: String },
-    /// Mostra ou altera a configuração (CHAVE=VALOR; CHAVE= volta ao
-    /// padrão do manifesto)
+    /// Show or change settings (`KEY=VALUE`, or `KEY=` to restore the manifest default)
     Config {
         name: String,
-        /// Pares CHAVE=VALOR
+        /// KEY=VALUE pairs
         values: Vec<String>,
     },
-    /// Libera rede, banco ou segredo a mais para um adapter (ex.: o banco
-    /// que o adapter mysql pode acessar)
+    /// Grant additional network, database, or secret permissions
     Allow {
         name: String,
         #[command(flatten)]
         perms: PermArgs,
     },
-    /// Tira o que foi liberado com `allow`
+    /// Revoke permissions granted with `allow`
     Deny {
         name: String,
         #[command(flatten)]
         perms: PermArgs,
     },
-    /// Remove um adapter
+    /// Remove an adapter
     Remove {
         name: String,
-        /// Não pede confirmação
+        /// Skip confirmation
         #[arg(long, short = 'y')]
         yes: bool,
     },
@@ -83,13 +80,13 @@ pub enum AdapterCommand {
 
 #[derive(clap::Args)]
 pub struct PermArgs {
-    /// Banco `host:porta` (pode repetir; aceita *.dominio:porta e host:*)
+    /// Database `host:port` (repeatable, accepts `*.domain:port` and `host:*`)
     #[arg(long = "db", value_name = "HOST:PORTA")]
     db: Vec<String>,
-    /// Destino HTTP(S) `host:porta` (pode repetir)
+    /// HTTP(S) destination `host:port` (repeatable)
     #[arg(long = "net", value_name = "HOST:PORTA")]
     net: Vec<String>,
-    /// Credencial do cofre que o adapter pode usar, pelo nome (pode repetir)
+    /// Vault credential name the adapter may use (repeatable)
     #[arg(long = "secret", value_name = "CREDENCIAL")]
     secret: Vec<String>,
 }
@@ -132,12 +129,15 @@ fn list_or_none(items: &[String]) -> String {
     }
 }
 
-/// O que o adapter pede, mostrado antes de instalar.
+/// Show package details and requested permissions before installation.
 fn print_request(manifest: &Manifest) {
     let a = &manifest.adapter;
     println!("adapter:   {} {}", a.name, a.version);
     if !a.description.is_empty() {
         println!("descrição: {}", a.description);
+    }
+    if let Some(native) = &a.native {
+        println!("native:    {native} (not sandboxed)");
     }
     println!("tags:      {}", list_or_none(&manifest.provides.tags));
     println!("drivers:   {}", list_or_none(&manifest.provides.drivers));
@@ -199,8 +199,12 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
     let registry = store.registry()?;
     match command {
         AdapterCommand::Available { json } => available(&registry, json),
-        AdapterCommand::Install { source, yes } => {
-            // Nome sem barra que não é uma pasta: adapter do catálogo.
+        AdapterCommand::Install {
+            source,
+            yes,
+            trust_native,
+        } => {
+            // Prefer a local package over a matching catalog name.
             let name = source.to_string_lossy().into_owned();
             match catalog::find(&name).filter(|_| !source.exists()) {
                 Some(entry) => {
@@ -208,11 +212,11 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
                         format!("não consegui criar {}", registry.dir().display())
                     })?;
                     let dir = entry.extract(registry.dir())?;
-                    let result = install(&registry, &dir, yes);
+                    let result = install(&registry, &dir, yes, trust_native);
                     let _ = std::fs::remove_dir_all(&dir);
                     result
                 }
-                None => install(&registry, &source, yes),
+                None => install(&registry, &source, yes, trust_native),
             }
         }
         AdapterCommand::List { json } => {
@@ -251,7 +255,7 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
         }
         AdapterCommand::Enable { name } => {
             registry.set_enabled(&name, true)?;
-            // Avisa já se ele não vai carregar junto com os outros.
+            // Warn immediately if the adapter cannot load with the others.
             if let Err(err) = store.adapters() {
                 eprintln!("aviso: {err:#}");
             }
@@ -304,7 +308,6 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             Ok(ExitCode::SUCCESS)
         }
         AdapterCommand::Remove { name, yes } => {
-            registry.get(&name)?;
             if !yes {
                 if !std::io::stdin().is_terminal() {
                     bail!("confirme com --yes para remover fora de um terminal");
@@ -362,14 +365,27 @@ fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::Result<ExitCode> {
+fn install(
+    registry: &Registry,
+    source: &std::path::Path,
+    yes: bool,
+    trust_native: bool,
+) -> anyhow::Result<ExitCode> {
     let (source_dir, manifest) = Registry::inspect(source)?;
     print_request(&manifest);
-    // Confere o componente antes de mexer na pasta dos instalados.
+    if manifest.adapter.native.is_some() && !trust_native {
+        bail!(
+            "Native adapters run without a sandbox. Install only from a source you trust and opt in with --trust-native."
+        );
+    }
+    // Verify the candidate before changing the registry.
     let candidate = Installed {
         dir: source_dir,
         manifest: manifest.clone(),
-        state: Default::default(),
+        state: State {
+            trusted_native: trust_native,
+            ..State::default()
+        },
     };
     host::verify(&candidate, Limits::default())?;
     let asks_access = !manifest.permissions.is_empty();
@@ -382,7 +398,7 @@ fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::
             return Ok(ExitCode::FAILURE);
         }
     }
-    let installed = registry.install(source, env!("CARGO_PKG_VERSION"))?;
+    let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), trust_native)?;
     let missing = installed.missing_config();
     eprintln!(
         "adapter {} {} instalado em {}",
@@ -404,4 +420,47 @@ fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+
+    use super::*;
+
+    #[test]
+    fn native_install_requires_explicit_trust_even_with_yes() {
+        let source = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        std::fs::write(
+            source.path().join("pongate-adapter.toml"),
+            "[adapter]\nname = 'sample'\nversion = '1.0.0'\nnative = 'sample.exe'\n[provides]\ntags = ['sample']",
+        ).unwrap();
+        // Verification must not try to execute this file.
+        std::fs::write(source.path().join("sample.exe"), b"not an executable").unwrap();
+
+        let args = [
+            "pongate",
+            "--adapters-dir",
+            storage.path().to_str().unwrap(),
+            "adapter",
+            "install",
+            source.path().to_str().unwrap(),
+            "--yes",
+        ];
+        let cli = crate::Cli::try_parse_from(args).unwrap();
+        let err = crate::dispatch(cli).unwrap_err();
+        assert!(err.to_string().contains("--trust-native"));
+        assert!(Registry::new(storage.path()).list().unwrap().is_empty());
+
+        let cli = crate::Cli::try_parse_from(args.into_iter().chain(["--trust-native"])).unwrap();
+        assert_eq!(crate::dispatch(cli).unwrap(), ExitCode::SUCCESS);
+        assert!(
+            Registry::new(storage.path())
+                .get("sample")
+                .unwrap()
+                .state
+                .trusted_native
+        );
+    }
 }

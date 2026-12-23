@@ -168,7 +168,7 @@ impl OnError {
         parsed.ok_or_else(|| EngineError::Attr {
             line: block.line,
             message: format!(
-                "on_error=\"{value}\" inválido (use fail, continue ou retry(N) com N de 1 a 20)"
+                "invalid on_error=\"{value}\" (use fail, continue, or retry(N), with N between 1 and 20)"
             ),
         })
     }
@@ -285,7 +285,7 @@ impl Engine {
         result?;
         config.ok_or_else(|| EngineError::Backup {
             line: 0,
-            message: format!("o transporte {protocol} não devolveu a configuração"),
+            message: format!("transport {protocol} did not return a configuration"),
         })
     }
 
@@ -307,7 +307,7 @@ impl Engine {
         let result = async {
             run.backup(&[&probe_block(kind.clone())], 0, &mut on_event)
                 .await?;
-            let body = format!("(configuração guardada, {} bytes)", config.len());
+            let body = format!("(saved configuration, {} bytes)", config.len());
             on_event(Event::BlockStarted {
                 line: 0,
                 tag: protocol.to_owned(),
@@ -317,7 +317,7 @@ impl Engine {
             });
             let restored = match run.sessions.get_mut(protocol) {
                 Some(transport) => transport.restore(config).await,
-                None => Err(pongate_core::Error::Other("sessão perdida".to_owned())),
+                None => Err(pongate_core::Error::Other("session lost".to_owned())),
             };
             match restored {
                 Ok(output) => {
@@ -410,11 +410,11 @@ fn check_nodes(
         match node {
             Node::Block(block) => {
                 if !known(&block.kind) {
-                    return unsupported(block.line, format!("o bloco <{}>", block.kind.tag()));
+                    return unsupported(block.line, format!("the <{}> block", block.kind.tag()));
                 }
                 for attr in ["device", "group", "parse"] {
                     if block.attrs.contains_key(attr) {
-                        return unsupported(block.line, format!("o atributo `{attr}`"));
+                        return unsupported(block.line, format!("the `{attr}` attribute"));
                     }
                 }
                 OnError::parse(block)?;
@@ -429,14 +429,14 @@ fn check_nodes(
                 if has_from == has_value {
                     return Err(EngineError::Attr {
                         line: set.line,
-                        message: "<set/> precisa de `from` (com `regex` opcional) ou de `value`"
+                        message: "<set/> requires `from` (with optional `regex`) or `value`"
                             .to_owned(),
                     });
                 }
                 if let Some(pattern) = set.attrs.get("regex") {
                     regex::Regex::new(pattern).map_err(|e| EngineError::Attr {
                         line: set.line,
-                        message: format!("regex inválida: {e}"),
+                        message: format!("invalid regex: {e}"),
                     })?;
                 }
             }
@@ -452,7 +452,7 @@ fn check_nodes(
             }
             Node::Transaction(tx) => {
                 if in_wait {
-                    return unsupported(tx.line, "<transaction> dentro de <wait>".to_owned());
+                    return unsupported(tx.line, "<transaction> inside <wait>".to_owned());
                 }
                 check_transaction(tx)?;
                 for step in &tx.steps {
@@ -482,7 +482,7 @@ fn check_transaction(tx: &TransactionNode) -> Result<(), EngineError> {
     for name in tx.attrs.keys() {
         if !TX_ATTRS.contains(&name.as_str()) {
             return Err(attr_error(format!(
-                "<transaction> não conhece o atributo `{name}` (use {})",
+                "<transaction> does not recognize attribute `{name}` (use {})",
                 TX_ATTRS.join(", ")
             )));
         }
@@ -507,7 +507,7 @@ fn parse_confirm(line: usize, value: &str) -> Result<Duration, EngineError> {
         .map(Duration::from_secs)
         .ok_or_else(|| EngineError::Attr {
             line,
-            message: format!("confirm_timeout=\"{value}\" inválido (segundos de 1 a 86400)"),
+            message: format!("invalid confirm_timeout=\"{value}\" (1 to 86400 seconds)"),
         })
 }
 
@@ -517,7 +517,7 @@ fn parse_bool(line: usize, name: &str, value: &str) -> Result<bool, EngineError>
         "false" => Ok(false),
         other => Err(EngineError::Attr {
             line,
-            message: format!("{name}=\"{other}\" inválido (use true ou false)"),
+            message: format!("invalid {name}=\"{other}\" (use true or false)"),
         }),
     }
 }
@@ -578,7 +578,7 @@ fn check_wait(wait: &WaitNode) -> Result<(), EngineError> {
     for name in wait.attrs.keys() {
         if !WAIT_ATTRS.contains(&name.as_str()) {
             return Err(attr_error(format!(
-                "<wait> não conhece o atributo `{name}` (use {})",
+                "<wait> does not recognize attribute `{name}` (use {})",
                 WAIT_ATTRS.join(", ")
             )));
         }
@@ -591,13 +591,13 @@ fn check_wait(wait: &WaitNode) -> Result<(), EngineError> {
         }
     }
     if let Some(pattern) = fixed("regex") {
-        regex::Regex::new(pattern).map_err(|e| attr_error(format!("regex inválida: {e}")))?;
+        regex::Regex::new(pattern).map_err(|e| attr_error(format!("invalid regex: {e}")))?;
     }
     match wait.attrs.get("on_error").map(|v| v.trim()) {
         None | Some("fail" | "continue") => {}
         Some(other) => {
             return Err(attr_error(format!(
-                "on_error=\"{other}\" inválido no <wait> (use fail ou continue)"
+                "invalid on_error=\"{other}\" in <wait> (use fail or continue)"
             )));
         }
     }
@@ -616,7 +616,7 @@ fn parse_seconds(line: usize, name: &str, value: &str) -> Result<f64, EngineErro
         .filter(|s| s.is_finite() && (0.0..=WAIT_MAX_SECONDS).contains(s))
         .ok_or_else(|| EngineError::Attr {
             line,
-            message: format!("{name}=\"{value}\" inválido (segundos de 0 a 86400)"),
+            message: format!("invalid {name}=\"{value}\" (0 to 86400 seconds)"),
         })
 }
 
@@ -734,7 +734,7 @@ fn check_var_name(line: usize, name: &str) -> Result<(), EngineError> {
     if RESERVED.contains(&name) {
         return Err(EngineError::Attr {
             line,
-            message: format!("`{name}` é um nome reservado"),
+            message: format!("`{name}` is a reserved name"),
         });
     }
     Ok(())
@@ -923,7 +923,7 @@ impl Run<'_> {
                 .unwrap_or_default();
             let source = lookup(&self.vars, from).ok_or_else(|| EngineError::Attr {
                 line: set.line,
-                message: format!("variável `{from}` não existe"),
+                message: format!("variable `{from}` does not exist"),
             })?;
             let text = value_text(source);
             match set.attrs.get("regex") {
@@ -931,7 +931,7 @@ impl Run<'_> {
                 Some(pattern) => {
                     let re = regex::Regex::new(pattern).map_err(|e| EngineError::Attr {
                         line: set.line,
-                        message: format!("regex inválida: {e}"),
+                        message: format!("invalid regex: {e}"),
                     })?;
                     match re.captures(&text) {
                         Some(caps) => {
@@ -946,7 +946,7 @@ impl Run<'_> {
                             m.map_or(Value::Null, |m| Value::String(m.as_str().to_owned()))
                         }
                         None => {
-                            tracing::warn!(line = set.line, var = %set.var, "regex não casou; variável fica nula");
+                            tracing::warn!(line = set.line, var = %set.var, "regex did not match; variable set to null");
                             Value::Null
                         }
                     }
@@ -983,7 +983,7 @@ impl Run<'_> {
         {
             on_event(Event::Wait {
                 line,
-                message: format!("aguardando {}", human_secs(seconds)),
+                message: format!("waiting {}", human_secs(seconds)),
             });
             tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
         }
@@ -1003,7 +1003,7 @@ impl Run<'_> {
             let pattern = self.render(line, pattern)?;
             WaitMatch::Regex(regex::Regex::new(&pattern).map_err(|e| EngineError::Attr {
                 line,
-                message: format!("regex inválida: {e}"),
+                message: format!("invalid regex: {e}"),
             })?)
         } else {
             WaitMatch::Any
@@ -1039,14 +1039,14 @@ impl Run<'_> {
                             .is_some_and(|b| b.output.status == OutputStatus::Failed);
                     let text = text.unwrap_or_default();
                     if last_failed {
-                        (false, "o último bloco falhou".to_owned(), text)
+                        (false, "the last block failed".to_owned(), text)
                     } else if matcher.matches(&text) {
                         (true, String::new(), text)
                     } else {
                         let reason = match &matcher {
-                            WaitMatch::Text(t) => format!("a saída ainda não contém {t:?}"),
+                            WaitMatch::Text(t) => format!("output does not yet contain {t:?}"),
                             WaitMatch::Regex(re) => {
-                                format!("a saída ainda não casa com /{}/", re.as_str())
+                                format!("output does not yet match /{}/", re.as_str())
                             }
                             WaitMatch::Any => String::new(),
                         };
@@ -1072,7 +1072,7 @@ impl Run<'_> {
                 on_event(Event::Wait {
                     line,
                     message: format!(
-                        "ok na tentativa {attempt} ({})",
+                        "succeeded on attempt {attempt} ({})",
                         human_secs(elapsed.as_secs_f64())
                     ),
                 });
@@ -1087,7 +1087,7 @@ impl Run<'_> {
                 on_event(Event::Wait {
                     line,
                     message: format!(
-                        "tempo esgotado após {attempt} tentativa(s): {reason}{}",
+                        "timed out after {attempt} attempt(s): {reason}{}",
                         if continue_on_timeout {
                             " (seguindo, on_error=continue)"
                         } else {
@@ -1111,7 +1111,7 @@ impl Run<'_> {
             on_event(Event::Wait {
                 line,
                 message: format!(
-                    "tentativa {attempt}: {reason}; de novo em {}",
+                    "attempt {attempt}: {reason}; retrying in {}",
                     human_secs(interval)
                 ),
             });
@@ -1133,7 +1133,7 @@ impl Run<'_> {
         let error = |message: String| EngineError::Backup { line, message };
         let Some(kind) = backup_protocol(blocks) else {
             return Err(error(
-                "nenhum bloco de ssh, telnet ou netconf para fazer o backup".to_owned(),
+                "no SSH, Telnet, or NETCONF block available for backup".to_owned(),
             ));
         };
         let tag = kind.tag().to_owned();
@@ -1141,13 +1141,13 @@ impl Run<'_> {
             self.connect(kind).await?;
             match self.sessions.get_mut(&tag) {
                 Some(transport) => transport.backup().await,
-                None => Err(pongate_core::Error::Other("sessão perdida".to_owned())),
+                None => Err(pongate_core::Error::Other("session lost".to_owned())),
             }
         }
         .await
-        .map_err(|e| error(format!("backup por {tag} falhou: {e}")))?;
+        .map_err(|e| error(format!("backup over {tag} failed: {e}")))?;
         let Some(config) = config else {
-            return Err(error(format!("o transporte {tag} não sabe fazer backup")));
+            return Err(error(format!("transport {tag} does not support backups")));
         };
         on_event(Event::Backup {
             line,
@@ -1191,7 +1191,7 @@ impl Run<'_> {
             self.backup(&refs, line, on_event).await?;
         }
 
-        on_event(note("início da transação"));
+        on_event(note("transaction started"));
         self.tx = Some(TxState {
             options: TxOptions { confirm_timeout },
             begun: BTreeSet::new(),
@@ -1225,11 +1225,11 @@ impl Run<'_> {
             for tag in self.native_protocols() {
                 self.native_call(line, &tag, NativeStep::Prepare).await?;
                 on_event(note(&format!(
-                    "{tag}: mudanças aplicadas, confirmação pendente"
+                    "{tag}: changes applied, awaiting confirmation"
                 )));
             }
             if !tx.verify.is_empty() {
-                on_event(note("verificando"));
+                on_event(note("verifying"));
                 self.nodes(&tx.verify, on_event).await?;
             }
             for tag in self.native_protocols() {
@@ -1242,12 +1242,12 @@ impl Run<'_> {
         let state = self.tx.take();
         let cause = match result {
             Ok(()) => {
-                on_event(note("transação confirmada"));
+                on_event(note("transaction committed"));
                 return Ok(());
             }
             Err(cause) => cause,
         };
-        on_event(note(&format!("falhou, desfazendo: {cause}")));
+        on_event(note(&format!("transaction failed, rolling back: {cause}")));
 
         let mut failures = Vec::new();
         let mut undone = BTreeSet::new();
@@ -1257,20 +1257,20 @@ impl Run<'_> {
                 // estava pendente (e volta sozinho de um commit confirmado).
                 undone.insert(tag.clone());
                 on_event(note(&format!(
-                    "{tag}: sessão encerrada, mudanças pendentes descartadas"
+                    "{tag}: session closed, pending changes discarded"
                 )));
                 continue;
             };
             match transport.tx_abort().await {
                 Ok(true) => {
-                    on_event(note(&format!("{tag}: mudanças descartadas")));
+                    on_event(note(&format!("{tag}: changes discarded")));
                     undone.insert(tag);
                 }
                 Ok(false) => on_event(note(&format!(
-                    "{tag}: já confirmado, desfazendo pelos <rollback>"
+                    "{tag}: already committed, running <rollback> blocks"
                 ))),
                 Err(err) => {
-                    let message = format!("{tag}: falha ao descartar as mudanças: {err}");
+                    let message = format!("{tag}: failed to discard changes: {err}");
                     on_event(note(&message));
                     failures.push(message);
                 }
@@ -1282,18 +1282,18 @@ impl Run<'_> {
             }
             on_event(Event::Transaction {
                 line: item.line,
-                message: "rodando <rollback>".to_owned(),
+                message: "running <rollback>".to_owned(),
             });
             if let Err(err) = self.nodes(item.nodes, on_event).await {
-                let message = format!("<rollback> da linha {}: {err}", item.line);
+                let message = format!("<rollback> on line {}: {err}", item.line);
                 on_event(note(&message));
                 failures.push(message);
             }
         }
         on_event(note(if failures.is_empty() {
-            "transação desfeita"
+            "transaction rolled back"
         } else {
-            "transação desfeita com falhas"
+            "transaction rolled back with failures"
         }));
         Err(EngineError::RolledBack {
             line,
@@ -1318,14 +1318,14 @@ impl Run<'_> {
         let error = |message: String| EngineError::Transaction { line, message };
         let Some(transport) = self.sessions.get_mut(tag) else {
             return Err(error(format!(
-                "a sessão {tag} caiu no meio da transação; as mudanças pendentes foram perdidas"
+                "{tag} session disconnected during the transaction; pending changes were lost"
             )));
         };
         let (what, result) = match step {
-            NativeStep::Prepare => ("aplicar", transport.tx_prepare().await),
-            NativeStep::Commit => ("confirmar", transport.tx_commit().await),
+            NativeStep::Prepare => ("apply", transport.tx_prepare().await),
+            NativeStep::Commit => ("commit", transport.tx_commit().await),
         };
-        result.map_err(|e| error(format!("{tag}: falha ao {what} a transação: {e}")))
+        result.map_err(|e| error(format!("{tag}: failed to {what} the transaction: {e}")))
     }
 
     async fn block<F>(&mut self, block: &Block, on_event: &mut F) -> Result<(), EngineError>
@@ -1458,7 +1458,7 @@ impl Run<'_> {
         self.connect(&block.kind).await?;
         self.begin_tx(&tag).await?;
         let Some(transport) = self.sessions.get_mut(&tag) else {
-            return Err(pongate_core::Error::Other("sessão perdida".to_owned()));
+            return Err(pongate_core::Error::Other("session lost".to_owned()));
         };
         let result = transport.execute(request, &self.vars).await;
         if let Err(err) = &result {
@@ -1481,7 +1481,7 @@ impl Run<'_> {
         }
         if self.tx.as_ref().is_some_and(|t| t.native.contains(&tag)) {
             return Err(pongate_core::Error::Other(format!(
-                "a sessão {tag} caiu no meio da transação; as mudanças pendentes foram perdidas"
+                "{tag} session disconnected during the transaction; pending changes were lost"
             )));
         }
         let mut transport = self
@@ -1516,8 +1516,9 @@ impl Run<'_> {
         tx.begun.insert(tag.to_owned());
         if native {
             tx.native.insert(tag.to_owned());
-            self.notes
-                .push(format!("{tag}: mudanças vão para a candidate até o commit"));
+            self.notes.push(format!(
+                "{tag}: changes are staged in the candidate datastore until commit"
+            ));
         }
         Ok(())
     }
@@ -1525,7 +1526,7 @@ impl Run<'_> {
     async fn close_all(&mut self) {
         for (name, mut transport) in std::mem::take(&mut self.sessions) {
             if let Err(err) = transport.close().await {
-                tracing::warn!(protocol = %name, %err, "erro ao fechar a sessão");
+                tracing::warn!(protocol = %name, %err, "failed to close the session");
             }
         }
     }

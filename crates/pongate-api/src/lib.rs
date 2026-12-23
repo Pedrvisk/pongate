@@ -106,8 +106,6 @@ impl AppState {
     }
 }
 
-// ---- rodadas disparadas pela API -------------------------------------------
-
 /// Situação de uma rodada disparada pela API.
 #[derive(Debug, Clone, Serialize)]
 pub struct RunState {
@@ -198,8 +196,6 @@ impl Observer for RunObserver {
     }
 }
 
-// ---- autenticação ----------------------------------------------------------
-
 /// Confere a chave e guarda quem chamou nas extensões do pedido.
 async fn authenticate(
     State(state): State<AppState>,
@@ -219,13 +215,13 @@ async fn authenticate(
     let Some(presented) = presented else {
         return Err(ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
-            "falta a chave da API (Authorization: Bearer pgk_... ou X-API-Key)",
+            "API key required (Authorization: Bearer pgk_... or X-API-Key)",
         ));
     };
     let Some(caller) = state.inner.keys.verify(&presented).await? else {
         return Err(ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
-            "chave da API inválida, revogada ou vencida",
+            "invalid, revoked, or expired API key",
         ));
     };
     request.extensions_mut().insert(caller);
@@ -244,7 +240,7 @@ impl Auth {
             Err(ApiError::new(
                 axum::http::StatusCode::FORBIDDEN,
                 format!(
-                    "a chave `{}` tem escopo {}; esta operação pede {}",
+                    "key `{}` has scope {}; this operation requires {}",
                     self.0.name, self.0.scope, needed
                 ),
             ))
@@ -261,11 +257,9 @@ impl<S: Send + Sync> FromRequestParts<S> for Auth {
             .get::<Caller>()
             .cloned()
             .map(Auth)
-            .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "sem chave"))
+            .ok_or_else(|| ApiError::new(axum::http::StatusCode::UNAUTHORIZED, "missing API key"))
     }
 }
-
-// ---- corpo e query com erro em JSON ---------------------------------------
 
 /// Corpo JSON; erro de leitura vira `{"error": ...}` como o resto da API.
 pub struct Body<T>(pub T);
@@ -294,8 +288,6 @@ impl<S: Send + Sync, T: serde::de::DeserializeOwned> FromRequestParts<S> for Par
         }
     }
 }
-
-// ---- rotas -----------------------------------------------------------------
 
 /// Todas as rotas em `/api/v1`.
 pub fn router(state: AppState) -> Router {

@@ -10,7 +10,7 @@ env:
 
 jobs:
   test:
-    name: Testes (${{ matrix.os }})
+    name: Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,12 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
@@ -34,21 +34,21 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
-      - name: Formatação
+      - name: Formatting
         run: cargo fmt --all -- --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Testes
+      - name: Tests
         run: cargo test --workspace
 
-      - name: Validar scripts de exemplo
+      - name: Validate example scripts
         shell: bash
         run: cargo run -q -p pongate -- validate examples/*.pg
 
   databases:
-    name: Bancos (PostgreSQL, MySQL, MongoDB)
+    name: Databases (PostgreSQL, MySQL, MongoDB)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -82,10 +82,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
@@ -95,31 +95,33 @@ jobs:
           key: ${{ runner.os }}-cargo-db-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-db-
 
-      - name: Testes do store, do inventário e do histórico nos quatro bancos
+      - name: Test storage, inventory, and history across all four databases
         run: cargo test -p pongate-store -p pongate-inventory -p pongate-history --all-features
 
-      - name: Adapter MySQL contra o banco de verdade
+      - name: Test both MySQL adapter backends against a real database
         run: |
+          cargo build --locked --manifest-path adapters/mysql-native/Cargo.toml --target-dir "$RUNNER_TEMP/pongate-native"
+          export PONGATE_NATIVE_MYSQL_BIN="$RUNNER_TEMP/pongate-native/debug/pongate-mysql"
           cargo test -p pongate-adapter-host --test mysql
           cargo test -p pongate --test mysql
 
   coverage:
-    name: Cobertura
+    name: Coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
 
-      - name: Instalar cargo-llvm-cov
+      - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
@@ -129,13 +131,13 @@ jobs:
           key: ${{ runner.os }}-cargo-cov-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-cov-
 
-      - name: Testes com cobertura
+      - name: Run tests with coverage
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info --fail-under-lines 78
 
-      - name: Resumo
+      - name: Coverage summary
         run: |
           {
-            echo '### Cobertura por arquivo'
+            echo '### Coverage by file'
             echo '```'
             cargo llvm-cov report --summary-only
             echo '```'
@@ -147,20 +149,20 @@ jobs:
           path: lcov.info
 
   stress:
-    name: Testes de propriedade (10 mil casos) e fuzzing
+    name: Property tests (10,000 cases) and fuzzing
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust nightly
+      - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
 
-      - name: Instalar cargo-fuzz
+      - name: Install cargo-fuzz
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
@@ -171,22 +173,22 @@ jobs:
           key: ${{ runner.os }}-cargo-stress-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-stress-
 
-      - name: Propriedades com 10 mil casos
+      - name: Run 10,000 property test cases
         env:
           PROPTEST_CASES: "10000"
         run: cargo test --release -p pongate-script --test properties -p pongate-engine --test model
 
-      # O cargo-fuzz pré-compilado é musl e usaria esse alvo por padrão
-      # (o sanitizer não funciona com libc estática): o alvo vai explícito.
-      - name: Fuzzing do parser (3 min)
+      # The prebuilt cargo-fuzz defaults to musl. Use GNU explicitly because the
+      # sanitizer does not support static libc.
+      - name: Fuzz the parser (3 min)
         working-directory: fuzz
         run: cargo fuzz run --target x86_64-unknown-linux-gnu parse_script -- -max_total_time=180 -rss_limit_mb=2048
 
-      - name: Fuzzing dos templates (3 min)
+      - name: Fuzz templates (3 min)
         working-directory: fuzz
         run: cargo fuzz run --target x86_64-unknown-linux-gnu render_template -- -max_total_time=180 -rss_limit_mb=2048 -timeout=30
 
-      - name: Guardar entradas que quebraram
+      - name: Upload inputs that caused failures
         if: failure()
         uses: actions/upload-artifact@v4
         with:
@@ -199,10 +201,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust 1.95
+      - name: Install Rust 1.95
         uses: dtolnay/rust-toolchain@1.95
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |
@@ -212,50 +214,73 @@ jobs:
           key: ${{ runner.os }}-cargo-msrv-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-msrv-
 
-      - name: Check (todas as features, todos os targets)
+      - name: Check all features and targets
         run: cargo check --workspace --all-targets --all-features --locked
 
   adapters:
-    name: Adapters oficiais (WASM)
+    name: Official WASM adapters
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip2
 
-      - name: Testes dos adapters
+      - name: Test and build WASM adapters
         run: |
           for dir in adapters/datacom adapters/mysql adapters/examples/texto; do
             (cd "$dir" && cargo test --locked && cargo build --release --locked --target wasm32-wasip2)
           done
 
+  mysql-native:
+    name: Native MySQL adapter
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: adapters/mysql-native
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
   audit:
-    name: Auditoria de segurança
+    name: Security audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar cargo-audit
+      - name: Install cargo-audit
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
 
-      - name: Auditar dependências
+      - name: Audit dependencies
         run: cargo audit
 
   build-release:
-    name: Build release
+    name: Release build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache do cargo
+      - name: Cargo cache
         uses: actions/cache@v4
         with:
           path: |

@@ -85,7 +85,7 @@ fn check_event_order(events: &[Event]) {
             Event::BlockStarted { line, .. } => {
                 assert!(
                     open.is_none(),
-                    "bloco começou com outro aberto: {events:#?}"
+                    "block started while another was still open: {events:#?}"
                 );
                 open = Some(*line);
             }
@@ -104,7 +104,7 @@ fn check_event_order(events: &[Event]) {
             _ => {}
         }
     }
-    assert!(open.is_none(), "bloco sem fim: {events:#?}");
+    assert!(open.is_none(), "block never finished: {events:#?}");
 }
 
 fn failed_next(events: &[Event]) -> Vec<&'static str> {
@@ -393,7 +393,7 @@ async fn connect_failure_is_a_block_failure() {
     let (result, _) = run(std::slice::from_ref(&ssh), "<ssh>a</ssh>").await;
     let err = result.unwrap_err().to_string();
     assert!(
-        err.contains("linha 1") && err.contains("Connection refused"),
+        err.contains("line 1") && err.contains("Connection refused"),
         "{err}"
     );
     assert!(log.lock().unwrap().calls().is_empty());
@@ -422,7 +422,7 @@ async fn every_session_is_closed_on_any_ending() {
         let log = new_log();
         let reply = |c: &Call| {
             if c.body == "FAIL" {
-                Reply::Device("erro".to_owned())
+                Reply::Device("error".to_owned())
             } else {
                 Reply::ok("ok")
             }
@@ -603,9 +603,9 @@ async fn wait_timeout_fail_and_continue() {
         other => panic!("{other:?}"),
     }
     assert!(
-        events.iter().any(
-            |e| matches!(e, Event::Wait { message, .. } if message.contains("tempo esgotado"))
-        )
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Wait { message, .. } if message.contains("timed out")))
     );
     assert!(!log.lock().unwrap().bodies().contains(&"nunca".to_owned()));
 
@@ -702,7 +702,7 @@ async fn wait_seconds_from_template_and_validation() {
     )
     .await;
     let err = result.unwrap_err().to_string();
-    assert!(err.contains("linha 5") && err.contains("seconds"), "{err}");
+    assert!(err.contains("line 5") && err.contains("seconds"), "{err}");
     log.lock().unwrap().assert_clean();
 }
 
@@ -715,7 +715,7 @@ async fn static_checks_happen_before_any_connection() {
         ("<ssh>a</ssh><ssh on_error=\"retry(0)\">b</ssh>", "retry"),
         ("<ssh>a</ssh><ssh on_error=\"retry(21)\">b</ssh>", "retry"),
         ("<ssh>a</ssh><ssh on_error=\"talvez\">b</ssh>", "on_error"),
-        ("<ssh>a</ssh><ssh as=\"device\">b</ssh>", "reservado"),
+        ("<ssh>a</ssh><ssh as=\"device\">b</ssh>", "reserved"),
         ("<ssh>a</ssh><set var=\"x\" />", "<set/>"),
         (
             "<ssh>a</ssh><set var=\"x\" from=\"a\" value=\"b\"/>",
@@ -907,10 +907,7 @@ async fn slow_device_does_not_block_other_runs() {
             );
         }
     }
-    assert!(
-        fastest_max < slow,
-        "rápidos {fastest_max:?}, lento {slow:?}"
-    );
+    assert!(fastest_max < slow, "fast {fastest_max:?}, slow {slow:?}");
     let log = engine_log.lock().unwrap();
     log.assert_clean();
     assert_eq!(log.connects("ssh"), 31);
@@ -976,7 +973,7 @@ token {{ api }} {{ enable_pass }}</ssh>
     assert_eq!(
         static_secrets,
         ["C0mmunity-RW", "Login-P4ss", "Tok3n-API-1"],
-        "valores com {{{{ }}}} ficam para a execução"
+        "values with {{{{ }}}} are resolved at runtime"
     );
 
     let engine = engine(&[echo(&log, "ssh")]);
@@ -992,7 +989,7 @@ token {{ api }} {{ enable_pass }}</ssh>
     for value in ["Tok3n-API-1", "C0mmunity-RW", "En4ble-120", "Login-P4ss"] {
         assert!(secrets.iter().any(|s| s == value), "{value} em {secrets:?}");
     }
-    assert!(!secrets.iter().any(|s| s == "120"), "vlan não é segredo");
+    assert!(!secrets.iter().any(|s| s == "120"), "vlan is not a secret");
 }
 
 #[test]

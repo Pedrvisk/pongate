@@ -136,8 +136,8 @@ fn check_cli_value(text: &str) -> Result<(), minijinja::Error> {
     if text.chars().any(|c| c.is_control() && c != '\t') {
         return Err(minijinja::Error::new(
             ErrorKind::InvalidOperation,
-            "um valor tem quebra de linha ou caractere de controle e viraria \
-             outro comando no equipamento; se for de propósito, use `| safe`",
+            "a value contains a newline or control character and would become \
+             an extra command on the device; use `| safe` if intentional",
         ));
     }
     Ok(())
@@ -286,7 +286,7 @@ impl Templates {
             .render_named_str(escape.template_name(), source, scope)?;
         if out.len() > MAX_OUTPUT {
             return Err(TemplateError(format!(
-                "o template gerou {} bytes; o limite é {MAX_OUTPUT}",
+                "template produced {} bytes; the limit is {MAX_OUTPUT}",
                 out.len()
             )));
         }

@@ -22,4 +22,4 @@
   <ssh as="p">ping 10.0.0.254</ssh>
 </wait>
 
-<log>{{ device.name }} voltou em {{ ping.duration_ms }} ms após {{ ping.attempts }} tentativa(s)</log>
+<log>{{ device.name }} responded after {{ ping.duration_ms }} ms (attempts: {{ ping.attempts }})</log>

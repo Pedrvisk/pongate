@@ -31,16 +31,16 @@ pub const DEFAULT_PARALLEL: u32 = 3;
 /// Erros dos agendamentos.
 #[derive(Debug, thiserror::Error)]
 pub enum ScheduleError {
-    #[error("agendamento `{0}` não existe")]
+    #[error("schedule `{0}` does not exist")]
     NotFound(String),
 
-    #[error("agendamento `{0}` já existe")]
+    #[error("schedule `{0}` already exists")]
     AlreadyExists(String),
 
-    #[error("agendamento `{name}`: {message}")]
+    #[error("schedule `{name}`: {message}")]
     Invalid { name: String, message: String },
 
-    #[error("dado corrompido em schedules/{0}")]
+    #[error("corrupt data in schedules/{0}")]
     Corrupt(String),
 
     #[error(transparent)]
@@ -171,20 +171,18 @@ impl Schedule {
                 .chars()
                 .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
         if !valid_name {
-            return Err(self.invalid("nome inválido: use letras, números, `-`, `_`, `.` ou `:`"));
+            return Err(self.invalid("invalid name: use letters, numbers, `-`, `_`, `.`, or `:`"));
         }
         if self.script.trim().is_empty() {
-            return Err(self.invalid("sem script"));
+            return Err(self.invalid("missing script"));
         }
         if self.targets.is_empty() {
             return Err(self.invalid(
-                "sem alvos: use --kind, --platform, --group, --tag ou --device (ou --all)",
+                "no targets: use --kind, --platform, --group, --tag, --device, or --all",
             ));
         }
         if !(1..=MAX_PARALLEL).contains(&self.max_parallel) {
-            return Err(self.invalid(format!(
-                "max_parallel tem que ficar entre 1 e {MAX_PARALLEL}"
-            )));
+            return Err(self.invalid(format!("max_parallel must be between 1 and {MAX_PARALLEL}")));
         }
         if let Some(mode) = &self.host_key
             && !HOST_KEY_MODES.contains(&mode.as_str())
@@ -201,7 +199,7 @@ impl Schedule {
 
     fn parsed_cron(&self) -> Result<Cron> {
         Cron::from_str(self.cron.trim())
-            .map_err(|e| self.invalid(format!("cron {:?} inválido: {e}", self.cron)))
+            .map_err(|e| self.invalid(format!("invalid cron expression {:?}: {e}", self.cron)))
     }
 
     fn tz(&self) -> Result<Option<chrono_tz::Tz>> {
@@ -209,7 +207,7 @@ impl Schedule {
             None => Ok(None),
             Some(name) => chrono_tz::Tz::from_str(name)
                 .map(Some)
-                .map_err(|_| self.invalid(format!("fuso horário {name:?} desconhecido"))),
+                .map_err(|_| self.invalid(format!("unknown time zone {name:?}"))),
         }
     }
 

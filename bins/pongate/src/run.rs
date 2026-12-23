@@ -18,145 +18,141 @@ use crate::context::StoreArgs;
 
 #[derive(Args)]
 pub struct RunArgs {
-    /// Script .pg
+    /// .pg script
     script: PathBuf,
 
-    /// Equipamento cadastrado no inventário (dados, variáveis dos grupos e
-    /// credencial vêm de lá)
+    /// Inventory device (provides device details, group variables, and credentials)
     #[arg(short, long, required_unless_present = "host", conflicts_with_all = ["host", "name", "platform", "key"])]
     device: Option<String>,
 
-    /// Endereço do equipamento, para rodar sem inventário
+    /// Device address when running without inventory
     #[arg(long)]
     host: Option<String>,
 
-    /// Nome do equipamento (`device.name` no script). Padrão: o host
+    /// Device name (`device.name` in the script). Defaults to the host
     #[arg(long)]
     name: Option<String>,
 
-    /// Driver de fabricante (veja `pongate drivers`). Padrão: generic
+    /// Device driver (see `pongate drivers`). Defaults to generic
     #[arg(long)]
     platform: Option<String>,
 
-    /// Porta SSH (padrão 22 ou a do inventário)
+    /// SSH port (defaults to the inventory port or 22)
     #[arg(long)]
     port: Option<u16>,
 
-    /// Porta Telnet (padrão 23 ou a do inventário)
+    /// Telnet port (defaults to the inventory port or 23)
     #[arg(long)]
     telnet_port: Option<u16>,
 
-    /// Porta NETCONF (padrão 830 ou a do inventário)
+    /// NETCONF port (defaults to the inventory port or 830)
     #[arg(long)]
     netconf_port: Option<u16>,
 
-    /// Porta SNMP (padrão 161 ou a do inventário)
+    /// SNMP port (defaults to the inventory port or 161)
     #[arg(long)]
     snmp_port: Option<u16>,
 
-    /// Credencial do cofre, no lugar da do inventário ou de -u/senha
+    /// Vault credential instead of the inventory credential or -u/password
     #[arg(long, conflicts_with = "key")]
     credential: Option<String>,
 
-    /// Credencial do cofre só para um protocolo, ex.: --credential-for
-    /// snmp=comunidade (pode repetir; vence a do inventário)
-    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    /// Vault credential for a specific protocol, e.g. --credential-for
+    /// snmp=community (repeatable, overrides inventory)
+    #[arg(long = "credential-for", value_name = "PROTOCOL=CREDENTIAL")]
     protocol_credentials: Vec<String>,
 
-    /// Comunidade SNMP v1/v2c para os blocos <snmp> (use a variável de
-    /// ambiente)
+    /// SNMP v1/v2c community for <snmp> blocks (use the environment variable)
     #[arg(long, env = "PONGATE_SNMP_COMMUNITY", hide_env_values = true)]
     snmp_community: Option<String>,
 
-    /// Usuário
+    /// Username
     #[arg(short, long, env = "PONGATE_USERNAME")]
     username: Option<String>,
 
-    /// Senha (prefira a variável de ambiente, que não aparece no `ps`)
+    /// Password (prefer the environment variable, which is not shown by `ps`)
     #[arg(long, env = "PONGATE_PASSWORD", hide_env_values = true)]
     password: Option<String>,
 
-    /// Senha do modo enable
+    /// Enable mode password
     #[arg(long, env = "PONGATE_ENABLE_PASSWORD", hide_env_values = true)]
     enable_password: Option<String>,
 
-    /// Chave privada SSH (formato OpenSSH ou PuTTY). Tem prioridade sobre a senha
-    #[arg(long, value_name = "ARQUIVO")]
+    /// SSH private key (OpenSSH or PuTTY). Takes precedence over the password
+    #[arg(long, value_name = "FILE")]
     key: Option<PathBuf>,
 
-    /// Senha da chave privada
+    /// Private key passphrase
     #[arg(long, env = "PONGATE_KEY_PASSPHRASE", hide_env_values = true)]
     key_passphrase: Option<String>,
 
-    /// Variável do script, ex.: --var vlan=120 (pode repetir)
-    #[arg(long = "var", value_name = "NOME=VALOR")]
+    /// Script variable, e.g. --var vlan=120 (repeatable)
+    #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
 
-    /// Variável secreta: vai para o script como --var, mas aparece como
-    /// *** no histórico (pode repetir). Só o NOME lê o valor da variável de
-    /// ambiente PONGATE_SECRET_<NOME> ou pergunta no terminal, sem deixar o
-    /// valor na linha de comando
-    #[arg(long = "secret-var", value_name = "NOME[=VALOR]")]
+    /// Secret script variable, masked as *** in history (repeatable). Pass only
+    /// NAME to read PONGATE_SECRET_<NAME> or prompt without putting the value
+    /// on the command line
+    #[arg(long = "secret-var", value_name = "NAME[=VALUE]")]
     secret_vars: Vec<String>,
 
-    /// Tempo máximo por comando (SSH/Telnet) ou por RPC (NETCONF), em segundos
+    /// Command (SSH/Telnet) or RPC (NETCONF) timeout in seconds
     #[arg(long, default_value_t = 30)]
     timeout: u64,
 
-    /// Tempo máximo para conectar e chegar no prompt, em segundos
+    /// Timeout in seconds to connect and reach the prompt
     #[arg(long, default_value_t = 15)]
     connect_timeout: u64,
 
-    /// Verificação da chave do host
+    /// Host key verification
     #[arg(long, value_enum, default_value_t = HostKeyMode::AcceptNew)]
     host_key: HostKeyMode,
 
-    /// Arquivo known_hosts. Padrão: ~/.ssh/known_hosts
-    #[arg(long, value_name = "ARQUIVO")]
+    /// known_hosts file. Defaults to ~/.ssh/known_hosts
+    #[arg(long, value_name = "FILE")]
     known_hosts: Option<PathBuf>,
 
-    /// Aceita só a chave com este fingerprint (SHA256:...)
+    /// Accept only a host key with this fingerprint (SHA256:...)
     #[arg(long, value_name = "SHA256:...", conflicts_with = "host_key")]
     host_key_fingerprint: Option<String>,
 
-    /// Diretório com drivers próprios em TOML
+    /// Directory containing custom TOML drivers
     #[arg(long, value_name = "DIR")]
     drivers_dir: Option<PathBuf>,
 
-    /// Imprime o relatório final em JSON no stdout (o andamento vai para o
-    /// stderr)
+    /// Write the final JSON report to stdout and progress to stderr
     #[arg(long)]
     json: bool,
 
-    /// Guarda a configuração em uso no histórico antes do primeiro bloco
-    /// (volta com `pongate rollback <execução>`)
+    /// Save the running configuration in history before the first block
+    /// (restore with `pongate rollback <run>`)
     #[arg(long)]
     backup: bool,
 
-    /// Não grava esta execução no histórico
+    /// Do not save this run in history
     #[arg(long)]
     no_history: bool,
 
-    /// Origem gravada no histórico: manual, schedule (agendador/cron) ou api
+    /// Source recorded in history: manual, schedule (scheduler/cron), or api
     #[arg(long, default_value = "manual", value_name = "ORIGEM")]
     trigger: Trigger,
 
-    /// Nome do agendamento ou do cliente que disparou (vai para o histórico)
-    #[arg(long, value_name = "NOME")]
+    /// Name of the schedule or client that triggered the run (recorded in history)
+    #[arg(long, value_name = "NAME")]
     trigger_name: Option<String>,
 
-    /// Usuário gravado no histórico. Padrão: o usuário do sistema
-    #[arg(long, value_name = "USUÁRIO")]
+    /// Username recorded in history. Defaults to the current system user
+    #[arg(long, value_name = "USER")]
     user: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum HostKeyMode {
-    /// Grava chaves novas no known_hosts e recusa chaves que mudaram
+    /// Save new keys in known_hosts and reject changed keys
     AcceptNew,
-    /// Só aceita hosts que já estão no known_hosts
+    /// Accept only hosts already in known_hosts
     Strict,
-    /// Aceita qualquer chave (só para laboratório)
+    /// Accept any key (lab use only)
     AcceptAny,
 }
 
@@ -192,13 +188,13 @@ fn secret_vars(items: &[String]) -> anyhow::Result<Vars> {
         }
         let name = item.trim();
         if name.is_empty() {
-            bail!("--secret-var vazio");
+            bail!("--secret-var requires a name");
         }
         let env = format!(
             "PONGATE_SECRET_{}",
             name.to_ascii_uppercase().replace('-', "_")
         );
-        let value = crate::inventory::secret(&env, &format!("Valor de {name}"))?;
+        let value = crate::inventory::secret(&env, &format!("Value for {name}"))?;
         vars.insert(
             name.to_owned(),
             serde_json::Value::String(value.expose().to_owned()),
@@ -214,11 +210,11 @@ pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
     let mut vars = Vars::new();
     for item in items {
         let Some((name, value)) = item.split_once('=') else {
-            bail!("--var {item:?}: use NOME=VALOR");
+            bail!("--var {item:?}: use NAME=VALUE");
         };
         let name = name.trim();
         if name.is_empty() {
-            bail!("--var {item:?}: nome vazio");
+            bail!("--var {item:?}: empty name");
         }
         // Inteiro vira número, menos com zero à esquerda (`007`, `01`),
         // que continua texto, igual ao <vars> do script.
@@ -236,12 +232,12 @@ pub fn parse_vars(items: &[String]) -> anyhow::Result<Vars> {
 fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
     let Some(username) = &args.username else {
         bail!(
-            "informe o usuário (-u ou PONGATE_USERNAME), uma credencial do cofre (--credential) ou use --device"
+            "supply a username (-u or PONGATE_USERNAME), a vault credential (--credential), or --device"
         );
     };
     let kind = if let Some(path) = &args.key {
         let private_key = std::fs::read_to_string(path)
-            .with_context(|| format!("não consegui ler a chave {}", path.display()))?;
+            .with_context(|| format!("could not read key {}", path.display()))?;
         CredentialKind::Key {
             username: username.clone(),
             private_key: Secret::new(private_key),
@@ -254,7 +250,7 @@ fn credential(args: &RunArgs) -> anyhow::Result<Credential> {
             enable: args.enable_password.as_deref().map(Secret::new),
         }
     } else {
-        bail!("informe a senha (PONGATE_PASSWORD ou --password) ou uma chave (--key)");
+        bail!("supply a password (PONGATE_PASSWORD or --password) or a key (--key)");
     };
     Ok(Credential {
         name: "cli".to_owned(),
@@ -333,7 +329,7 @@ async fn target(
                 tracing::debug!(
                     credential = %resolved.credential.name,
                     source = %resolved.credential_source,
-                    "credencial do inventário"
+                    "inventory credential"
                 );
                 (
                     resolved.device,
@@ -372,7 +368,7 @@ async fn target(
 
 pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let source = std::fs::read_to_string(&args.script)
-        .with_context(|| format!("não consegui ler {}", args.script.display()))?;
+        .with_context(|| format!("could not read {}", args.script.display()))?;
     let script = pongate_script::parse(&source).map_err(|e| {
         anyhow::anyhow!(
             "{}:{}:{}: {}",
@@ -388,7 +384,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let drivers = load_drivers(args.drivers_dir.as_deref(), &adapters)?;
     if drivers.get(&device.platform).is_none() {
         bail!(
-            "plataforma desconhecida `{}` (disponíveis: {})",
+            "unknown platform `{}` (available: {})",
             device.platform,
             drivers.names().collect::<Vec<_>>().join(", ")
         );
@@ -403,12 +399,12 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
     let mut vars = parse_vars(&args.vars)?;
     let secret_vars = secret_vars(&args.secret_vars)?;
     if let Some(name) = secret_vars.keys().find(|k| vars.contains_key(*k)) {
-        bail!("`{name}` veio em --var e em --secret-var; use um dos dois");
+        bail!("`{name}` appears in both --var and --secret-var. Use only one");
     }
     let secret_names: Vec<String> = secret_vars.keys().cloned().collect();
     vars.extend(secret_vars);
     if args.backup && args.no_history {
-        bail!("--backup guarda a configuração no histórico; não combina com --no-history");
+        bail!("--backup saves the configuration in history and cannot be used with --no-history");
     }
     let input = RunInput {
         backup: args.backup,
@@ -481,7 +477,7 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
             })
         }
         Err(err) => {
-            eprintln!("erro: {}", masker.mask(&err.to_string()));
+            eprintln!("error: {}", masker.mask(&err.to_string()));
             Ok(ExitCode::FAILURE)
         }
     }
@@ -507,7 +503,7 @@ async fn start_history(
     let history = match history {
         Ok(history) => history,
         Err(err) => {
-            eprintln!("aviso: execução não será gravada no histórico: {err:#}");
+            eprintln!("warning: this run will not be saved in history: {err:#}");
             return (None, None);
         }
     };
@@ -530,7 +526,7 @@ async fn start_history(
     run.hide_vars(secret_vars.iter().map(String::as_str));
     run.add_secrets(secrets.iter().cloned());
     if let Err(err) = history.begin(&run).await {
-        eprintln!("aviso: execução não será gravada no histórico: {err}");
+        eprintln!("warning: this run will not be saved in history: {err}");
         return (None, None);
     }
     (Some(history), Some(run))
@@ -546,11 +542,11 @@ async fn finish_history(
     run.finish(result);
     match history.save(run).await {
         Ok(()) => {
-            eprintln!("histórico: execução {} ({})", run.id, run.status.as_str());
+            eprintln!("history: run {} ({})", run.id, run.status.as_str());
             Some(run.id.clone())
         }
         Err(err) => {
-            eprintln!("aviso: não consegui gravar o fim da execução no histórico: {err}");
+            eprintln!("warning: could not save the final run status in history: {err}");
             None
         }
     }
@@ -591,7 +587,7 @@ fn format_event(out: &mut dyn Write, event: &Event, prefix: &str) {
                     writeln!(out, "{prefix}    {line}")
                 };
             }
-            writeln!(out, "{prefix}    ok em {} ms", output.duration.as_millis())
+            writeln!(out, "{prefix}    ok in {} ms", output.duration.as_millis())
         }
         Event::BlockFailed {
             line,
@@ -600,12 +596,12 @@ fn format_event(out: &mut dyn Write, event: &Event, prefix: &str) {
             next,
         } => {
             let next = match *next {
-                "retry" => "tentando de novo",
-                "continue" => "seguindo (on_error=continue)",
-                "wait" => "o <wait> tenta de novo",
-                _ => "parando",
+                "retry" => "retrying",
+                "continue" => "continuing (on_error=continue)",
+                "wait" => "<wait> will retry",
+                _ => "stopping",
             };
-            writeln!(out, "{prefix}!!! [{line}] <{tag}> falhou: {error} ({next})")
+            writeln!(out, "{prefix}!!! [{line}] <{tag}> failed: {error} ({next})")
         }
         Event::VarSet { line, name, value } => {
             writeln!(out, "{prefix}    [{line}] {name} = {value}")
@@ -619,7 +615,7 @@ fn format_event(out: &mut dyn Write, event: &Event, prefix: &str) {
             protocol, config, ..
         } => writeln!(
             out,
-            "{prefix}*** backup da configuração via {protocol} ({} bytes)",
+            "{prefix}*** configuration backup via {protocol} ({} bytes)",
             config.len()
         ),
     };

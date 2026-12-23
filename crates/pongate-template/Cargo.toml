@@ -1,6 +1,6 @@
 [package]
 name = "pongate-template"
-description = "Interpolação de variáveis ({{ var }}) e filtros dos scripts do pongate"
+description = "Variable interpolation ({{ var }}) and filters for pongate scripts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

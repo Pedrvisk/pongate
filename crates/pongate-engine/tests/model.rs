@@ -223,7 +223,7 @@ proptest! {
             prop_assert_eq!(
                 log.connects(tag),
                 expected.connects.get(tag).copied().unwrap_or(0),
-                "conexões {} em:\n{}", tag, source
+                "{} connections in:\n{}", tag, source
             );
             prop_assert_eq!(log.connects(tag), log.closes(tag));
         }
@@ -246,7 +246,7 @@ proptest! {
                 prop_assert_eq!(line, i + 1, "script:\n{}", source);
             }
             (other, stops) => {
-                prop_assert!(false, "engine: {:?}, modelo para em {:?}\n{}", other.map(|r| r.blocks.len()), stops, source);
+                prop_assert!(false, "engine: {:?}, model stops at {:?}\n{}", other.map(|r| r.blocks.len()), stops, source);
             }
         }
     }

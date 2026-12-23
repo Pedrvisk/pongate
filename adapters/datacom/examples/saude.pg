@@ -12,6 +12,6 @@
 <ssh as="alarmes_txt">show alarm</ssh>
 <datacom op="alarms" from="alarmes_txt" as="alarmes"/>
 
-<log>{% for b in bancos.structured %}{% if b.status == "Active" %}firmware ativo {{ b.version }}{% endif %}{% endfor %}; {{ placas.structured | length }} item(ns) na plataforma; {{ alarmes.raw }}</log>
+<log>{% for b in bancos.structured %}{% if b.status == "Active" %}Active firmware: {{ b.version }}{% endif %}{% endfor %}, platform items: {{ placas.structured | length }}, {{ alarmes.raw }}</log>
 <log>{% for a in alarmes.structured.alarms %}{{ a.severity }} {{ a.source }} {{ a.name }}: {{ a.description }}
 {% endfor %}</log>

@@ -1,6 +1,6 @@
 [package]
 name = "pongate-script"
-description = "Parser e AST dos scripts .pg do pongate"
+description = "Parser and AST for pongate .pg scripts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

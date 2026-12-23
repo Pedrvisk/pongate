@@ -1,9 +1,8 @@
 name: Release
 
-# Compila os binários `pongate` e `pongated` para cada plataforma e anexa os arquivos a uma
-# GitHub Release. Roda quando uma tag `v*` é enviada (ex.: `git tag v0.1.0 &&
-# git push origin v0.1.0`), manualmente para uma tag existente, ou a partir do
-# workflow "New release" (workflow_call).
+# Build `pongate` and `pongated` for each platform and attach them to a GitHub release.
+# Triggered by a `v*` tag push (e.g. `git tag v0.1.0 && git push origin v0.1.0`),
+# a manual run for an existing tag, or a call from the "New release" workflow.
 
 on:
   push:
@@ -11,12 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag existente para compilar e publicar (ex.: v0.1.0)"
+        description: "Existing tag to build and publish (e.g. v0.1.0)"
         required: true
   workflow_call:
     inputs:
       tag:
-        description: "Tag existente para compilar e publicar (ex.: v0.1.0)"
+        description: "Existing tag to build and publish (e.g. v0.1.0)"
         type: string
         required: true
 
@@ -38,7 +37,7 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, archive: tar.gz, smoke: true }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, archive: tar.gz, smoke: true }
           - { os: macos-latest, target: aarch64-apple-darwin, archive: tar.gz, smoke: true }
-          # macOS Intel é compilado de forma cruzada no runner Apple Silicon.
+          # Cross-compile for Intel macOS on the Apple Silicon runner.
           - { os: macos-latest, target: x86_64-apple-darwin, archive: tar.gz, smoke: false }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip, smoke: true }
     steps:
@@ -46,16 +45,16 @@ jobs:
         with:
           ref: ${{ env.TAG }}
 
-      - name: Conferir se a tag bate com a versão do workspace
+      - name: Verify the tag matches the workspace version
         shell: bash
         run: |
           version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
           if [ "v$version" != "$TAG" ]; then
-            echo "A tag $TAG não bate com a versão $version do workspace" >&2
+            echo "Tag $TAG does not match workspace version $version" >&2
             exit 1
           fi
 
-      - name: Instalar Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -70,7 +69,7 @@ jobs:
           ./target/${{ matrix.target }}/release/pongate --version
           ./target/${{ matrix.target }}/release/pongated --version
 
-      - name: Empacotar
+      - name: Package binaries
         id: package
         shell: bash
         run: |
@@ -96,6 +95,47 @@ jobs:
           fi
           echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
 
+      - name: Package the independent MySQL adapter
+        if: ${{ hashFiles('adapters/mysql-native/Cargo.toml') != '' }}
+        id: mysql
+        shell: bash
+        run: |
+          target='${{ matrix.target }}'
+          source=adapters/mysql-native
+          cargo build --release --locked --manifest-path "$source/Cargo.toml" --target "$target" --target-dir target
+          name="pongate-adapter-mysql-${TAG}-$target"
+          mkdir -p "dist/$name"
+          ext=""
+          manifest=pongate-adapter.toml
+          if [ "$RUNNER_OS" = Windows ]; then
+            ext=.exe
+            manifest=pongate-adapter.windows.toml
+          fi
+          cp "target/$target/release/pongate-mysql$ext" "$source/README.md" LICENSE "dist/$name/"
+          cp "$source/$manifest" "dist/$name/pongate-adapter.toml"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            archive="$name.zip"
+            7z a "$archive" "$name" > /dev/null
+          else
+            archive="$name.tar.gz"
+            tar czf "$archive" "$name"
+          fi
+          if command -v sha256sum > /dev/null; then
+            sha256sum "$archive" > "$archive.sha256"
+          else
+            shasum -a 256 "$archive" > "$archive.sha256"
+          fi
+          echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.mysql.outputs.archive != '' }}
+        with:
+          name: pongate-adapter-mysql-${{ matrix.target }}
+          path: |
+            ${{ steps.mysql.outputs.archive }}
+            ${{ steps.mysql.outputs.archive }}.sha256
+
       - uses: actions/upload-artifact@v4
         with:
           name: pongate-${{ matrix.target }}
@@ -104,7 +144,7 @@ jobs:
             ${{ steps.package.outputs.archive }}.sha256
 
   release:
-    name: Publicar GitHub Release
+    name: Publish GitHub release
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -117,7 +157,7 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Notas da release a partir do CHANGELOG.md
+      - name: Extract release notes from CHANGELOG.md
         shell: bash
         run: |
           version="${TAG#v}"
@@ -128,7 +168,7 @@ jobs:
           ' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "Release $TAG" > notes.md
 
-      - name: Criar ou atualizar a release
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

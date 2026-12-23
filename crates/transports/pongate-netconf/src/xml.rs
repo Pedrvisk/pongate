@@ -31,14 +31,14 @@ fn local_name(name: &str) -> String {
 fn start(tag: &BytesStart<'_>) -> Result<Element, String> {
     let mut attrs = Map::new();
     for attr in tag.attributes() {
-        let attr = attr.map_err(|e| format!("atributo XML inválido: {e}"))?;
+        let attr = attr.map_err(|e| format!("invalid XML attribute: {e}"))?;
         let key: &str = attr.key.as_ref();
         if key == "xmlns" || key.starts_with("xmlns:") {
             continue;
         }
         let value = attr
             .normalized_value(XmlVersion::Implicit1_0)
-            .map_err(|e| format!("atributo XML inválido: {e}"))?;
+            .map_err(|e| format!("invalid XML attribute: {e}"))?;
         attrs.insert(
             format!("@{}", local_name(key)),
             Value::String(value.into_owned()),
@@ -98,7 +98,7 @@ pub(crate) fn to_json(xml: &str) -> Result<Value, String> {
     loop {
         let event = reader
             .read_event()
-            .map_err(|e| format!("XML inválido na posição {}: {e}", reader.error_position()))?;
+            .map_err(|e| format!("invalid XML at position {}: {e}", reader.error_position()))?;
         match event {
             Event::Start(tag) => stack.push(start(&tag)?),
             Event::Empty(tag) => {
@@ -111,7 +111,7 @@ pub(crate) fn to_json(xml: &str) -> Result<Value, String> {
             Event::End(_) => {
                 let element = stack
                     .pop()
-                    .ok_or_else(|| "XML com tag de fechamento sobrando".to_owned())?;
+                    .ok_or_else(|| "XML contains an unexpected closing tag".to_owned())?;
                 let (name, value) = finish(element);
                 match stack.last_mut() {
                     Some(parent) => insert(&mut parent.children, name, value),
@@ -129,7 +129,7 @@ pub(crate) fn to_json(xml: &str) -> Result<Value, String> {
                     let name: &str = &entity;
                     top.text.push_str(
                         &resolve_entity(name)
-                            .ok_or_else(|| format!("entidade XML desconhecida: &{name};"))?,
+                            .ok_or_else(|| format!("unknown XML entity: &{name};"))?,
                     );
                 }
             }
@@ -144,7 +144,7 @@ pub(crate) fn to_json(xml: &str) -> Result<Value, String> {
         }
     }
     if !stack.is_empty() {
-        return Err("XML incompleto (tag sem fechamento)".to_owned());
+        return Err("incomplete XML (unclosed tag)".to_owned());
     }
     Ok(Value::Object(root))
 }

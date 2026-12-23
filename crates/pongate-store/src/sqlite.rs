@@ -20,7 +20,7 @@ use crate::{
 fn private_file(path: &std::path::Path) -> Result<()> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let fail = |e: std::io::Error| {
-        StoreError::Backend(format!("não consegui preparar {}: {e}", path.display()))
+        StoreError::Backend(format!("failed to prepare {}: {e}", path.display()))
     };
     match std::fs::OpenOptions::new()
         .write(true)
@@ -37,12 +37,12 @@ fn private_file(path: &std::path::Path) -> Result<()> {
                 // leitura) não dá para mudar, e o banco abre mesmo assim.
                 match std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
                     Ok(()) => tracing::info!(
-                        "permissão de {} fechada para 0600 (era {:o})",
+                        "restricted permissions on {} to 0600 (previously {:o})",
                         path.display(),
                         mode & 0o777
                     ),
                     Err(e) => tracing::warn!(
-                        "o banco {} está com permissão {:o} e não consegui fechar para 0600: {e}",
+                        "database {} has permissions {:o}; failed to restrict them to 0600: {e}",
                         path.display(),
                         mode & 0o777
                     ),
@@ -77,7 +77,7 @@ impl SqliteStore {
             let path = std::path::Path::new(path);
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| {
-                    StoreError::Backend(format!("não consegui criar {}: {e}", dir.display()))
+                    StoreError::Backend(format!("failed to create {}: {e}", dir.display()))
                 })?;
             }
             private_file(path)?;

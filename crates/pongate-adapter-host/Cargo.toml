@@ -1,6 +1,6 @@
 [package]
 name = "pongate-adapter-host"
-description = "Adapters do pongate: componentes WebAssembly (wasmtime) que trazem tags de script e drivers, isolados e com permissões"
+description = "WebAssembly and native adapters for Pongate scripts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,17 +21,14 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { workspace = true, features = ["mysql", "tls-rustls-ring-webpki", "chrono", "json"] }
+tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"] }
 toml.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

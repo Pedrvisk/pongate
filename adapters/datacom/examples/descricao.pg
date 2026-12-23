@@ -28,4 +28,4 @@
   </verify>
 </transaction>
 
-<log>{{ device.name }}: {{ interface }} com a descrição {{ descricao }}: {{ ("description " ~ descricao) in cfg.raw }}</log>
+<log>{{ device.name }}: {{ interface }} has description {{ descricao }}: {{ ("description " ~ descricao) in cfg.raw }}</log>

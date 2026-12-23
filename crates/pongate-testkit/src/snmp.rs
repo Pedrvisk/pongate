@@ -39,7 +39,7 @@ impl Default for SnmpAgentOptions {
 
 fn oid(text: &str) -> Oid {
     text.parse()
-        .unwrap_or_else(|e| panic!("OID do testkit inválido: {e}"))
+        .unwrap_or_else(|e| panic!("invalid testkit OID: {e}"))
 }
 
 fn with_index(base: &str, index: u32) -> Oid {

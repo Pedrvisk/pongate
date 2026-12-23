@@ -17,9 +17,9 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "pongate", version, about = "Automação de equipamentos de rede")]
+#[command(name = "pongate", version, about = "Network device automation")]
 struct Cli {
-    /// Mostra logs de depuração (repita para mais detalhes: -vv)
+    /// Show debug logs (repeat for more detail: -vv)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
@@ -32,56 +32,55 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Verifica a sintaxe de um ou mais scripts .pg
+    /// Check the syntax of one or more .pg scripts
     Validate {
-        /// Arquivos de script
+        /// Script files
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Mostra a árvore do script analisado
+        /// Show the parsed script tree
         #[arg(long)]
         tree: bool,
     },
-    /// Executa um script .pg em um equipamento
+    /// Run a .pg script on a device
     Run(Box<run::RunArgs>),
-    /// Equipamentos do inventário
+    /// Inventory devices
     #[command(subcommand)]
     Device(inventory::DeviceCommand),
-    /// Grupos de equipamentos (herdam credencial e variáveis)
+    /// Device groups (members inherit credentials and variables)
     #[command(subcommand)]
     Group(inventory::GroupCommand),
-    /// Tipos de dispositivo (roteador, switch, OLT ...)
+    /// Device kinds (router, switch, OLT, etc.)
     #[command(subcommand)]
     Kind(inventory::KindCommand),
-    /// Credenciais cifradas no cofre
+    /// Credentials encrypted in the vault
     #[command(subcommand)]
     Credential(inventory::CredentialCommand),
-    /// Chave mestra do cofre
+    /// Vault master key
     #[command(subcommand)]
     Vault(inventory::VaultCommand),
-    /// Import/export do inventário em YAML
+    /// Import or export inventory as YAML
     #[command(subcommand)]
     Inventory(inventory::InventoryCommand),
-    /// Agendamentos: script + equipamentos (por tipo, plataforma, grupo,
-    /// tag) + cron, com no máximo N equipamentos por vez
+    /// Schedule scripts with cron for devices filtered by kind, platform,
+    /// group, or tag, with a limit on concurrent devices
     #[command(subcommand)]
     Schedule(schedule::ScheduleCommand),
-    /// Chaves de acesso à API do pongated (escopo read, run ou admin)
+    /// API keys for pongated (read, run, or admin scope)
     #[command(subcommand)]
     Apikey(apikey::ApiKeyCommand),
-    /// Histórico de execuções gravado no banco
+    /// Execution history stored in the database
     #[command(subcommand)]
     History(history::HistoryCommand),
-    /// Devolve um equipamento à configuração guardada no backup de uma
-    /// execução (mostra o diff antes)
+    /// Restore a device configuration from a run backup (show the diff first)
     Rollback(Box<rollback::RollbackArgs>),
-    /// Adapters: tags de script e drivers extras em WebAssembly, isolados
+    /// Manage adapters that add script tags or device drivers
     #[command(subcommand)]
     Adapter(adapter::AdapterCommand),
-    /// Bancos de dados compilados neste binário
+    /// List database backends built into this binary
     Databases,
-    /// Lista os drivers de fabricante disponíveis
+    /// List available drivers
     Drivers {
-        /// Diretório com drivers próprios em TOML
+        /// Directory containing custom TOML drivers
         #[arg(long, value_name = "DIR")]
         drivers_dir: Option<PathBuf>,
     },
@@ -93,7 +92,7 @@ fn main() -> ExitCode {
     match dispatch(cli) {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("erro: {err:#}");
+            eprintln!("error: {err:#}");
             ExitCode::FAILURE
         }
     }
@@ -138,7 +137,7 @@ fn block_on(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("não consegui iniciar o runtime")?;
+        .context("could not start the runtime")?;
     runtime.block_on(future)
 }
 
@@ -159,12 +158,12 @@ fn validate(files: &[PathBuf], tree: bool) -> anyhow::Result<ExitCode> {
     let mut failed = false;
     for path in files {
         let source = std::fs::read_to_string(path)
-            .with_context(|| format!("não consegui ler {}", path.display()))?;
+            .with_context(|| format!("could not read {}", path.display()))?;
         match pongate_script::parse(&source) {
             Ok(script) => {
                 let blocks = script.blocks();
                 println!(
-                    "ok  {} ({} nós, {} blocos)",
+                    "ok  {} ({} nodes, {} blocks)",
                     path.display(),
                     script.nodes.len(),
                     blocks.len()
@@ -176,7 +175,7 @@ fn validate(files: &[PathBuf], tree: bool) -> anyhow::Result<ExitCode> {
             Err(err) => {
                 failed = true;
                 eprintln!(
-                    "erro {}:{}:{}: {}",
+                    "error {}:{}:{}: {}",
                     path.display(),
                     err.line,
                     err.column,

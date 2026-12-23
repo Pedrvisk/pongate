@@ -19,4 +19,4 @@
 
 <telnet as="vlans">show vlan brief</telnet>
 
-<log>{{ device.name }}: VLAN {{ vlan }} criada pelo Telnet com o nome {{ model | replace("-", "_") }}</log>
+<log>{{ device.name }}: VLAN {{ vlan }} created over Telnet with the name {{ model | replace("-", "_") }}</log>

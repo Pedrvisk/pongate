@@ -1,49 +1,49 @@
 /// Erros do inventário e do cofre.
 #[derive(Debug, thiserror::Error)]
 pub enum InventoryError {
-    #[error("{kind} `{name}` não existe")]
+    #[error("{kind} `{name}` does not exist")]
     NotFound { kind: &'static str, name: String },
 
-    #[error("{kind} `{name}` já existe")]
+    #[error("{kind} `{name}` already exists")]
     AlreadyExists { kind: &'static str, name: String },
 
-    #[error("{kind} `{name}` está em uso por {by}")]
+    #[error("{kind} `{name}` is in use by {by}")]
     InUse {
         kind: &'static str,
         name: String,
         by: String,
     },
 
-    #[error("nome inválido {0:?}: use letras, números, `-`, `_`, `.` ou `:`")]
+    #[error("invalid name {0:?}: use letters, numbers, `-`, `_`, `.`, or `:`")]
     InvalidName(String),
 
     #[error(
-        "nome de tipo inválido {0:?}: use minúsculas, números, `_`, `-` ou `:`, começando com letra"
+        "invalid kind name {0:?}: use lowercase letters, numbers, `_`, `-`, or `:`, starting with a letter"
     )]
     InvalidKindName(String),
 
-    #[error("o tipo `{name}` é {origin} e não pode ser alterado nem removido")]
+    #[error("{origin} kind `{name}` cannot be changed or removed")]
     ReadOnlyKind { name: String, origin: String },
 
-    #[error("o equipamento `{0}` não tem credencial (nem própria nem herdada de um grupo)")]
+    #[error("device `{0}` has no credential (neither its own nor inherited from a group)")]
     NoCredential(String),
 
-    #[error("a chave mestra não confere com a deste inventário")]
+    #[error("master key does not match this inventory")]
     WrongKey,
 
-    #[error("chave mestra inválida: {0}")]
+    #[error("invalid master key: {0}")]
     InvalidKey(String),
 
-    #[error("dado corrompido em {0}")]
+    #[error("corrupt data in {0}")]
     Corrupt(String),
 
     #[error(transparent)]
     Store(#[from] pongate_store::StoreError),
 
-    #[error("erro de E/S: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("YAML inválido: {0}")]
+    #[error("invalid YAML: {0}")]
     Yaml(String),
 }
 

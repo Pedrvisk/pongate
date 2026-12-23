@@ -19,69 +19,67 @@ use crate::run::{load_drivers, parse_vars};
 
 #[derive(Subcommand)]
 pub enum DeviceCommand {
-    /// Cadastra um equipamento
+    /// Add a device
     Add(DeviceAdd),
-    /// Altera um equipamento
+    /// Update a device
     Edit(DeviceEdit),
-    /// Lista os equipamentos
+    /// List devices
     List {
-        /// Só os do grupo
+        /// Filter by group
         #[arg(long)]
         group: Option<String>,
-        /// Só os com a tag
+        /// Filter by tag
         #[arg(long)]
         tag: Option<String>,
-        /// Só os do tipo (o próprio ou o herdado do grupo), ex.: --kind olt
+        /// Filter by device kind (explicit or inherited), e.g. --kind olt
         #[arg(long)]
         kind: Option<String>,
-        /// Saída em JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Mostra um equipamento com as variáveis e a credencial herdadas
+    /// Show a device with its inherited variables and credential
     Show {
         name: String,
-        /// Saída em JSON
+        /// Output as JSON
         #[arg(long)]
         json: bool,
     },
-    /// Remove um equipamento
+    /// Remove a device
     Remove { name: String },
 }
 
 #[derive(Args)]
 pub struct DeviceAdd {
-    /// Nome único (`device.name` no script)
+    /// Unique name (`device.name` in scripts)
     name: String,
-    /// Endereço IP ou nome DNS
+    /// IP address or DNS name
     #[arg(long)]
     host: String,
-    /// Driver de fabricante (veja `pongate drivers`)
+    /// Device driver (see `pongate drivers`)
     #[arg(long, default_value = "generic")]
     platform: String,
-    /// Tipo de dispositivo: router, switch, olt ... (veja `pongate kind
-    /// list`). Sem ele, vale o do grupo
+    /// Device kind, such as router, switch, or olt (see `pongate kind list`).
+    /// Defaults to the inherited group kind
     #[arg(long)]
     kind: Option<String>,
-    /// Porta por protocolo, ex.: --port ssh=2222 (pode repetir)
-    #[arg(long = "port", value_name = "PROTOCOLO=PORTA")]
+    /// Port by protocol, e.g. --port ssh=2222 (repeatable)
+    #[arg(long = "port", value_name = "PROTOCOL=PORT")]
     ports: Vec<String>,
-    /// Grupo (pode repetir; a ordem define a herança, o último vence)
+    /// Group (repeatable, last group takes precedence for inherited values)
     #[arg(long = "group")]
     groups: Vec<String>,
-    /// Tag (pode repetir)
+    /// Tag (repeatable)
     #[arg(long = "tag")]
     tags: Vec<String>,
-    /// Variável do equipamento, ex.: --var site=sp (pode repetir)
-    #[arg(long = "var", value_name = "NOME=VALOR")]
+    /// Device variable, e.g. --var site=sp (repeatable)
+    #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
-    /// Credencial do cofre usada por este equipamento (senão vale a do
-    /// grupo)
+    /// Vault credential for this device (defaults to the inherited group credential)
     #[arg(long)]
     credential: Option<String>,
-    /// Credencial só para um protocolo, ex.: --credential-for snmp=comunidade
-    /// (pode repetir)
-    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    /// Protocol-specific credential, e.g. --credential-for snmp=community (repeatable)
+    #[arg(long = "credential-for", value_name = "PROTOCOL=CREDENTIAL")]
     protocol_credentials: Vec<String>,
 }
 
@@ -92,45 +90,45 @@ pub struct DeviceEdit {
     host: Option<String>,
     #[arg(long)]
     platform: Option<String>,
-    /// Tipo de dispositivo
+    /// Device kind
     #[arg(long, conflicts_with = "unset_kind")]
     kind: Option<String>,
-    /// Tira o tipo próprio (passa a valer o do grupo)
+    /// Clear the device kind and inherit it from the group
     #[arg(long)]
     unset_kind: bool,
-    /// Define a porta de um protocolo, ex.: --port ssh=2222
-    #[arg(long = "port", value_name = "PROTOCOLO=PORTA")]
+    /// Set a protocol port, e.g. --port ssh=2222
+    #[arg(long = "port", value_name = "PROTOCOL=PORT")]
     ports: Vec<String>,
-    /// Volta o protocolo para a porta padrão
-    #[arg(long = "unset-port", value_name = "PROTOCOLO")]
+    /// Reset the protocol to its default port
+    #[arg(long = "unset-port", value_name = "PROTOCOL")]
     unset_ports: Vec<String>,
-    /// Coloca no grupo (vai para o fim da lista)
+    /// Add the group to the end of the list
     #[arg(long = "add-group")]
     add_groups: Vec<String>,
-    /// Tira do grupo
+    /// Remove the device from the group
     #[arg(long = "remove-group")]
     remove_groups: Vec<String>,
     #[arg(long = "add-tag")]
     add_tags: Vec<String>,
     #[arg(long = "remove-tag")]
     remove_tags: Vec<String>,
-    /// Define uma variável
-    #[arg(long = "var", value_name = "NOME=VALOR")]
+    /// Set a variable
+    #[arg(long = "var", value_name = "NAME=VALUE")]
     vars: Vec<String>,
-    /// Remove uma variável
-    #[arg(long = "unset-var", value_name = "NOME")]
+    /// Remove a variable
+    #[arg(long = "unset-var", value_name = "NAME")]
     unset_vars: Vec<String>,
-    /// Usa esta credencial do cofre
+    /// Use this vault credential
     #[arg(long, conflicts_with = "no_credential")]
     credential: Option<String>,
-    /// Tira a credencial própria (passa a valer a do grupo)
+    /// Clear the device credential and inherit it from the group
     #[arg(long)]
     no_credential: bool,
-    /// Credencial só para um protocolo, ex.: --credential-for snmp=comunidade
-    #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+    /// Protocol-specific credential, e.g. --credential-for snmp=community
+    #[arg(long = "credential-for", value_name = "PROTOCOL=CREDENTIAL")]
     protocol_credentials: Vec<String>,
-    /// Tira a credencial própria do protocolo
-    #[arg(long = "unset-credential-for", value_name = "PROTOCOLO")]
+    /// Clear the device's protocol-specific credential
+    #[arg(long = "unset-credential-for", value_name = "PROTOCOL")]
     unset_protocol_credentials: Vec<String>,
 }
 
@@ -142,7 +140,7 @@ fn parse_ports(items: &[String]) -> anyhow::Result<BTreeMap<String, u16>> {
             .and_then(|(proto, port)| Some((proto.trim(), port.trim().parse::<u16>().ok()?)))
             .filter(|(proto, port)| !proto.is_empty() && *port > 0);
         let Some((proto, port)) = parsed else {
-            bail!("--port {item:?}: use PROTOCOLO=PORTA, ex.: ssh=2222");
+            bail!("--port {item:?}: use PROTOCOL=PORT, e.g. ssh=2222");
         };
         out.insert(proto.to_owned(), port);
     }
@@ -158,7 +156,7 @@ pub fn parse_protocol_credentials(items: &[String]) -> anyhow::Result<BTreeMap<S
             .map(|(p, c)| (p.trim(), c.trim()))
             .filter(|(p, c)| !p.is_empty() && !c.is_empty());
         let Some((protocol, credential)) = parsed else {
-            bail!("--credential-for {item:?}: use PROTOCOLO=CREDENCIAL, ex.: snmp=comunidade");
+            bail!("--credential-for {item:?}: use PROTOCOL=CREDENTIAL, e.g. snmp=community");
         };
         out.insert(protocol.to_owned(), credential.to_owned());
     }
@@ -195,7 +193,7 @@ fn warn_platform(platform: &str, store: &StoreArgs) {
         && drivers.get(platform).is_none()
     {
         eprintln!(
-            "aviso: plataforma `{platform}` não é um driver embutido (disponíveis: {}); use --drivers-dir no `run`",
+            "warning: platform `{platform}` is not a built-in driver (available: {}). Use --drivers-dir with `run`",
             drivers.names().collect::<Vec<_>>().join(", ")
         );
     }
@@ -219,7 +217,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                     protocol_credentials: parse_protocol_credentials(&args.protocol_credentials)?,
                 })
                 .await?;
-            println!("equipamento {} cadastrado", args.name);
+            println!("Added device {}", args.name);
         }
         DeviceCommand::Edit(args) => {
             let mut entry = inventory.device(&args.name).await?;
@@ -260,7 +258,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 entry.protocol_credentials.remove(protocol);
             }
             inventory.save_device(&entry).await?;
-            println!("equipamento {} alterado", args.name);
+            println!("Updated device {}", args.name);
         }
         DeviceCommand::List {
             group,
@@ -297,7 +295,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             if json {
                 println!("{}", serde_json::to_string_pretty(&devices)?);
             } else if devices.is_empty() {
-                eprintln!("nenhum equipamento");
+                eprintln!("No devices found");
             } else {
                 let rows = devices
                     .iter()
@@ -315,13 +313,13 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                     .collect();
                 table(
                     &[
-                        "NOME",
+                        "NAME",
                         "HOST",
-                        "TIPO",
-                        "PLATAFORMA",
-                        "GRUPOS",
+                        "KIND",
+                        "PLATFORM",
+                        "GROUPS",
                         "TAGS",
-                        "CREDENCIAL",
+                        "CREDENTIAL",
                     ],
                     rows,
                 );
@@ -344,38 +342,38 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
                 });
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
-                println!("nome:        {}", device.name);
+                println!("name:        {}", device.name);
                 println!("host:        {}", device.host);
                 match &device.kind {
                     Some(kind) => {
                         let label = inventory.kind(kind).await.map(|k| k.label).ok();
                         match label {
-                            Some(label) => println!("tipo:        {kind} ({label})"),
-                            None => println!("tipo:        {kind}"),
+                            Some(label) => println!("kind:        {kind} ({label})"),
+                            None => println!("kind:        {kind}"),
                         }
                     }
-                    None => println!("tipo:        -"),
+                    None => println!("kind:        -"),
                 }
-                println!("plataforma:  {}", device.platform);
+                println!("platform:    {}", device.platform);
                 if !device.ports.is_empty() {
                     let ports: Vec<_> = device
                         .ports
                         .iter()
                         .map(|(p, n)| format!("{p}={n}"))
                         .collect();
-                    println!("portas:      {}", ports.join(", "));
+                    println!("ports:       {}", ports.join(", "));
                 }
-                println!("grupos:      {}", list_or_dash(&device.groups));
+                println!("groups:      {}", list_or_dash(&device.groups));
                 println!("tags:        {}", list_or_dash(&device.tags));
                 match (credential, source) {
-                    (Some(c), Some(s)) => println!("credencial:  {c} ({s})"),
-                    _ => println!("credencial:  - (nenhuma)"),
+                    (Some(c), Some(s)) => println!("credential:  {c} ({s})"),
+                    _ => println!("credential:  - (none)"),
                 }
                 for (protocol, (c, s)) in &by_protocol {
                     println!("  {protocol}: {c} ({s})");
                 }
                 if !device.vars.is_empty() {
-                    println!("variáveis (já com as dos grupos):");
+                    println!("variables (including inherited group variables):");
                     for (k, v) in &device.vars {
                         println!("  {k} = {v}");
                     }
@@ -384,7 +382,7 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
         }
         DeviceCommand::Remove { name } => {
             inventory.remove_device(&name).await?;
-            println!("equipamento {name} removido");
+            println!("Removed device {name}");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -434,61 +432,61 @@ pub fn table(headers: &[&str], rows: Vec<Vec<String>>) {
 
 #[derive(Subcommand)]
 pub enum GroupCommand {
-    /// Cria um grupo
+    /// Create a group
     Add {
         name: String,
         #[arg(long)]
         description: Option<String>,
-        /// Credencial herdada pelos equipamentos do grupo
+        /// Credential inherited by group members
         #[arg(long)]
         credential: Option<String>,
-        /// Tipo de dispositivo herdado pelos membros sem tipo próprio
+        /// Device kind inherited by members without an explicit kind
         #[arg(long)]
         kind: Option<String>,
-        /// Credencial de um protocolo herdada pelos membros, ex.:
-        /// --credential-for snmp=comunidade
-        #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+        /// Protocol-specific credential inherited by group members,
+        /// e.g. --credential-for snmp=community
+        #[arg(long = "credential-for", value_name = "PROTOCOL=CREDENTIAL")]
         protocol_credentials: Vec<String>,
-        /// Variável herdada, ex.: --var site=sp (pode repetir)
-        #[arg(long = "var", value_name = "NOME=VALOR")]
+        /// Inherited variable, e.g. --var site=sp (repeatable)
+        #[arg(long = "var", value_name = "NAME=VALUE")]
         vars: Vec<String>,
     },
-    /// Altera um grupo
+    /// Update a group
     Edit {
         name: String,
         #[arg(long)]
         description: Option<String>,
         #[arg(long, conflicts_with = "no_credential")]
         credential: Option<String>,
-        /// Tira a credencial do grupo
+        /// Clear the group credential
         #[arg(long)]
         no_credential: bool,
         #[arg(long, conflicts_with = "unset_kind")]
         kind: Option<String>,
-        /// Tira o tipo do grupo
+        /// Clear the group device kind
         #[arg(long)]
         unset_kind: bool,
-        #[arg(long = "credential-for", value_name = "PROTOCOLO=CREDENCIAL")]
+        #[arg(long = "credential-for", value_name = "PROTOCOL=CREDENTIAL")]
         protocol_credentials: Vec<String>,
-        #[arg(long = "unset-credential-for", value_name = "PROTOCOLO")]
+        #[arg(long = "unset-credential-for", value_name = "PROTOCOL")]
         unset_protocol_credentials: Vec<String>,
-        #[arg(long = "var", value_name = "NOME=VALOR")]
+        #[arg(long = "var", value_name = "NAME=VALUE")]
         vars: Vec<String>,
-        #[arg(long = "unset-var", value_name = "NOME")]
+        #[arg(long = "unset-var", value_name = "NAME")]
         unset_vars: Vec<String>,
     },
-    /// Lista os grupos
+    /// List groups
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Mostra um grupo e seus equipamentos
+    /// Show a group and its devices
     Show {
         name: String,
         #[arg(long)]
         json: bool,
     },
-    /// Remove um grupo sem equipamentos
+    /// Remove an empty group
     Remove { name: String },
 }
 
@@ -512,7 +510,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 vars: vars_map(&vars)?,
             };
             inventory.add_group(&group).await?;
-            println!("grupo {name} criado");
+            println!("Created group {name}");
         }
         GroupCommand::Edit {
             name,
@@ -551,7 +549,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 group.vars.remove(var);
             }
             inventory.save_group(&group).await?;
-            println!("grupo {name} alterado");
+            println!("Updated group {name}");
         }
         GroupCommand::List { json } => {
             let groups = inventory.groups().await?;
@@ -565,7 +563,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
             if json {
                 println!("{}", serde_json::to_string_pretty(&groups)?);
             } else if groups.is_empty() {
-                eprintln!("nenhum grupo");
+                eprintln!("No groups found");
             } else {
                 let rows = groups
                     .iter()
@@ -580,7 +578,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                     })
                     .collect();
                 table(
-                    &["NOME", "EQUIPAMENTOS", "TIPO", "CREDENCIAL", "DESCRIÇÃO"],
+                    &["NAME", "DEVICES", "KIND", "CREDENTIAL", "DESCRIPTION"],
                     rows,
                 );
             }
@@ -599,21 +597,21 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
                 value["devices"] = json!(members);
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
-                println!("nome:          {}", group.name);
+                println!("name:          {}", group.name);
                 if let Some(d) = &group.description {
-                    println!("descrição:     {d}");
+                    println!("description:   {d}");
                 }
-                println!("tipo:          {}", group.kind.as_deref().unwrap_or("-"));
+                println!("kind:          {}", group.kind.as_deref().unwrap_or("-"));
                 println!(
-                    "credencial:    {}",
+                    "credential:    {}",
                     group.credential.as_deref().unwrap_or("-")
                 );
                 for (protocol, c) in &group.protocol_credentials {
                     println!("  {protocol}: {c}");
                 }
-                println!("equipamentos:  {}", list_or_dash(&members));
+                println!("devices:       {}", list_or_dash(&members));
                 if !group.vars.is_empty() {
-                    println!("variáveis:");
+                    println!("variables:");
                     for (k, v) in &group.vars {
                         println!("  {k} = {v}");
                     }
@@ -622,7 +620,7 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
         }
         GroupCommand::Remove { name } => {
             inventory.remove_group(&name).await?;
-            println!("grupo {name} removido");
+            println!("Removed group {name}");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -632,28 +630,27 @@ pub async fn group(command: GroupCommand, store: &StoreArgs) -> anyhow::Result<E
 
 #[derive(Subcommand)]
 pub enum KindCommand {
-    /// Lista os tipos (embutidos e personalizados) com quantos
-    /// equipamentos usam cada um
+    /// List built-in and custom device kinds with their device counts
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Mostra um tipo e quem usa
+    /// Show a device kind and the devices using it
     Show {
         name: String,
         #[arg(long)]
         json: bool,
     },
-    /// Cria um tipo personalizado, ex.: pongate kind add olt_xgs --label "OLT XGS-PON"
+    /// Create a custom kind, e.g. pongate kind add olt_xgs --label "OLT XGS-PON"
     Add {
         name: String,
-        /// Nome para mostrar
+        /// Display label
         #[arg(long)]
         label: String,
         #[arg(long)]
         description: Option<String>,
     },
-    /// Altera o nome para mostrar ou a descrição de um tipo personalizado
+    /// Change the label or description of a custom kind
     Edit {
         name: String,
         #[arg(long)]
@@ -661,7 +658,7 @@ pub enum KindCommand {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Remove um tipo personalizado sem uso
+    /// Remove an unused custom kind
     Remove { name: String },
 }
 
@@ -710,7 +707,7 @@ pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<Exi
                         ]
                     })
                     .collect();
-                table(&["TIPO", "NOME", "EQUIPAMENTOS", "ORIGEM"], rows);
+                table(&["KIND", "NAME", "DEVICES", "SOURCE"], rows);
             }
         }
         KindCommand::Show { name, json } => {
@@ -722,13 +719,13 @@ pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<Exi
                 value["used_by"] = json!(users);
                 println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
-                println!("tipo:       {}", kind.name);
-                println!("nome:       {}", kind.label);
+                println!("kind:        {}", kind.name);
+                println!("label:       {}", kind.label);
                 if let Some(d) = &kind.description {
-                    println!("descrição:  {d}");
+                    println!("description: {d}");
                 }
-                println!("origem:     {}", kind.source);
-                println!("usado por:  {}", list_or_dash(&users));
+                println!("source:      {}", kind.source);
+                println!("used by:     {}", list_or_dash(&users));
             }
         }
         KindCommand::Add {
@@ -739,7 +736,7 @@ pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<Exi
             let mut kind = DeviceKind::custom(&name, label);
             kind.description = description.filter(|d| !d.is_empty());
             inventory.add_kind(&kind).await?;
-            println!("tipo {name} criado");
+            println!("Created kind {name}");
         }
         KindCommand::Edit {
             name,
@@ -754,11 +751,11 @@ pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<Exi
                 kind.description = Some(description).filter(|d| !d.is_empty());
             }
             inventory.save_kind(&kind).await?;
-            println!("tipo {name} alterado");
+            println!("Updated kind {name}");
         }
         KindCommand::Remove { name } => {
             inventory.remove_kind(&name).await?;
-            println!("tipo {name} removido");
+            println!("Removed kind {name}");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -768,27 +765,27 @@ pub async fn kind(command: KindCommand, store: &StoreArgs) -> anyhow::Result<Exi
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum CredentialType {
-    /// Usuário e senha (com senha de enable opcional)
+    /// Username and password (optional enable password)
     Password,
-    /// Chave privada SSH
+    /// SSH private key
     Key,
-    /// Community SNMP v1/v2c
+    /// SNMP v1/v2c community
     SnmpCommunity,
 }
 
 #[derive(Subcommand)]
 pub enum CredentialCommand {
-    /// Guarda uma credencial cifrada no cofre. Os segredos vêm das
-    /// variáveis de ambiente ou são pedidos no terminal, nunca de argumentos
+    /// Encrypt and store a vault credential. Read secrets from the environment
+    /// or prompt in the terminal, never from command-line arguments
     Add(CredentialAdd),
-    /// Lista as credenciais (sem segredos)
+    /// List credentials without secrets
     List {
         #[arg(long)]
         json: bool,
     },
-    /// Mostra o tipo e o usuário de uma credencial (segredos mascarados)
+    /// Show the credential type and username, masking secrets
     Show { name: String },
-    /// Remove uma credencial sem uso
+    /// Remove an unused credential
     Remove { name: String },
 }
 
@@ -797,17 +794,16 @@ pub struct CredentialAdd {
     name: String,
     #[arg(long = "type", value_enum, default_value_t = CredentialType::Password)]
     kind: CredentialType,
-    /// Usuário (password e key)
+    /// Username (password and key)
     #[arg(short, long)]
     username: Option<String>,
-    /// Arquivo da chave privada (type key)
-    #[arg(long, value_name = "ARQUIVO")]
+    /// Private key file (key type)
+    #[arg(long, value_name = "FILE")]
     private_key: Option<PathBuf>,
-    /// Pede também a senha de enable (se PONGATE_ENABLE_PASSWORD não
-    /// estiver definida)
+    /// Prompt for the enable password if PONGATE_ENABLE_PASSWORD is not set
     #[arg(long)]
     enable: bool,
-    /// Substitui uma credencial existente (troca de senha)
+    /// Replace an existing credential (for password rotation)
     #[arg(long)]
     replace: bool,
 }
@@ -820,12 +816,12 @@ pub(crate) fn secret(env: &str, prompt: &str) -> anyhow::Result<Secret> {
         return Ok(Secret::new(value));
     }
     if !std::io::stdin().is_terminal() {
-        bail!("defina {env} (não há terminal para perguntar)");
+        bail!("set {env} (no terminal available to prompt)");
     }
     let value = rpassword::prompt_password(format!("{prompt}: "))
-        .with_context(|| format!("não consegui ler {prompt}"))?;
+        .with_context(|| format!("could not read {prompt}"))?;
     if value.is_empty() {
-        bail!("{prompt} vazia");
+        bail!("{prompt} cannot be empty");
     }
     Ok(Secret::new(value))
 }
@@ -838,14 +834,14 @@ fn optional_secret(env: &str) -> Option<Secret> {
 }
 
 fn build_credential(args: &CredentialAdd) -> anyhow::Result<Credential> {
-    let username = || args.username.clone().context("informe o usuário com -u");
+    let username = || args.username.clone().context("supply a username with -u");
     let kind = match args.kind {
         CredentialType::Password => {
             let username = username()?;
-            let password = secret("PONGATE_PASSWORD", "Senha")?;
+            let password = secret("PONGATE_PASSWORD", "Password")?;
             let enable = match optional_secret("PONGATE_ENABLE_PASSWORD") {
                 Some(enable) => Some(enable),
-                None if args.enable => Some(secret("PONGATE_ENABLE_PASSWORD", "Senha de enable")?),
+                None if args.enable => Some(secret("PONGATE_ENABLE_PASSWORD", "Enable password")?),
                 None => None,
             };
             CredentialKind::Password {
@@ -859,9 +855,9 @@ fn build_credential(args: &CredentialAdd) -> anyhow::Result<Credential> {
             let path = args
                 .private_key
                 .as_ref()
-                .context("informe o arquivo da chave com --private-key")?;
+                .context("supply the key file with --private-key")?;
             let private_key = std::fs::read_to_string(path)
-                .with_context(|| format!("não consegui ler a chave {}", path.display()))?;
+                .with_context(|| format!("could not read key {}", path.display()))?;
             CredentialKind::Key {
                 username,
                 private_key: Secret::new(private_key),
@@ -886,11 +882,11 @@ pub async fn credential(command: CredentialCommand, store: &StoreArgs) -> anyhow
             let credential = build_credential(&args)?;
             if args.replace {
                 let created = inventory.save_credential(&vault, &credential).await?;
-                let verb = if created { "guardada" } else { "substituída" };
-                println!("credencial {} {verb}", args.name);
+                let verb = if created { "stored" } else { "replaced" };
+                println!("Credential {} {verb}", args.name);
             } else {
                 inventory.add_credential(&vault, &credential).await?;
-                println!("credencial {} guardada", args.name);
+                println!("Stored credential {}", args.name);
             }
         }
         CredentialCommand::List { json } => {
@@ -898,26 +894,26 @@ pub async fn credential(command: CredentialCommand, store: &StoreArgs) -> anyhow
             if json {
                 println!("{}", serde_json::to_string_pretty(&credentials)?);
             } else if credentials.is_empty() {
-                eprintln!("nenhuma credencial");
+                eprintln!("No credentials found");
             } else {
                 let rows = credentials
                     .into_iter()
                     .map(|c| vec![c.name, c.kind, c.used_by.to_string()])
                     .collect();
-                table(&["NOME", "TIPO", "EM USO"], rows);
+                table(&["NAME", "KIND", "IN USE"], rows);
             }
         }
         CredentialCommand::Show { name } => {
             let credential = inventory.credential(&store.vault()?, &name).await?;
-            println!("nome:     {}", credential.name);
+            println!("name:     {}", credential.name);
             let mask = |s: &Option<Secret>| if s.is_some() { "***" } else { "-" };
             match &credential.kind {
                 CredentialKind::Password {
                     username, enable, ..
                 } => {
-                    println!("tipo:     password");
-                    println!("usuário:  {username}");
-                    println!("senha:    ***");
+                    println!("type:     password");
+                    println!("username: {username}");
+                    println!("password: ***");
                     println!("enable:   {}", mask(enable));
                 }
                 CredentialKind::Key {
@@ -925,24 +921,24 @@ pub async fn credential(command: CredentialCommand, store: &StoreArgs) -> anyhow
                     passphrase,
                     ..
                 } => {
-                    println!("tipo:     key");
-                    println!("usuário:  {username}");
-                    println!("chave:    ***");
-                    println!("senha da chave: {}", mask(passphrase));
+                    println!("type:     key");
+                    println!("username: {username}");
+                    println!("key:      ***");
+                    println!("passphrase: {}", mask(passphrase));
                 }
                 CredentialKind::SnmpCommunity { .. } => {
-                    println!("tipo:     snmp_community");
+                    println!("type:     snmp_community");
                     println!("community: ***");
                 }
                 CredentialKind::SnmpV3 { username, .. } => {
-                    println!("tipo:     snmp_v3");
-                    println!("usuário:  {username}");
+                    println!("type:     snmp_v3");
+                    println!("username: {username}");
                 }
             }
         }
         CredentialCommand::Remove { name } => {
             inventory.remove_credential(&name).await?;
-            println!("credencial {name} removida");
+            println!("Removed credential {name}");
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -952,9 +948,9 @@ pub async fn credential(command: CredentialCommand, store: &StoreArgs) -> anyhow
 
 #[derive(Subcommand)]
 pub enum VaultCommand {
-    /// Gera a chave mestra e prepara o banco
+    /// Generate the master key and initialize the database
     Init,
-    /// Mostra banco, origem da chave e se ela confere
+    /// Show the database, master key source, and verification result
     Status,
 }
 
@@ -967,47 +963,47 @@ pub async fn vault(command: VaultCommand, store: &StoreArgs) -> anyhow::Result<E
                     let path = store.key_path()?;
                     if path.exists() {
                         bail!(
-                            "já existe uma chave em {}; ela não será sobrescrita",
+                            "a key already exists at {} and will not be overwritten",
                             path.display()
                         );
                     }
                     let key = MasterKey::generate();
                     key.write_new(&path).with_context(|| {
-                        format!("não consegui gravar a chave em {}", path.display())
+                        format!("could not write the key to {}", path.display())
                     })?;
                     (key, KeySource::File(path))
                 }
             };
             let inventory = store.open().await?;
             inventory.verify_key(&Vault::new(&key)).await?;
-            println!("banco: {}", pongate_store::redact_url(&store.db_url()?));
-            println!("chave: {source}");
+            println!("database: {}", pongate_store::redact_url(&store.db_url()?));
+            println!("key: {source}");
             if let KeySource::File(_) = source {
                 println!(
-                    "Guarde uma cópia da chave em lugar seguro: sem ela as credenciais não podem ser decifradas."
+                    "Keep a copy of the key in a safe place. Credentials cannot be decrypted without it."
                 );
             }
         }
         VaultCommand::Status => {
             let inventory = store.open().await?;
             println!(
-                "banco:        {} ({})",
+                "database:     {} ({})",
                 pongate_store::redact_url(&store.db_url()?),
                 inventory.backend()
             );
-            println!("equipamentos: {}", inventory.devices().await?.len());
-            println!("grupos:       {}", inventory.groups().await?.len());
-            println!("credenciais:  {}", inventory.credentials().await?.len());
+            println!("devices:      {}", inventory.devices().await?.len());
+            println!("groups:       {}", inventory.groups().await?.len());
+            println!("credentials:  {}", inventory.credentials().await?.len());
             match store.master_key() {
                 Ok((key, source)) => match inventory.verify_key(&Vault::new(&key)).await {
-                    Ok(()) => println!("chave:        ok ({source})"),
+                    Ok(()) => println!("key:           ok ({source})"),
                     Err(err) => {
-                        println!("chave:        {err} ({source})");
+                        println!("key:           {err} ({source})");
                         return Ok(ExitCode::FAILURE);
                     }
                 },
                 Err(err) => {
-                    println!("chave:        {err}");
+                    println!("key:           {err}");
                     return Ok(ExitCode::FAILURE);
                 }
             }
@@ -1020,15 +1016,15 @@ pub async fn vault(command: VaultCommand, store: &StoreArgs) -> anyhow::Result<E
 
 #[derive(Subcommand)]
 pub enum InventoryCommand {
-    /// Exporta grupos e equipamentos em YAML (sem segredos)
+    /// Export groups and devices as YAML, without secrets
     Export {
-        /// Arquivo de saída. Padrão: stdout
-        #[arg(short, long, value_name = "ARQUIVO")]
+        /// Output file. Defaults to stdout
+        #[arg(short, long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
-    /// Cria ou atualiza grupos e equipamentos a partir de um YAML
+    /// Create or update groups and devices from YAML
     Import {
-        /// Arquivo YAML
+        /// YAML file
         file: PathBuf,
     },
 }
@@ -1040,13 +1036,13 @@ pub async fn inventory(command: InventoryCommand, store: &StoreArgs) -> anyhow::
             let yaml = inventory.export().await?.to_yaml()?;
             match output {
                 Some(path) => std::fs::write(&path, yaml)
-                    .with_context(|| format!("não consegui gravar {}", path.display()))?,
+                    .with_context(|| format!("could not write {}", path.display()))?,
                 None => print!("{yaml}"),
             }
         }
         InventoryCommand::Import { file } => {
             let source = std::fs::read_to_string(&file)
-                .with_context(|| format!("não consegui ler {}", file.display()))?;
+                .with_context(|| format!("could not read {}", file.display()))?;
             let parsed =
                 InventoryFile::from_yaml(&source).with_context(|| format!("{}", file.display()))?;
             for entry in &parsed.devices {
@@ -1054,7 +1050,7 @@ pub async fn inventory(command: InventoryCommand, store: &StoreArgs) -> anyhow::
             }
             let summary = inventory.import(&parsed).await?;
             println!(
-                "tipos: {} criados, {} atualizados; grupos: {} criados, {} atualizados; equipamentos: {} criados, {} atualizados",
+                "Kinds: {} created, {} updated. Groups: {} created, {} updated. Devices: {} created, {} updated",
                 summary.kinds_created,
                 summary.kinds_updated,
                 summary.groups_created,
