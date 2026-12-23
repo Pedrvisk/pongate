@@ -224,7 +224,6 @@ fn huge_script_parses_in_linear_time() {
         started.elapsed()
     );
 
-    // Um bloco só, com corpo gigante.
     let big = format!("<ssh>{}</ssh>", "linha de comando\n".repeat(500_000));
     assert_eq!(
         parse(&big).unwrap().blocks()[0].body.lines().count(),
@@ -265,7 +264,6 @@ fn empty_and_whitespace_only_scripts() {
     for source in ["", " ", "\n\n\t\r\n", "\u{feff}", "<!-- só comentário -->"] {
         assert!(parse(source).unwrap().nodes.is_empty(), "{source:?}");
     }
-    // Tags vazias.
     assert_eq!(body("<ssh></ssh>"), "");
     assert_eq!(body("<ssh/>"), "");
     assert_eq!(body("<ssh>   \n\t\n</ssh>"), "");

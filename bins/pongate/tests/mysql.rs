@@ -43,7 +43,7 @@ fn install_allow_and_deny() {
     let d = dir.path();
     // Nada liberado no manifesto: instala sem perguntar.
     let (_, stderr) = ok(d, &["adapter", "install", "mysql"], &[]);
-    assert!(stderr.contains("mysql 0.1.0 instalado"), "{stderr}");
+    assert!(stderr.contains("mysql 0.1.0 installed"), "{stderr}");
 
     let out = pongate(d, &["adapter", "allow", "mysql"], &[]);
     assert!(!out.status.success());
@@ -66,11 +66,11 @@ fn install_allow_and_deny() {
         &[],
     );
     assert!(
-        stderr.contains("bancos 10.0.0.5:3306, *.db.lab:3306; segredos banco"),
+        stderr.contains("databases 10.0.0.5:3306, *.db.lab:3306; secrets banco"),
         "{stderr}"
     );
     let (show, _) = ok(d, &["adapter", "show", "mysql"], &[]);
-    assert!(show.contains("liberado depois"), "{show}");
+    assert!(show.contains("Additional grants"), "{show}");
     let (json, _) = ok(d, &["adapter", "list", "--json"], &[]);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(
@@ -83,7 +83,7 @@ fn install_allow_and_deny() {
         &["adapter", "deny", "mysql", "--db", "10.0.0.5:3306"],
         &[],
     );
-    assert!(stderr.contains("bancos *.db.lab:3306;"), "{stderr}");
+    assert!(stderr.contains("databases *.db.lab:3306;"), "{stderr}");
 }
 
 /// O catálogo embutido é cópia de `adapters/mysql` (veja
@@ -193,7 +193,6 @@ fn script_reads_and_writes_real_mysql() {
     assert!(!show.contains(URL_PASSWORD), "{show}");
     assert!(show.contains("pgcli:***@"), "{show}");
 
-    // A receita do adapter, com a URL e a credencial padrão.
     ok(
         d,
         &[
@@ -241,5 +240,5 @@ fn script_reads_and_writes_real_mysql() {
     );
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("não liberado"), "{err}");
+    assert!(err.contains("not allowed"), "{err}");
 }

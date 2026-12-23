@@ -390,7 +390,6 @@ impl Engine {
 
 #[allow(clippy::match_like_matches_macro)] // um braço por protocolo fica mais legível
 fn supported(kind: &BlockKind) -> bool {
-    // Novos protocolos entram aqui conforme forem implementados.
     match kind {
         BlockKind::Ssh => cfg!(feature = "ssh"),
         BlockKind::Telnet => cfg!(feature = "telnet"),
@@ -839,7 +838,6 @@ impl Run<'_> {
                         message,
                     });
                 }
-                // Recusados em `check` antes de começar.
                 Node::If(_) | Node::For(_) | Node::Rhai { .. } => {}
             }
         }
@@ -889,7 +887,6 @@ impl Run<'_> {
         F: FnMut(Event) + Send,
     {
         for (name, raw) in vars {
-            // Variável passada de fora vence o valor padrão do script.
             if let Some(value) = self.input.vars.get(name) {
                 if secret {
                     remember_value(&self.engine.templates, value);

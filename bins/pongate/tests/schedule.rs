@@ -168,7 +168,6 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
         }
         let script = script(d);
 
-        // Erros de cadastro aparecem na hora.
         let (_, err) = fails(
             d,
             &[
@@ -228,7 +227,6 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
         );
         assert!(err.contains("script not found"), "{err}");
 
-        // Só as OLTs com tag huawei, 2 por vez.
         let out = ok(
             d,
             &[
@@ -297,7 +295,6 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
         }
         assert_eq!(peak_overlap(&runs), 2, "{runs:#?}");
 
-        // Resumo gravado no agendamento.
         let show: Value =
             serde_json::from_str(&ok(d, &["schedule", "show", "coleta-huawei", "--json"])).unwrap();
         assert_eq!(show["last_run"]["ok"], 4);
@@ -335,7 +332,6 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
         );
         assert!(!stdout.contains("cisco\"") && !stderr.contains("enable123"));
 
-        // Ligar, desligar, remover.
         ok(d, &["schedule", "disable", "coleta-huawei"]);
         assert!(ok(d, &["schedule", "list"]).contains("disabled"));
         ok(d, &["schedule", "enable", "coleta-huawei"]);
@@ -380,7 +376,6 @@ async fn daemon_fires_on_time() {
                 "accept-any",
             ],
         );
-        // Desligado não dispara.
         ok(
             d,
             &[

@@ -1,7 +1,7 @@
-# Fuzzing do pongate
+# Fuzzing pongate
 
-Alvos do [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) para o
-parser de scripts e para os templates. Precisam do Rust nightly.
+[cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets for script
+parsing and template rendering. They require nightly Rust.
 
 ```bash
 cargo install cargo-fuzz
@@ -9,6 +9,7 @@ cargo +nightly fuzz run parse_script -- -max_total_time=300
 cargo +nightly fuzz run render_template -- -max_total_time=300
 ```
 
-Uma entrada que quebra fica em `fuzz/artifacts/<alvo>/`. Para repetir:
+Inputs that trigger a failure are saved in `fuzz/artifacts/<alvo>/`. To reproduce:
 `cargo +nightly fuzz run parse_script fuzz/artifacts/parse_script/<arquivo>`.
-O CI roda cada alvo por alguns minutos a cada push no `main`.
+Replace `<alvo>` with the target name and `<arquivo>` with the artifact
+filename. CI runs each target for a few minutes on every push to `main`.

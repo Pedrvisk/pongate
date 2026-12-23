@@ -81,13 +81,13 @@ pub enum AdapterCommand {
 #[derive(clap::Args)]
 pub struct PermArgs {
     /// Database `host:port` (repeatable, accepts `*.domain:port` and `host:*`)
-    #[arg(long = "db", value_name = "HOST:PORTA")]
+    #[arg(long = "db", value_name = "HOST:PORT")]
     db: Vec<String>,
     /// HTTP(S) destination `host:port` (repeatable)
-    #[arg(long = "net", value_name = "HOST:PORTA")]
+    #[arg(long = "net", value_name = "HOST:PORT")]
     net: Vec<String>,
     /// Vault credential name the adapter may use (repeatable)
-    #[arg(long = "secret", value_name = "CREDENCIAL")]
+    #[arg(long = "secret", value_name = "CREDENTIAL")]
     secret: Vec<String>,
 }
 
@@ -99,7 +99,7 @@ impl PermArgs {
             db: self.db,
         };
         if perms.is_empty() {
-            bail!("informe --db, --net ou --secret");
+            bail!("Specify --db, --net, or --secret");
         }
         Ok(perms)
     }
@@ -123,7 +123,7 @@ fn info_json(adapter: &Installed) -> serde_json::Value {
 
 fn list_or_none(items: &[String]) -> String {
     if items.is_empty() {
-        "nenhuma".to_owned()
+        "none".to_owned()
     } else {
         items.join(", ")
     }
@@ -134,51 +134,44 @@ fn print_request(manifest: &Manifest) {
     let a = &manifest.adapter;
     println!("adapter:   {} {}", a.name, a.version);
     if !a.description.is_empty() {
-        println!("descrição: {}", a.description);
+        println!("description: {}", a.description);
     }
     if let Some(native) = &a.native {
         println!("native:    {native} (not sandboxed)");
     }
     println!("tags:      {}", list_or_none(&manifest.provides.tags));
     println!("drivers:   {}", list_or_none(&manifest.provides.drivers));
-    println!("rede:      {}", list_or_none(&manifest.permissions.net));
-    println!("segredos:  {}", list_or_none(&manifest.permissions.secrets));
+    println!("network:   {}", list_or_none(&manifest.permissions.net));
+    println!("secrets:   {}", list_or_none(&manifest.permissions.secrets));
     if !manifest.permissions.db.is_empty() {
-        println!("bancos:    {}", list_or_none(&manifest.permissions.db));
+        println!("databases: {}", list_or_none(&manifest.permissions.db));
     }
 }
 
 fn print_installed(adapter: &Installed) {
     print_request(&adapter.manifest);
     println!(
-        "situação:  {}",
+        "status:    {}",
         if adapter.state.enabled {
-            "ligado"
+            "enabled"
         } else {
-            "desligado"
+            "disabled"
         }
     );
     let allowed = &adapter.state.allowed;
     if !allowed.is_empty() {
-        println!("liberado depois (pongate adapter allow):");
-        println!("  rede:     {}", list_or_none(&allowed.net));
-        println!("  bancos:   {}", list_or_none(&allowed.db));
-        println!("  segredos: {}", list_or_none(&allowed.secrets));
+        println!("Additional grants (pongate adapter allow):");
+        println!("  network:   {}", list_or_none(&allowed.net));
+        println!("  databases: {}", list_or_none(&allowed.db));
+        println!("  secrets:   {}", list_or_none(&allowed.secrets));
     }
-    println!("pasta:     {}", adapter.dir.display());
+    println!("directory: {}", adapter.dir.display());
     let config = adapter.effective_config();
     if !adapter.manifest.config.is_empty() {
-        println!("configuração:");
+        println!("configuration:");
         for (key, field) in &adapter.manifest.config {
-            let value = config
-                .get(key)
-                .map(String::as_str)
-                .unwrap_or("(não definida)");
-            let required = if field.required {
-                " (obrigatória)"
-            } else {
-                ""
-            };
+            let value = config.get(key).map(String::as_str).unwrap_or("(not set)");
+            let required = if field.required { " (required)" } else { "" };
             println!("  {key} = {value}{required}");
             if !field.description.is_empty() {
                 println!("    {}", field.description);
@@ -188,7 +181,7 @@ fn print_installed(adapter: &Installed) {
 }
 
 fn ask(question: &str) -> anyhow::Result<bool> {
-    eprint!("{question} [s/N] ");
+    eprint!("{question} [y/N] ");
     std::io::stderr().flush().ok();
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;
@@ -209,7 +202,7 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             match catalog::find(&name).filter(|_| !source.exists()) {
                 Some(entry) => {
                     std::fs::create_dir_all(registry.dir()).with_context(|| {
-                        format!("não consegui criar {}", registry.dir().display())
+                        format!("could not create {}", registry.dir().display())
                     })?;
                     let dir = entry.extract(registry.dir())?;
                     let result = install(&registry, &dir, yes, trust_native);
@@ -225,7 +218,7 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
                 let items: Vec<_> = adapters.iter().map(info_json).collect();
                 println!("{}", serde_json::to_string_pretty(&items)?);
             } else if adapters.is_empty() {
-                eprintln!("nenhum adapter instalado em {}", registry.dir().display());
+                eprintln!("No adapters installed in {}", registry.dir().display());
             } else {
                 for a in &adapters {
                     let m = &a.manifest;
@@ -234,9 +227,9 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
                         m.adapter.name,
                         m.adapter.version,
                         if a.state.enabled {
-                            "ligado"
+                            "enabled"
                         } else {
-                            "desligado"
+                            "disabled"
                         },
                         m.provides.tags.join(", ")
                     );
@@ -257,14 +250,14 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             registry.set_enabled(&name, true)?;
             // Warn immediately if the adapter cannot load with the others.
             if let Err(err) = store.adapters() {
-                eprintln!("aviso: {err:#}");
+                eprintln!("warning: {err:#}");
             }
-            eprintln!("adapter {name} ligado");
+            eprintln!("adapter {name} enabled");
             Ok(ExitCode::SUCCESS)
         }
         AdapterCommand::Disable { name } => {
             registry.set_enabled(&name, false)?;
-            eprintln!("adapter {name} desligado");
+            eprintln!("adapter {name} disabled");
             Ok(ExitCode::SUCCESS)
         }
         AdapterCommand::Config { name, values } => {
@@ -278,18 +271,18 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             for pair in &values {
                 let (key, value) = pair
                     .split_once('=')
-                    .with_context(|| format!("`{pair}` não está no formato CHAVE=VALOR"))?;
+                    .with_context(|| format!("`{pair}` is not in KEY=VALUE format"))?;
                 let value = (!value.is_empty()).then_some(value);
                 registry.set_config(&name, key.trim(), value)?;
             }
-            eprintln!("configuração do adapter {name} atualizada");
+            eprintln!("adapter {name} configuration updated");
             Ok(ExitCode::SUCCESS)
         }
         AdapterCommand::Allow { name, perms } => {
             let installed = registry.allow(&name, &perms.permissions()?)?;
             let p = installed.permissions();
             eprintln!(
-                "adapter {name}: rede {}; bancos {}; segredos {}",
+                "adapter {name}: network {}; databases {}; secrets {}",
                 list_or_none(&p.net),
                 list_or_none(&p.db),
                 list_or_none(&p.secrets)
@@ -300,7 +293,7 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
             let installed = registry.deny(&name, &perms.permissions()?)?;
             let p = installed.permissions();
             eprintln!(
-                "adapter {name}: rede {}; bancos {}; segredos {}",
+                "adapter {name}: network {}; databases {}; secrets {}",
                 list_or_none(&p.net),
                 list_or_none(&p.db),
                 list_or_none(&p.secrets)
@@ -310,15 +303,15 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
         AdapterCommand::Remove { name, yes } => {
             if !yes {
                 if !std::io::stdin().is_terminal() {
-                    bail!("confirme com --yes para remover fora de um terminal");
+                    bail!("Confirm removal with --yes outside a terminal");
                 }
-                if !ask(&format!("remover o adapter {name}?"))? {
-                    eprintln!("nada foi removido");
+                if !ask(&format!("Remove adapter {name}?"))? {
+                    eprintln!("Nothing removed");
                     return Ok(ExitCode::FAILURE);
                 }
             }
             registry.remove(&name)?;
-            eprintln!("adapter {name} removido");
+            eprintln!("adapter {name} removed");
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -352,16 +345,19 @@ fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
     }
     for (m, installed) in &items {
         let status = match installed {
-            Some(i) if i.manifest.adapter.version == m.adapter.version => "instalado".to_owned(),
-            Some(i) => format!("instalado {} (atualize)", i.manifest.adapter.version),
-            None => "disponível".to_owned(),
+            Some(i) if i.manifest.adapter.version == m.adapter.version => "installed".to_owned(),
+            Some(i) => format!(
+                "installed {} (update available)",
+                i.manifest.adapter.version
+            ),
+            None => "available".to_owned(),
         };
         println!(
             "{:<12} {:<8} {:<24} {}",
             m.adapter.name, m.adapter.version, status, m.adapter.description
         );
     }
-    eprintln!("instale com: pongate adapter install <nome>");
+    eprintln!("Install with: pongate adapter install <name>");
     Ok(ExitCode::SUCCESS)
 }
 
@@ -391,24 +387,24 @@ fn install(
     let asks_access = !manifest.permissions.is_empty();
     if asks_access && !yes {
         if !std::io::stdin().is_terminal() {
-            bail!("o adapter pede rede ou segredos; confirme com --yes fora de um terminal");
+            bail!("This adapter requests permissions. Confirm with --yes outside a terminal");
         }
-        if !ask("liberar essas permissões e instalar?")? {
-            eprintln!("nada foi instalado");
+        if !ask("Grant these permissions and install?")? {
+            eprintln!("Nothing installed");
             return Ok(ExitCode::FAILURE);
         }
     }
     let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), trust_native)?;
     let missing = installed.missing_config();
     eprintln!(
-        "adapter {} {} instalado em {}",
+        "adapter {} {} installed in {}",
         installed.name(),
         installed.manifest.adapter.version,
         installed.dir.display()
     );
     if !missing.is_empty() {
         eprintln!(
-            "falta configurar: {} (pongate adapter config {} {}=...)",
+            "Missing configuration: {} (pongate adapter config {} {}=...)",
             missing.join(", "),
             installed.name(),
             missing[0]
@@ -416,7 +412,7 @@ fn install(
     }
     for secret in &installed.permissions().secrets {
         eprintln!(
-            "o segredo `{secret}` vem da credencial de mesmo nome no cofre (pongate credential add {secret} ...)"
+            "Secret `{secret}` uses the vault credential of the same name (pongate credential add {secret} ...)"
         );
     }
     Ok(ExitCode::SUCCESS)

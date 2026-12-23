@@ -58,7 +58,6 @@ async fn custom_kind_lifecycle() {
     assert_eq!(read.source, KindSource::Custom);
 
     kind.label = "OLT 10G".to_owned();
-    // Alterou, não criou.
     assert!(!inv.save_kind(&kind).await.unwrap());
     assert_eq!(inv.kind("olt_xgs").await.unwrap().label, "OLT 10G");
 
@@ -69,7 +68,6 @@ async fn custom_kind_lifecycle() {
         ));
     }
 
-    // Em uso não sai.
     inv.add_device(&device("olt1", Some("olt_xgs"), &[]))
         .await
         .unwrap();
@@ -177,7 +175,6 @@ devices:
         .unwrap();
     assert_eq!(again.export().await.unwrap(), exported);
 
-    // Importar de novo atualiza em vez de duplicar.
     let summary = inv.import(&file).await.unwrap();
     assert_eq!(summary.kinds_created, 0);
     assert_eq!(summary.kinds_updated, 1);

@@ -367,6 +367,5 @@ async fn invalid_utf8_bytes_do_not_break_the_session() {
     let out = cli.command("show raw", TIMEOUT, None).await.unwrap();
     assert!(out.starts_with("descri") && out.ends_with("fim"), "{out:?}");
     assert!(out.contains('\u{fffd}'));
-    // E a sessão continua funcionando.
     assert_eq!(cli.command("show ok", TIMEOUT, None).await.unwrap(), "ok");
 }

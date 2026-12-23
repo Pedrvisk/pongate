@@ -7,7 +7,15 @@ its block body against a MySQL or MariaDB server approved by the administrator.
 with the pongate user's permissions. The adapter checks the database allowlist,
 but the operating system does not enforce that list for the process.
 
-## Build, package, and install
+## Install a release package
+
+Download the `pongate-adapter-mysql` archive for your OS and architecture from
+the [Pongate releases](https://github.com/Pedrvisk/pongate/releases). Extract it
+and run `pongate adapter install <extracted-directory> --trust-native`.
+The prebuilt adapter does not require Rust, a MySQL client, or a MySQL driver
+installation. It still needs a reachable MySQL or MariaDB server.
+
+## Build from source
 
 Run from `adapters/mysql-native` with Rust 1.94 or later:
 
@@ -56,7 +64,8 @@ subject to the host deadline.
 TCP only. URL options for local sockets and CA, certificate, or key paths are
 rejected. Results must fit the 16 MiB IPC frame. If rows are truncated, lower
 `limit` or select smaller columns. Each worker keeps one pool for the current
-destination and login; do not depend on SQL session state across blocks.
+script session, destination, and login. Workers have no session affinity, so
+do not depend on SQL session state across blocks.
 
 ## Test
 

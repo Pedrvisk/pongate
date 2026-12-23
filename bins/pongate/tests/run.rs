@@ -124,7 +124,6 @@ async fn wrong_password_exits_with_failure() {
     assert!(stderr.contains("authentication failed"), "{stderr}");
     assert!(!stderr.contains("errada"));
 
-    // A falha também fica no histórico, com a origem informada.
     let stdout = String::from_utf8_lossy(&history.stdout);
     assert!(history.status.success(), "{stdout}");
     assert!(!stdout.contains("errada"));

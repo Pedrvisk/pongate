@@ -138,7 +138,6 @@ async fn auth_and_scopes() {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // X-API-Key também vale.
     let request = Request::builder()
         .uri("/api/v1/me")
         .header("x-api-key", &api.read)
@@ -193,7 +192,6 @@ async fn auth_and_scopes() {
         .await;
     assert_eq!(status, StatusCode::CREATED);
 
-    // Rota que não existe: 404 em JSON.
     let (status, body) = api
         .call(Method::GET, "/api/v1/nada", Some(&api.read), None)
         .await;
@@ -367,7 +365,6 @@ async fn inventory_crud_and_secrets_never_leave() {
     }
     assert!(everything.contains("snmp_community"));
 
-    // Remoção respeita referências.
     let (status, _) = api
         .call(
             Method::DELETE,
@@ -530,7 +527,6 @@ async fn runs_record_the_key_in_history() {
     let api = api().await;
     lab(&api, server.port).await;
 
-    // Esperando o fim: relatório completo.
     let (status, report) = api
         .call(
             Method::POST,
@@ -594,7 +590,6 @@ async fn runs_record_the_key_in_history() {
     assert_eq!(finished["report"]["ok"], 1, "{finished}");
     assert_eq!(api.get("/api/v1/runs").await[0]["batch"], batch.as_str());
 
-    // Pedidos inválidos.
     for body in [
         json!({ "devices": ["sw-1"] }),
         json!({ "script": "versao", "source": "<log/>", "devices": ["sw-1"] }),

@@ -188,7 +188,6 @@ async fn variables_flow_between_protocols() {
         calls[3].body,
         "interface Gi1/0/2\n description edge-01 vlan 120"
     );
-    // Uma sessão por protocolo, reaproveitada.
     assert_eq!(
         (
             log.connects("ssh"),
@@ -389,7 +388,6 @@ async fn connect_failure_is_a_block_failure() {
             Ok(())
         }
     });
-    // Sem retry: para no primeiro bloco, sem executar nada.
     let (result, _) = run(std::slice::from_ref(&ssh), "<ssh>a</ssh>").await;
     let err = result.unwrap_err().to_string();
     assert!(
@@ -397,7 +395,6 @@ async fn connect_failure_is_a_block_failure() {
         "{err}"
     );
     assert!(log.lock().unwrap().calls().is_empty());
-    // Com retry: a terceira tentativa conecta.
     let (result, events) = run(&[ssh], "<ssh as=\"x\" on_error=\"retry(5)\">a</ssh>").await;
     assert_eq!(result.unwrap().vars["x"]["raw"], "eco: a");
     assert_eq!(failed_next(&events), ["retry"]);
@@ -461,7 +458,6 @@ async fn template_errors_point_to_the_line_and_stop_before_sending() {
         assert_eq!(log.bodies(), ["show a"]);
         log.assert_clean();
     }
-    // Erro de template em atributo também.
     let log2 = new_log();
     let (result, _) = run(&[echo(&log2, "ssh")], "<ssh timeout=\"{{ t }}\">x</ssh>").await;
     assert!(matches!(result, Err(EngineError::Template { line: 1, .. })));
@@ -979,7 +975,6 @@ token {{ api }} {{ enable_pass }}</ssh>
     let engine = engine(&[echo(&log, "ssh")]);
     let (result, _) = run_with(&engine, source, &input(Vars::new())).await;
     result.unwrap();
-    // O equipamento recebeu os valores de verdade.
     let log = log.lock().unwrap();
     assert_eq!(
         log.calls()[0].body,

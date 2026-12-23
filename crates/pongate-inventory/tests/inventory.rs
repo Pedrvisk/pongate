@@ -69,7 +69,6 @@ async fn exercise(url: &str) {
         Err(InventoryError::WrongKey)
     ));
 
-    // Grupos e herança.
     let mut core = Group::new("core");
     core.credential = Some("noc".to_owned());
     core.vars.insert("site".to_owned(), json!("sp"));
@@ -108,7 +107,6 @@ async fn exercise(url: &str) {
         Err(InventoryError::NotFound { .. })
     ));
 
-    // Referências conferidas.
     assert!(matches!(
         inv.add_device(&device("sw04", &["fantasma"])).await,
         Err(InventoryError::NotFound { kind: "group", .. })
@@ -140,7 +138,6 @@ async fn exercise(url: &str) {
         .collect();
     assert_eq!(names, [("local", "password", 1), ("noc", "password", 1)]);
 
-    // Troca de senha.
     assert!(
         !inv.save_credential(&vault, &password("noc", "admin", "nova"))
             .await
@@ -175,7 +172,6 @@ async fn exercise(url: &str) {
     assert!(inv.import(&broken).await.is_err());
     assert!(inv.device("novo").await.is_err());
 
-    // Credencial sem uso pode sair.
     inv.remove_device("sw02").await.unwrap();
     inv.remove_credential("local").await.unwrap();
     assert!(inv.credential(&vault, "local").await.is_err());

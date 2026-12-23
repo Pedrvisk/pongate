@@ -185,7 +185,6 @@ async fn records_steps_and_queries() {
     let text = serde_json::to_string(&saved).unwrap();
     assert!(!text.contains("senha-secreta") && !text.contains("comunidade-secreta"));
 
-    // Outra execução, agendada e com erro do engine.
     let mut other = Run::start(script(), &input(), origin(Trigger::Schedule));
     history.begin(&other).await.unwrap();
     other.finish(&Err(pongate_engine::EngineError::Attr {
@@ -287,7 +286,6 @@ async fn huge_runs_fit_in_every_backend() {
         assert!(cut > 0, "{url}");
         history.prune(i64::MAX).await.unwrap();
     }
-    // Execução pequena não muda.
     let history = History::connect("sqlite::memory:").await.unwrap();
     let small = Run::start(script(), &input(), origin(Trigger::Manual));
     history.save(&small).await.unwrap();
@@ -442,7 +440,6 @@ async fn rolled_back_transactions_and_backups() {
     };
     assert_eq!(history.list(&filter).await.unwrap().len(), 1);
 
-    // Com falha ao desfazer, fica `failed`.
     let mut run = Run::start(script(), &input(), origin(Trigger::Manual));
     run.finish(&Err(pongate_engine::EngineError::RolledBack {
         line: 2,

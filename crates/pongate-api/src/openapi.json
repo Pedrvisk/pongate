@@ -3,7 +3,7 @@
   "info": {
     "title": "pongate API",
     "version": "0.18.0",
-    "description": "API REST do pongate: inventário, credenciais (sem expor segredos), scripts, execuções, agendamentos, histórico e adapters carregados. Autenticação por chave (`pongate apikey create`) em `Authorization: Bearer pgk_...` ou `X-API-Key`."
+    "description": "pongate REST API: inventory, credentials (without exposing secrets), scripts, runs, schedules, history, and loaded adapters. Authenticate with an API key (`pongate apikey create`) in `Authorization: Bearer pgk_...` or `X-API-Key`."
   },
   "servers": [
     {
@@ -22,9 +22,9 @@
     "/health": {
       "get": {
         "tags": [
-          "sistema"
+          "system"
         ],
-        "summary": "Saúde do serviço (sem chave)",
+        "summary": "Check service health (no API key required)",
         "security": [],
         "responses": {
           "200": {
@@ -51,9 +51,9 @@
     "/openapi.json": {
       "get": {
         "tags": [
-          "sistema"
+          "system"
         ],
-        "summary": "Esta especificação (sem chave)",
+        "summary": "Get this specification (no API key required)",
         "security": [],
         "responses": {
           "200": {
@@ -73,13 +73,13 @@
     "/me": {
       "get": {
         "tags": [
-          "sistema"
+          "system"
         ],
-        "summary": "Quem é a chave usada",
-        "description": "Escopo: `read`.",
+        "summary": "Identify the current API key",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Chave",
+            "description": "API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -97,7 +97,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -107,7 +107,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -122,13 +122,13 @@
     "/devices": {
       "get": {
         "tags": [
-          "equipamentos"
+          "devices"
         ],
-        "summary": "Lista equipamentos (filtros em E)",
-        "description": "Escopo: `read`.",
+        "summary": "List devices (all filters must match)",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -141,7 +141,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -151,7 +151,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -169,7 +169,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Tipo efetivo (aceita `*`)"
+            "description": "Effective kind (supports `*`)"
           },
           {
             "name": "group",
@@ -178,7 +178,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Grupo (aceita `*`)"
+            "description": "Group (supports `*`)"
           },
           {
             "name": "tag",
@@ -187,7 +187,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Tag (aceita `*`)"
+            "description": "Tag (supports `*`)"
           },
           {
             "name": "platform",
@@ -196,19 +196,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "Plataforma (aceita `*`)"
+            "description": "Platform (supports `*`)"
           }
         ]
       },
       "post": {
         "tags": [
-          "equipamentos"
+          "devices"
         ],
-        "summary": "Cadastra equipamento",
-        "description": "Escopo: `admin`.",
+        "summary": "Register a device",
+        "description": "Scope: `admin`.",
         "responses": {
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -218,7 +218,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido",
+            "description": "Invalid entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -228,7 +228,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -238,7 +238,7 @@
             }
           },
           "409": {
-            "description": "Já existe",
+            "description": "Already exists",
             "content": {
               "application/json": {
                 "schema": {
@@ -248,7 +248,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -258,7 +258,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -283,13 +283,13 @@
     "/devices/{name}": {
       "get": {
         "tags": [
-          "equipamentos"
+          "devices"
         ],
-        "summary": "Mostra equipamento",
-        "description": "Escopo: `read`.",
+        "summary": "Get a device",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Cadastro, equipamento efetivo (herança dos grupos) e credenciais usadas",
+            "description": "Device entry, effective device configuration (with group inheritance), and credentials used",
             "content": {
               "application/json": {
                 "schema": {
@@ -299,7 +299,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -309,7 +309,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -319,7 +319,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -337,19 +337,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "equipamento"
+            "description": "Device name"
           }
         ]
       },
       "put": {
         "tags": [
-          "equipamentos"
+          "devices"
         ],
-        "summary": "Cria ou substitui equipamento",
-        "description": "O nome vem da URL; se vier no corpo tem que ser igual.\n\nEscopo: `admin`.",
+        "summary": "Create or replace a device",
+        "description": "The URL supplies the name. If the request body includes a name, it must match.\n\nScope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -359,7 +359,7 @@
             }
           },
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -369,7 +369,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido ou nome diferente da URL",
+            "description": "Invalid entry or name does not match the URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -379,7 +379,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -389,7 +389,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -399,7 +399,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -417,7 +417,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "equipamento"
+            "description": "Device name"
           }
         ],
         "requestBody": {
@@ -433,16 +433,16 @@
       },
       "delete": {
         "tags": [
-          "equipamentos"
+          "devices"
         ],
-        "summary": "Remove equipamento",
-        "description": "Escopo: `admin`.",
+        "summary": "Remove a device",
+        "description": "Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Removido"
+            "description": "Removed"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -452,7 +452,7 @@
             }
           },
           "409": {
-            "description": "Em uso",
+            "description": "In use",
             "content": {
               "application/json": {
                 "schema": {
@@ -462,7 +462,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -472,7 +472,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -490,7 +490,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "equipamento"
+            "description": "Device name"
           }
         ]
       }
@@ -498,13 +498,13 @@
     "/groups": {
       "get": {
         "tags": [
-          "grupos"
+          "groups"
         ],
-        "summary": "Lista groups",
-        "description": "Escopo: `read`.",
+        "summary": "List groups",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -517,7 +517,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -527,7 +527,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -540,13 +540,13 @@
       },
       "post": {
         "tags": [
-          "grupos"
+          "groups"
         ],
-        "summary": "Cadastra grupo",
-        "description": "Escopo: `admin`.",
+        "summary": "Register a group",
+        "description": "Scope: `admin`.",
         "responses": {
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -556,7 +556,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido",
+            "description": "Invalid entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -566,7 +566,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -576,7 +576,7 @@
             }
           },
           "409": {
-            "description": "Já existe",
+            "description": "Already exists",
             "content": {
               "application/json": {
                 "schema": {
@@ -586,7 +586,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -596,7 +596,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -621,13 +621,13 @@
     "/groups/{name}": {
       "get": {
         "tags": [
-          "grupos"
+          "groups"
         ],
-        "summary": "Mostra grupo",
-        "description": "Escopo: `read`.",
+        "summary": "Get a group",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Encontrado",
+            "description": "Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -637,7 +637,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -647,7 +647,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -657,7 +657,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -675,19 +675,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "grupo"
+            "description": "Group name"
           }
         ]
       },
       "put": {
         "tags": [
-          "grupos"
+          "groups"
         ],
-        "summary": "Cria ou substitui grupo",
-        "description": "O nome vem da URL; se vier no corpo tem que ser igual.\n\nEscopo: `admin`.",
+        "summary": "Create or replace a group",
+        "description": "The URL supplies the name. If the request body includes a name, it must match.\n\nScope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -697,7 +697,7 @@
             }
           },
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -707,7 +707,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido ou nome diferente da URL",
+            "description": "Invalid entry or name does not match the URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -717,7 +717,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -727,7 +727,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -737,7 +737,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -755,7 +755,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "grupo"
+            "description": "Group name"
           }
         ],
         "requestBody": {
@@ -771,16 +771,16 @@
       },
       "delete": {
         "tags": [
-          "grupos"
+          "groups"
         ],
-        "summary": "Remove grupo",
-        "description": "Escopo: `admin`.",
+        "summary": "Remove a group",
+        "description": "Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Removido"
+            "description": "Removed"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -790,7 +790,7 @@
             }
           },
           "409": {
-            "description": "Em uso",
+            "description": "In use",
             "content": {
               "application/json": {
                 "schema": {
@@ -800,7 +800,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -810,7 +810,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -828,7 +828,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "grupo"
+            "description": "Group name"
           }
         ]
       }
@@ -836,13 +836,13 @@
     "/kinds": {
       "get": {
         "tags": [
-          "tipos"
+          "kinds"
         ],
-        "summary": "Lista tipos de dispositivo (embutidos e personalizados)",
-        "description": "Escopo: `read`.",
+        "summary": "List device kinds (built-in and custom)",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -855,7 +855,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -865,7 +865,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -878,13 +878,13 @@
       },
       "post": {
         "tags": [
-          "tipos"
+          "kinds"
         ],
-        "summary": "Cadastra tipo de dispositivo",
-        "description": "Escopo: `admin`.",
+        "summary": "Register a device kind",
+        "description": "Scope: `admin`.",
         "responses": {
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -894,7 +894,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido",
+            "description": "Invalid entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -904,7 +904,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -914,7 +914,7 @@
             }
           },
           "409": {
-            "description": "Já existe",
+            "description": "Already exists",
             "content": {
               "application/json": {
                 "schema": {
@@ -924,7 +924,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -934,7 +934,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -959,13 +959,13 @@
     "/kinds/{name}": {
       "get": {
         "tags": [
-          "tipos"
+          "kinds"
         ],
-        "summary": "Mostra tipo de dispositivo",
-        "description": "Escopo: `read`.",
+        "summary": "Get a device kind",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Encontrado",
+            "description": "Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -975,7 +975,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -985,7 +985,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -995,7 +995,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1013,19 +1013,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "tipo de dispositivo"
+            "description": "Device kind name"
           }
         ]
       },
       "put": {
         "tags": [
-          "tipos"
+          "kinds"
         ],
-        "summary": "Cria ou substitui tipo de dispositivo",
-        "description": "O nome vem da URL; se vier no corpo tem que ser igual.\n\nEscopo: `admin`.",
+        "summary": "Create or replace a device kind",
+        "description": "The URL supplies the name. If the request body includes a name, it must match.\n\nScope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -1035,7 +1035,7 @@
             }
           },
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -1045,7 +1045,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido ou nome diferente da URL",
+            "description": "Invalid entry or name does not match the URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -1055,7 +1055,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1065,7 +1065,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1075,7 +1075,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1093,7 +1093,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "tipo de dispositivo"
+            "description": "Device kind name"
           }
         ],
         "requestBody": {
@@ -1109,16 +1109,16 @@
       },
       "delete": {
         "tags": [
-          "tipos"
+          "kinds"
         ],
-        "summary": "Remove tipo de dispositivo",
-        "description": "Escopo: `admin`.",
+        "summary": "Remove a device kind",
+        "description": "Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Removido"
+            "description": "Removed"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1128,7 +1128,7 @@
             }
           },
           "409": {
-            "description": "Em uso",
+            "description": "In use",
             "content": {
               "application/json": {
                 "schema": {
@@ -1138,7 +1138,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1148,7 +1148,7 @@
             }
           },
           "403": {
-            "description": "Tipo embutido não pode ser removido",
+            "description": "Built-in kinds cannot be removed",
             "content": {
               "application/json": {
                 "schema": {
@@ -1166,7 +1166,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "tipo de dispositivo"
+            "description": "Device kind name"
           }
         ]
       }
@@ -1174,13 +1174,13 @@
     "/credentials": {
       "get": {
         "tags": [
-          "credenciais"
+          "credentials"
         ],
-        "summary": "Lista credentials",
-        "description": "Os segredos entram, nunca saem. Escopo: `read`.",
+        "summary": "List credentials",
+        "description": "The API accepts secrets as input but never returns them. Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -1193,7 +1193,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1203,7 +1203,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1216,13 +1216,13 @@
       },
       "post": {
         "tags": [
-          "credenciais"
+          "credentials"
         ],
-        "summary": "Cadastra credencial",
-        "description": "Os segredos entram, nunca saem. Escopo: `admin`.",
+        "summary": "Register a credential",
+        "description": "The API accepts secrets as input but never returns them. Scope: `admin`.",
         "responses": {
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -1232,7 +1232,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido",
+            "description": "Invalid entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -1242,7 +1242,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1252,7 +1252,7 @@
             }
           },
           "409": {
-            "description": "Já existe",
+            "description": "Already exists",
             "content": {
               "application/json": {
                 "schema": {
@@ -1262,7 +1262,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1272,7 +1272,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1297,13 +1297,13 @@
     "/credentials/{name}": {
       "get": {
         "tags": [
-          "credenciais"
+          "credentials"
         ],
-        "summary": "Mostra credencial",
-        "description": "Os segredos entram, nunca saem. Escopo: `read`.",
+        "summary": "Get a credential",
+        "description": "The API accepts secrets as input but never returns them. Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Encontrado",
+            "description": "Found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1313,7 +1313,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1323,7 +1323,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1333,7 +1333,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1351,19 +1351,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "credencial"
+            "description": "Credential name"
           }
         ]
       },
       "put": {
         "tags": [
-          "credenciais"
+          "credentials"
         ],
-        "summary": "Cria ou substitui credencial",
-        "description": "Os segredos entram, nunca saem. O nome vem da URL; se vier no corpo tem que ser igual.\n\nEscopo: `admin`.",
+        "summary": "Create or replace a credential",
+        "description": "The API accepts secrets as input but never returns them. The URL supplies the name. If the request body includes a name, it must match.\n\nScope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -1373,7 +1373,7 @@
             }
           },
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -1383,7 +1383,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido ou nome diferente da URL",
+            "description": "Invalid entry or name does not match the URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -1393,7 +1393,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1403,7 +1403,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1413,7 +1413,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1431,7 +1431,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "credencial"
+            "description": "Credential name"
           }
         ],
         "requestBody": {
@@ -1447,16 +1447,16 @@
       },
       "delete": {
         "tags": [
-          "credenciais"
+          "credentials"
         ],
-        "summary": "Remove credencial",
-        "description": "Os segredos entram, nunca saem. Escopo: `admin`.",
+        "summary": "Remove a credential",
+        "description": "The API accepts secrets as input but never returns them. Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Removido"
+            "description": "Removed"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1466,7 +1466,7 @@
             }
           },
           "409": {
-            "description": "Em uso",
+            "description": "In use",
             "content": {
               "application/json": {
                 "schema": {
@@ -1476,7 +1476,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1486,7 +1486,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1504,7 +1504,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "credencial"
+            "description": "Credential name"
           }
         ]
       }
@@ -1514,11 +1514,11 @@
         "tags": [
           "scripts"
         ],
-        "summary": "Lista os scripts da pasta de scripts",
-        "description": "Escopo: `read`.",
+        "summary": "List scripts in the scripts directory",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -1545,7 +1545,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1555,7 +1555,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1572,11 +1572,11 @@
         "tags": [
           "scripts"
         ],
-        "summary": "Valida um script sem gravar",
-        "description": "Escopo: `read`.",
+        "summary": "Validate a script without saving it",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Resultado",
+            "description": "Result",
             "content": {
               "application/json": {
                 "schema": {
@@ -1597,7 +1597,7 @@
             }
           },
           "400": {
-            "description": "Corpo inválido",
+            "description": "Invalid request body",
             "content": {
               "application/json": {
                 "schema": {
@@ -1607,7 +1607,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1617,7 +1617,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1644,8 +1644,8 @@
         "tags": [
           "scripts"
         ],
-        "summary": "Texto do script",
-        "description": "Escopo: `read`.",
+        "summary": "Get script source",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
             "description": "Script",
@@ -1666,7 +1666,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1676,7 +1676,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1686,7 +1686,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1704,7 +1704,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "nome do script (`.pg` opcional)"
+            "description": "Script name (`.pg` optional)"
           }
         ]
       },
@@ -1712,17 +1712,17 @@
         "tags": [
           "scripts"
         ],
-        "summary": "Grava o script (validado antes)",
-        "description": "Escopo: `admin`.",
+        "summary": "Validate and save a script",
+        "description": "Scope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado"
+            "description": "Updated"
           },
           "201": {
-            "description": "Criado"
+            "description": "Created"
           },
           "400": {
-            "description": "Nome inválido ou erro de sintaxe (com `problem`)",
+            "description": "Invalid name or syntax error (with `problem`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1732,7 +1732,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1742,7 +1742,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1760,7 +1760,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "nome do script"
+            "description": "Script name"
           }
         ],
         "requestBody": {
@@ -1778,14 +1778,14 @@
         "tags": [
           "scripts"
         ],
-        "summary": "Apaga o script",
-        "description": "Escopo: `admin`.",
+        "summary": "Delete a script",
+        "description": "Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Apagado"
+            "description": "Deleted"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1795,7 +1795,7 @@
             }
           },
           "409": {
-            "description": "Usado por agendamento",
+            "description": "Used by a schedule",
             "content": {
               "application/json": {
                 "schema": {
@@ -1805,7 +1805,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1815,7 +1815,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1833,7 +1833,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "nome do script"
+            "description": "Script name"
           }
         ]
       }
@@ -1841,13 +1841,13 @@
     "/runs": {
       "get": {
         "tags": [
-          "execuções"
+          "runs"
         ],
-        "summary": "Rodadas disparadas pela API (memória do pongated, as 200 mais recentes)",
-        "description": "Escopo: `read`.",
+        "summary": "List API-triggered batches (the 200 most recent kept in pongated memory)",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -1860,7 +1860,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1870,7 +1870,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1883,13 +1883,13 @@
       },
       "post": {
         "tags": [
-          "execuções"
+          "runs"
         ],
-        "summary": "Executa um script em equipamentos",
-        "description": "Cada equipamento vira uma execução no histórico com origem `api` e o nome da chave como usuário.\n\nEscopo: `run`.",
+        "summary": "Run a script on devices",
+        "description": "Each device gets a run record in history with `api` as the origin and the API key name as the user.\n\nScope: `run`.",
         "responses": {
           "200": {
-            "description": "Terminou (wait=true)",
+            "description": "Completed (wait=true)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1899,7 +1899,7 @@
             }
           },
           "202": {
-            "description": "Disparada; acompanhe em /runs/{batch}",
+            "description": "Started. Track progress at /runs/{batch}",
             "content": {
               "application/json": {
                 "schema": {
@@ -1909,7 +1909,7 @@
             }
           },
           "400": {
-            "description": "Pedido inválido",
+            "description": "Invalid request",
             "content": {
               "application/json": {
                 "schema": {
@@ -1919,7 +1919,7 @@
             }
           },
           "404": {
-            "description": "Script ou equipamento inexistente",
+            "description": "Script or device not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -1929,7 +1929,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -1939,7 +1939,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1964,13 +1964,13 @@
     "/runs/{batch}": {
       "get": {
         "tags": [
-          "execuções"
+          "runs"
         ],
-        "summary": "Andamento de uma rodada",
-        "description": "Escopo: `read`.",
+        "summary": "Get batch progress",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Rodada",
+            "description": "Batch",
             "content": {
               "application/json": {
                 "schema": {
@@ -1980,7 +1980,7 @@
             }
           },
           "404": {
-            "description": "Não está na memória (veja /history)",
+            "description": "Not in memory (see /history)",
             "content": {
               "application/json": {
                 "schema": {
@@ -1990,7 +1990,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2000,7 +2000,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2025,13 +2025,13 @@
     "/schedules": {
       "get": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Lista schedules",
-        "description": "Escopo: `read`.",
+        "summary": "List schedules",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Lista",
+            "description": "List",
             "content": {
               "application/json": {
                 "schema": {
@@ -2044,7 +2044,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2054,7 +2054,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2067,13 +2067,13 @@
       },
       "post": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Cadastra agendamento",
-        "description": "`script` é um nome da pasta de scripts. Escopo: `admin`.",
+        "summary": "Register a schedule",
+        "description": "`script` is the name of a script in the scripts directory. Scope: `admin`.",
         "responses": {
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -2083,7 +2083,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido",
+            "description": "Invalid entry",
             "content": {
               "application/json": {
                 "schema": {
@@ -2093,7 +2093,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2103,7 +2103,7 @@
             }
           },
           "409": {
-            "description": "Já existe",
+            "description": "Already exists",
             "content": {
               "application/json": {
                 "schema": {
@@ -2113,7 +2113,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2123,7 +2123,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2148,13 +2148,13 @@
     "/schedules/{name}": {
       "get": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Mostra agendamento",
-        "description": "Escopo: `read`.",
+        "summary": "Get a schedule",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Agendamento com `devices` (alvos agora) e `upcoming` (próximos 5 disparos)",
+            "description": "Schedule with `devices` (current targets) and `upcoming` (next 5 run times)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2164,7 +2164,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2174,7 +2174,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2184,7 +2184,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2202,19 +2202,19 @@
             "schema": {
               "type": "string"
             },
-            "description": "agendamento"
+            "description": "Schedule name"
           }
         ]
       },
       "put": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Cria ou substitui agendamento",
-        "description": "O nome vem da URL; se vier no corpo tem que ser igual.\n\nEscopo: `admin`.",
+        "summary": "Create or replace a schedule",
+        "description": "The URL supplies the name. If the request body includes a name, it must match.\n\nScope: `admin`.",
         "responses": {
           "200": {
-            "description": "Alterado",
+            "description": "Updated",
             "content": {
               "application/json": {
                 "schema": {
@@ -2224,7 +2224,7 @@
             }
           },
           "201": {
-            "description": "Criado",
+            "description": "Created",
             "content": {
               "application/json": {
                 "schema": {
@@ -2234,7 +2234,7 @@
             }
           },
           "400": {
-            "description": "Cadastro inválido ou nome diferente da URL",
+            "description": "Invalid entry or name does not match the URL",
             "content": {
               "application/json": {
                 "schema": {
@@ -2244,7 +2244,7 @@
             }
           },
           "404": {
-            "description": "Referência inexistente",
+            "description": "Referenced resource not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2254,7 +2254,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2264,7 +2264,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2282,7 +2282,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "agendamento"
+            "description": "Schedule name"
           }
         ],
         "requestBody": {
@@ -2298,16 +2298,16 @@
       },
       "delete": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Remove agendamento",
-        "description": "Escopo: `admin`.",
+        "summary": "Remove a schedule",
+        "description": "Scope: `admin`.",
         "responses": {
           "204": {
-            "description": "Removido"
+            "description": "Removed"
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2317,7 +2317,7 @@
             }
           },
           "409": {
-            "description": "Em uso",
+            "description": "In use",
             "content": {
               "application/json": {
                 "schema": {
@@ -2327,7 +2327,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2337,7 +2337,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2355,7 +2355,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "agendamento"
+            "description": "Schedule name"
           }
         ]
       }
@@ -2363,13 +2363,13 @@
     "/schedules/{name}/run": {
       "post": {
         "tags": [
-          "agendamentos"
+          "schedules"
         ],
-        "summary": "Roda o agendamento agora",
-        "description": "Origem `schedule`, com o nome da chave como usuário.\n\nEscopo: `run`.",
+        "summary": "Run a schedule immediately",
+        "description": "The origin is `schedule`, and the API key name is recorded as the user.\n\nScope: `run`.",
         "responses": {
           "200": {
-            "description": "Terminou (wait=true)",
+            "description": "Completed (wait=true)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2379,7 +2379,7 @@
             }
           },
           "202": {
-            "description": "Disparada",
+            "description": "Started",
             "content": {
               "application/json": {
                 "schema": {
@@ -2389,7 +2389,7 @@
             }
           },
           "400": {
-            "description": "Script inválido",
+            "description": "Invalid script",
             "content": {
               "application/json": {
                 "schema": {
@@ -2399,7 +2399,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2409,7 +2409,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2419,7 +2419,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2437,7 +2437,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "agendamento"
+            "description": "Schedule name"
           },
           {
             "name": "wait",
@@ -2446,7 +2446,7 @@
             "schema": {
               "type": "boolean"
             },
-            "description": "Espera terminar"
+            "description": "Wait for completion"
           }
         ]
       }
@@ -2456,8 +2456,8 @@
         "tags": [
           "adapters"
         ],
-        "summary": "Adapters carregados pelo pongated",
-        "description": "Escopo: `read`. Lista os adapters ligados que o `pongated` carregou ao subir (instalar, ligar ou desligar exige reiniciar). Mostra só os nomes dos segredos liberados, nunca os valores.",
+        "summary": "List adapters loaded by pongated",
+        "description": "Scope: `read`. Lists the enabled adapters that `pongated` loaded at startup. Installing, enabling, or disabling an adapter requires a restart. Only permitted secret names are shown, never their values.",
         "responses": {
           "200": {
             "description": "Adapters",
@@ -2473,7 +2473,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2483,7 +2483,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2498,13 +2498,13 @@
     "/history": {
       "get": {
         "tags": [
-          "histórico"
+          "history"
         ],
-        "summary": "Lista execuções (mais recentes primeiro)",
-        "description": "Escopo: `read`.",
+        "summary": "List runs (newest first)",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Página",
+            "description": "Page",
             "content": {
               "application/json": {
                 "schema": {
@@ -2525,7 +2525,7 @@
             }
           },
           "400": {
-            "description": "Filtro inválido",
+            "description": "Invalid filter",
             "content": {
               "application/json": {
                 "schema": {
@@ -2535,7 +2535,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2545,7 +2545,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2563,7 +2563,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Equipamento"
+            "description": "Device"
           },
           {
             "name": "script",
@@ -2572,7 +2572,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Nome do script (ex.: backup.pg)"
+            "description": "Script name (e.g., backup.pg)"
           },
           {
             "name": "status",
@@ -2581,7 +2581,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "running, ok, failed ou rolled_back (transação desfeita)"
+            "description": "running, ok, failed, or rolled_back (transaction rolled back)"
           },
           {
             "name": "trigger",
@@ -2590,7 +2590,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "manual, schedule ou api"
+            "description": "manual, schedule, or api"
           },
           {
             "name": "since",
@@ -2599,7 +2599,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Desde: 30m, 24h, 7d ou data UTC"
+            "description": "Since: 30m, 24h, 7d, or a UTC date"
           },
           {
             "name": "until",
@@ -2608,7 +2608,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Até: mesmo formato"
+            "description": "Until: same format"
           },
           {
             "name": "limit",
@@ -2635,13 +2635,13 @@
     "/history/{id}": {
       "get": {
         "tags": [
-          "histórico"
+          "history"
         ],
-        "summary": "Execução completa, com os passos",
-        "description": "Escopo: `read`.",
+        "summary": "Get full run details, including steps",
+        "description": "Scope: `read`.",
         "responses": {
           "200": {
-            "description": "Execução",
+            "description": "Run",
             "content": {
               "application/json": {
                 "schema": {
@@ -2652,7 +2652,7 @@
             }
           },
           "400": {
-            "description": "Prefixo ambíguo",
+            "description": "Ambiguous prefix",
             "content": {
               "application/json": {
                 "schema": {
@@ -2662,7 +2662,7 @@
             }
           },
           "404": {
-            "description": "Não existe",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2672,7 +2672,7 @@
             }
           },
           "401": {
-            "description": "Sem chave ou chave inválida, revogada ou vencida",
+            "description": "Missing, invalid, revoked, or expired API key",
             "content": {
               "application/json": {
                 "schema": {
@@ -2682,7 +2682,7 @@
             }
           },
           "403": {
-            "description": "Escopo insuficiente",
+            "description": "Insufficient scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2700,7 +2700,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Id ou começo do id"
+            "description": "ID or ID prefix"
           }
         ]
       }
@@ -2901,7 +2901,7 @@
         "required": [
           "type"
         ],
-        "description": "Campos conforme `type`.",
+        "description": "Available fields depend on `type`.",
         "properties": {
           "name": {
             "type": "string"
@@ -2942,7 +2942,7 @@
       },
       "CredentialInfo": {
         "type": "object",
-        "description": "Credencial sem segredos.",
+        "description": "Credential without secrets.",
         "additionalProperties": true,
         "properties": {
           "name": {
@@ -2977,7 +2977,7 @@
       },
       "Selector": {
         "type": "object",
-        "description": "E entre critérios, OU dentro de cada lista; `*` vale como curinga.",
+        "description": "Criteria are combined with AND, and values within each list with OR. `*` is a wildcard.",
         "properties": {
           "kinds": {
             "type": "array",
@@ -3013,7 +3013,7 @@
       },
       "RunRequest": {
         "type": "object",
-        "description": "`script` (da pasta) ou `source` (texto); `devices` e/ou `targets`. Com escopo `run`, só `script` e sem `host_key: accept-any` (`source` e `accept-any` pedem `admin`).",
+        "description": "Provide `script` (from the scripts directory) or `source` (inline text), plus `devices` and/or `targets`. The `run` scope allows only `script` and does not allow `host_key: accept-any` (`source` and `accept-any` require `admin`).",
         "properties": {
           "script": {
             "type": "string"
@@ -3023,7 +3023,7 @@
           },
           "devices": {
             "type": "array",
-            "description": "Nomes de equipamentos; nome com `*` é curinga (`[\"*\"]` = todos).",
+            "description": "Device names. Use `*` as a wildcard (`[\"*\"]` = all devices).",
             "items": {
               "type": "string"
             }
@@ -3038,7 +3038,7 @@
           "secret_vars": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Como `vars`, mas o valor aparece como `***` no histórico."
+            "description": "Like `vars`, but values appear as `***` in history."
           },
           "max_parallel": {
             "type": "integer",
@@ -3057,7 +3057,7 @@
           "device_timeout": {
             "type": "integer",
             "minimum": 0,
-            "description": "Tempo máximo de cada equipamento (conexão e todos os blocos), em segundos."
+            "description": "Maximum time per device in seconds (including the connection and all blocks)."
           },
           "host_key": {
             "type": "string",
@@ -3070,12 +3070,12 @@
           "wait": {
             "type": "boolean",
             "default": false,
-            "description": "Espera o fim e devolve o relatório. A rodada vai até o fim mesmo se o cliente desistir."
+            "description": "Wait for completion and return the report. The batch continues to completion even if the client disconnects."
           },
           "backup": {
             "type": "boolean",
             "default": false,
-            "description": "Guarda a configuração em uso de cada equipamento no histórico antes do primeiro bloco (volta com `pongate rollback`)."
+            "description": "Save each device's running configuration to history before the first block (restore with `pongate rollback`)."
           }
         }
       },
@@ -3087,7 +3087,7 @@
           },
           "status": {
             "type": "string",
-            "description": "ok, failed ou rolled_back (transação desfeita por completo)"
+            "description": "ok, failed, or rolled_back (transaction fully rolled back)"
           },
           "error": {
             "type": "string"
@@ -3194,7 +3194,7 @@
           },
           "cron": {
             "type": "string",
-            "description": "5 campos (ou 6 com segundos)"
+            "description": "5 fields (or 6 with seconds)"
           },
           "timezone": {
             "type": "string",
@@ -3224,7 +3224,7 @@
           "device_timeout": {
             "type": "integer",
             "minimum": 0,
-            "description": "Tempo máximo de cada equipamento (conexão e todos os blocos), em segundos."
+            "description": "Maximum time per device in seconds (including the connection and all blocks)."
           },
           "host_key": {
             "type": "string"
@@ -3253,7 +3253,7 @@
           "backup": {
             "type": "boolean",
             "default": false,
-            "description": "Guarda a configuração em uso de cada equipamento no histórico antes do primeiro bloco."
+            "description": "Save each device's running configuration to history before the first block."
           }
         }
       },
@@ -3356,28 +3356,28 @@
             "items": {
               "type": "string"
             },
-            "description": "Tags de script (também valem como `adapter:tag`)"
+            "description": "Script tags (also available as `adapter:tag`)"
           },
           "net": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Destinos de rede liberados (`host:porta`, `*.dominio:443`)"
+            "description": "Allowed network destinations (`host:porta`, `*.dominio:443`)"
           },
           "db": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Bancos de dados liberados (`host:porta`)"
+            "description": "Allowed databases (`host:porta`)"
           },
           "secrets": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Nomes dos segredos liberados"
+            "description": "Permitted secret names"
           }
         }
       }

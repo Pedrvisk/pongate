@@ -138,7 +138,6 @@ async fn candidate_edit_commit_and_get() {
     .await
     .unwrap();
 
-    // Ainda não está no running.
     let running = nc
         .execute(&run("", &[("op", "get-config")]), &Vars::new())
         .await

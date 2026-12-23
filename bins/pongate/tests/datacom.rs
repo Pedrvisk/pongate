@@ -100,7 +100,7 @@ async fn catalog_install_and_recipes() {
 
         // Sem rede nem segredos: instala sem pedir confirmação.
         let (_, stderr) = ok(d, &["adapter", "install", "datacom"]);
-        assert!(stderr.contains("datacom 0.1.0 instalado"), "{stderr}");
+        assert!(stderr.contains("datacom 0.1.0 installed"), "{stderr}");
         let (list, _) = ok(d, &["adapter", "available", "--json"]);
         let list: serde_json::Value = serde_json::from_str(&list).unwrap();
         assert_eq!(list[0]["installed"], "0.1.0");

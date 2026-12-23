@@ -1,9 +1,10 @@
-# Adapter MySQL
+# MySQL adapter
 
-Adapter oficial do pongate para consultar e gravar em MySQL ou MariaDB a
-partir do script. Traz a tag `<mysql>`: o corpo é o comando SQL, os
-valores vão em `p1`, `p2`... (`?` no comando) e o resultado volta em JSON.
-Nenhum banco vem liberado: o admin libera cada um depois de instalar.
+Official pongate adapter for querying and writing to MySQL or MariaDB
+from a script. The `<mysql>` tag contains the SQL statement. Set values
+in `p1`, `p2`, and so on for the `?` placeholders. The result is returned
+as JSON. No databases are allowed by default. An administrator must allow
+each one after installation.
 
 ```bash
 pongate adapter install mysql
@@ -18,15 +19,15 @@ PONGATE_PASSWORD='S3nha-do-banco' pongate credential add banco-noc -u coleta
 </mysql>
 ```
 
-Receita em [`examples/`](examples). Documentação completa no
-[README do pongate](../../README.md#adapter-mysql).
+See [`examples/`](examples) for a recipe and the
+[pongate README](../../README.md#adapter-mysql) for full documentation.
 
-## Compilar
+## Build
 
 ```bash
 rustup target add wasm32-wasip2
 cargo test
-cd .. && ./build-catalog.sh mysql   # compila e atualiza bins/pongate/catalog
+cd .. && ./build-catalog.sh mysql   # builds and updates bins/pongate/catalog
 ```
 
 ```powershell
@@ -34,13 +35,14 @@ rustup target add wasm32-wasip2
 cargo test
 cargo build --release --target wasm32-wasip2
 Copy-Item target\wasm32-wasip2\release\pongate_adapter_mysql.wasm adapter.wasm
-# depois copie pongate-adapter.toml e adapter.wasm para ..\..\bins\pongate\catalog\mysql
+# then copy pongate-adapter.toml and adapter.wasm to ..\..\bins\pongate\catalog\mysql
 ```
 
-## O que foi validado
+## What was tested
 
-Os testes do pongate rodam contra um MySQL 8.4 de verdade (no CI e
-localmente com `PONGATE_TEST_MYSQL`): criar tabela, gravar com
-parâmetros, consultar com limite, tipos (`DECIMAL`, `DATETIME`, `JSON`),
-credencial do cofre, senha na URL e no atributo, banco não liberado e
-senha fora do histórico. MariaDB usa o mesmo protocolo, mas não está no CI.
+The pongate tests run against a real MySQL 8.4 instance in CI and locally
+with `PONGATE_TEST_MYSQL`. They cover table creation, parameterized writes,
+queries with limits, data types (`DECIMAL`, `DATETIME`, `JSON`), vault
+credentials, passwords in URLs and attributes, blocked databases, and
+passwords staying out of execution history. MariaDB uses the same protocol
+but is not tested in CI.

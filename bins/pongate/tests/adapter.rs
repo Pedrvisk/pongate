@@ -66,8 +66,8 @@ fn install_configure_and_use_in_script() {
     let err = fails(d, &["adapter", "install", &source]);
     assert!(err.contains("--yes"), "{err}");
     let (stdout, stderr) = ok(d, &["adapter", "install", &source, "--yes"], &[]);
-    assert!(stdout.contains("rede:      127.0.0.1:*"), "{stdout}");
-    assert!(stderr.contains("texto 0.1.0 instalado"), "{stderr}");
+    assert!(stdout.contains("network:   127.0.0.1:*"), "{stdout}");
+    assert!(stderr.contains("texto 0.1.0 installed"), "{stderr}");
 
     let (list, _) = ok(d, &["adapter", "list", "--json"], &[]);
     let list: serde_json::Value = serde_json::from_str(&list).unwrap();
@@ -75,7 +75,6 @@ fn install_configure_and_use_in_script() {
     assert_eq!(list[0]["enabled"], true);
     assert_eq!(list[0]["tags"], serde_json::json!(["texto", "eco"]));
 
-    // O driver do adapter aparece junto dos embutidos.
     let (drivers, _) = ok(d, &["drivers"], &[]);
     assert!(drivers.contains("texto_cli"), "{drivers}");
 
@@ -127,7 +126,6 @@ fn install_configure_and_use_in_script() {
     assert!(!show.contains("SEGREDO-123"), "{show}");
     assert!(show.contains("token ***"), "{show}");
 
-    // Desligado, a tag deixa de existir.
     ok(d, &["adapter", "disable", "texto"], &[]);
     let out = pongate(d, &run_args, &[("PONGATE_PASSWORD", "x")]);
     assert!(!out.status.success());
@@ -140,11 +138,11 @@ fn install_configure_and_use_in_script() {
     ok(d, &["adapter", "remove", "texto", "--yes"], &[]);
     let (list, stderr) = ok(d, &["adapter", "list"], &[]);
     assert!(
-        list.is_empty() && stderr.contains("nenhum adapter"),
+        list.is_empty() && stderr.contains("No adapters installed"),
         "{stderr}"
     );
     let err = fails(d, &["adapter", "show", "texto"]);
-    assert!(err.contains("não está instalado"), "{err}");
+    assert!(err.contains("is not installed"), "{err}");
 }
 
 #[test]
@@ -170,7 +168,7 @@ fn broken_component_is_not_installed() {
         d,
         &["adapter", "install", &source.to_string_lossy(), "--yes"],
     );
-    assert!(err.contains("inválido"), "{err}");
+    assert!(err.contains("invalid component"), "{err}");
     let (list, _) = ok(d, &["adapter", "list", "--json"], &[]);
     assert_eq!(list.trim(), "[]");
 }

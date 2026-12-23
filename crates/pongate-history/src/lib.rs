@@ -602,7 +602,6 @@ impl Run {
                             .map(str::to_owned)
                             .or_else(|| s.failures.last().cloned());
                     } else {
-                        // Tentativas anteriores falharam, a última deu certo.
                         s.error = None;
                     }
                     s.output = Some(json!({

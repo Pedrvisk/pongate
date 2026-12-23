@@ -38,7 +38,6 @@ async fn create_verify_revoke() {
     assert_eq!(caller.scope, Scope::Read);
     assert!(keys.get("grafana").await.unwrap().last_used_at_ms.is_some());
 
-    // Chave errada, adulterada ou sem formato.
     assert!(keys.verify("x").await.unwrap().is_none());
     assert!(keys.verify(&format!("{secret}x")).await.unwrap().is_none());
     let mut tampered = secret.clone();
@@ -134,7 +133,6 @@ async fn verify_never_rewrites_the_key() {
     assert!(api.verify(&secret).await.unwrap().is_none());
     assert!(cli.get("ci").await.unwrap().revoked_at_ms.is_some());
 
-    // Apagar a chave apaga o registro de uso.
     cli.delete("ci").await.unwrap();
     assert!(
         store

@@ -72,7 +72,6 @@ async fn pagination_is_answered_automatically() {
     assert!(out.starts_with("Building configuration..."), "{out}");
     assert!(out.ends_with("end"), "{out}");
     assert_eq!(out.matches("interface GigabitEthernet1/0/").count(), 24);
-    // Nenhuma linha some ou fica com sobra do --More-- apagado.
     for port in 1..=24 {
         let line = format!("interface GigabitEthernet1/0/{port}");
         assert!(out.lines().any(|l| l == line), "falta {line}:\n{out}");
@@ -88,7 +87,6 @@ async fn invalid_command_is_a_device_error() {
         matches!(err, Error::Device(ref m) if m == "show bogus: % Invalid input detected at '^' marker."),
         "{err}"
     );
-    // A sessão continua utilizável depois do erro.
     assert!(cli.command("show clock", TIMEOUT, None).await.is_ok());
 }
 

@@ -999,7 +999,6 @@ pub async fn run_schedule_now(
     let caller = auth.require(Scope::Run)?.clone();
     let services = state.services();
     let schedule = services.schedules.get(&name).await?;
-    // Origem: o agendamento, disparado pela chave.
     let mut origin = pongate_runner::schedule_origin(&schedule);
     origin.user = Some(caller.name.clone());
     let job = pongate_runner::schedule_job(services, &schedule, origin)

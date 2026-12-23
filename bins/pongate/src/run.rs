@@ -357,7 +357,6 @@ async fn target(
             let inventory = store.open().await?;
             inventory.credential(&store.vault()?, name).await?
         }
-        // Script só com <snmp>: a comunidade basta.
         None if args.username.is_none() && from_cli.contains_key("snmp") => {
             from_cli["snmp"].clone()
         }

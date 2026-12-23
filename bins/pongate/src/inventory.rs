@@ -267,7 +267,6 @@ pub async fn device(command: DeviceCommand, store: &StoreArgs) -> anyhow::Result
             json,
         } => {
             if let Some(kind) = &kind {
-                // Tipo que não existe é erro, não lista vazia.
                 inventory.kind(kind).await?;
             }
             let group_kinds: BTreeMap<String, Option<String>> = inventory

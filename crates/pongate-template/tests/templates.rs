@@ -204,7 +204,6 @@ fn context_is_reused_and_updated() {
         t.render_context("{{ a }} {{ b.lines[1] }}", &ctx).unwrap(),
         "2 y"
     );
-    // A cópia anterior não muda.
     assert_eq!(t.render_context("{{ a }}", &snapshot).unwrap(), "1");
     assert!(t.render_context("{{ b }}", &snapshot).is_err());
     ctx.remove("b");

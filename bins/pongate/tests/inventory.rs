@@ -154,7 +154,6 @@ async fn run_device_from_inventory() {
             "{yaml}"
         );
 
-        // Histórico: a execução com --device ficou gravada, com os passos.
         let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
         let id = report["history_id"].as_str().unwrap().to_owned();
         let list = ok(d, &["history", "list", "--device", "sw01"], &[]);
@@ -380,7 +379,6 @@ fn device_kinds_from_cli() {
             .contains("does not exist")
     );
 
-    // Filtro pelo tipo efetivo (olt1 herda do grupo).
     let olts = ok(d, &["device", "list", "--kind", "olt"], &[]);
     assert!(
         olts.contains("olt1") && !olts.contains("olt2") && !olts.contains("r1"),
@@ -402,14 +400,12 @@ fn device_kinds_from_cli() {
     );
     assert!(fails(d, &["kind", "remove", "olt_xgs"]).contains("is in use"));
 
-    // Tirar o tipo próprio e trocar.
     ok(d, &["device", "edit", "olt2", "--unset-kind"], &[]);
     ok(d, &["kind", "remove", "olt_xgs"], &[]);
     ok(d, &["device", "edit", "r1", "--kind", "switch"], &[]);
     let show = ok(d, &["device", "show", "r1"], &[]);
     assert!(show.contains("switch"), "{show}");
 
-    // Export/import levam tipos e o `kind` dos grupos.
     ok(d, &["kind", "add", "dwdm", "--label", "DWDM"], &[]);
     let exported = ok(d, &["inventory", "export"], &[]);
     assert!(
@@ -516,7 +512,6 @@ async fn transaction_backup_and_rollback() {
         let listed = ok(d, &["history", "list", "--status", "rolled_back"], &[]);
         assert!(listed.contains("rolled back"), "{listed}");
 
-        // Agora dá certo, com backup antes.
         let applied = run(&["desc=uplink-novo", "check=clock"]);
         let stderr = String::from_utf8_lossy(&applied.stderr).into_owned();
         assert!(applied.status.success(), "{stderr}");
@@ -559,7 +554,6 @@ async fn transaction_backup_and_rollback() {
         let now = ok(d, &args, &[]);
         assert!(!now.contains("uplink-novo"), "{now}");
 
-        // Já igual ao backup: nada a fazer.
         let mut args = vec!["rollback", id.as_str(), "--yes"];
         args.extend(host_key);
         assert!(ok(d, &args, &[]).contains("No changes needed"));
