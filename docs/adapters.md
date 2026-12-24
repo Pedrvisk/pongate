@@ -6,6 +6,14 @@ Adapters add `.pg` tags and can ship CLI drivers. Device kinds still come from i
 
 ## Install and manage
 
+The source tree includes an installable SNMP adapter at `adapters/snmp`. Its
+manifest grants `127.0.0.1:161` as a safe sample destination. Before installing for a
+device, build the adapter executable for the target platform and set the manifest's
+`permissions.net` to the intended host and UDP port. The worker receives the selected
+SNMP community credential and destination through the adapter request and checks that
+destination against the declared grant.
+For login setup and five practical scripts, see the [SNMP examples](../adapters/snmp/examples/README.md).
+
 Install by name from the [official catalog](https://github.com/Pedrvisk/pongate-adapters), where a compatible package is published. The index points to release assets for each target. Pongate verifies their sizes and SHA-256 hashes before asking for trust. Missing packages, download failures, and integrity failures stop installation. For offline use, obtain the package for your OS and architecture in advance, extract it, then install from that directory or point to its `pongate-adapter.toml`. **Every installation or update requires confirmation in an interactive terminal**, including offline installs. There is no unattended install mode.
 
 Choose one installation command:
@@ -87,7 +95,8 @@ The [Datacom examples](../adapters/datacom/examples) include `onus.pg` (port sum
 
 ## MySQL and MariaDB
 
-`<mysql>` runs the SQL in its body. The worker connects directly over TCP, checks its database allowlist and uses the URL from the block or adapter configuration, not the inventory device's address. Follow the [native MySQL guide](../adapters/mysql-native/README.md) to build or install a release package. Create a least-privilege database account, save its password in the vault and grant the adapter only the destination and named credential it needs.
+`<mysql>` runs the SQL in its body. The worker connects directly over TCP, checks its database allowlist and uses the URL from the block or adapter configuration, not the inventory device's address. Follow the [MySQL adapter guide](../adapters/mysql/README.md) to build or install a release package. Create a least-privilege database account, save its password in the vault and grant the adapter only the destination and named credential it needs.
+The [MySQL examples](../adapters/mysql/examples/README.md) cover queries, writes and structured results.
 
 After installing `mysql`, run in Bash or PowerShell:
 
@@ -124,7 +133,7 @@ Save as `collect.pg`, then run `pongate run collect.pg --device olt-centro` with
 | `limit` | Maximum query rows (default 1,000, cap 100,000). |
 | `timeout` | Deadline, for example `500ms`, `10s` or `2m` (default 30 s). |
 
-Queries return `columns`, `rows`, `count`, `first` and `truncated` in `structured`. Writes return `affected` and `last_insert_id`. Do not rely on connection-local state across blocks. Use smaller result sets if the response exceeds the IPC frame limit. See [`coleta.pg`](../adapters/mysql-native/examples/coleta.pg) for a full collection script.
+Queries return `columns`, `rows`, `count`, `first` and `truncated` in `structured`. Writes return `affected` and `last_insert_id`. Do not rely on connection-local state across blocks. Use smaller result sets if the response exceeds the IPC frame limit. See [`coleta.pg`](../adapters/mysql/examples/coleta.pg) for a full collection script.
 
 ### Historical MySQL benchmark (v0.18.0)
 
@@ -143,7 +152,7 @@ For Rust workers, start with the [SDK echo example](../crates/pongate-adapter-sd
 
 For a complete community authoring tutorial and pull request checklist, see [Build a community adapter](../adapters/README.md). Contributions should name a maintainer who will keep the adapter compatible and respond to security or breakage reports. The general adapter-validation workflow runs for changed adapter directories and does not special-case MySQL.
 
-Package `pongate-adapter.toml` alongside the executable for the target OS and architecture. Under `[adapter]`, set `name`, the SemVer `version`, and `description`, and set `native` to the executable's filename, not a path. Use `.exe` on Windows and set executable permissions on Unix. Declare script tags under `[provides]`. See the [native MySQL implementation](../adapters/mysql-native/) and the [worker protocol](../PLAN.md#native-worker-protocol).
+Package `pongate-adapter.toml` alongside the executable for the target OS and architecture. Under `[adapter]`, set `name`, the SemVer `version`, and `description`, and set `native` to the executable's filename, not a path. Use `.exe` on Windows and set executable permissions on Unix. Declare script tags under `[provides]`. See the [MySQL implementation](../adapters/mysql/) and the [worker protocol](../PLAN.md#native-worker-protocol).
 
 For existing SSH or Telnet transports, a TOML driver alone may be enough. Load standalone drivers with `--drivers-dir <directory>` without installing an executable. To ship a driver with an adapter, put `drivers/acme_cli.toml` in the package and list it as `drivers = ["acme_cli"]` under `[provides]`. Confirm it with `pongate drivers`, then choose `acme_cli` as the inventory `platform`.
 

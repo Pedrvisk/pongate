@@ -1,0 +1,11 @@
+<!--
+  Replace the documentation-only community below with your SNMP community.
+  Do not commit real credentials to source control.
+  Device inventory host must be 192.0.2.10, and adapter manifest permissions.net
+  must allow 192.0.2.10:161. The SNMP agent must accept this community from
+  the Pongate host.
+-->
+<snmp op="get" community="CHANGE-ME" as="identity">
+  1.3.6.1.2.1.1.1.0
+</snmp>
+<log>{{ identity.raw }}</log>

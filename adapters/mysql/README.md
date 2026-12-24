@@ -1,4 +1,4 @@
-# Native MySQL adapter
+# MySQL adapter
 
 [Adapter guide](../../docs/adapters.md#mysql-and-mariadb) · [Português (Brasil)](../../docs/adapters.pt-BR.md#mysql-e-mariadb)
 
@@ -21,7 +21,7 @@ installation. It still needs a reachable MySQL or MariaDB server.
 
 ## Build from source
 
-Run from `adapters/mysql-native` with Rust 1.94 or later:
+Run from `adapters/mysql` with Rust 1.94 or later:
 
 ```bash
 cargo build --locked --release

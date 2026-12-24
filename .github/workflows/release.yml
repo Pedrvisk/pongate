@@ -109,7 +109,7 @@ jobs:
           build_dir="$RUNNER_TEMP/pongate-native"
           for adapter in mysql datacom; do
             source="adapters/$adapter"
-            if [ "$adapter" = mysql ]; then source=adapters/mysql-native; fi
+            if [ "$adapter" = mysql ]; then source=adapters/mysql; fi
             cargo build --locked --release --target "$target" --manifest-path "$source/Cargo.toml" --target-dir "$build_dir"
             name="pongate-adapter-$adapter-${TAG}-$target"
             mkdir -p "dist/$name"

@@ -31,6 +31,7 @@ fn native_request_keeps_every_v1_field() {
         ),
         config: Cow::default(),
         db: Cow::Borrowed(&[]),
+        net: Cow::Borrowed(&[]),
         credential: None,
     };
     let mut expected = json!({
@@ -38,7 +39,7 @@ fn native_request_keeps_every_v1_field() {
         "target": {"host": "olt.example", "port": 0, "platform": ""},
         "body": "", "attrs": {"from": "previous.onu"},
         "vars": {"previous": {"onu": {"raw": "Serial Number : DACM1"}}},
-        "config": {}, "db": [], "credential": null
+        "config": {}, "db": [], "net": [], "credential": null
     });
     assert_eq!(
         read_frame::<Value>(&mut encode_frame(&request).unwrap().as_slice()).unwrap(),
@@ -143,6 +144,7 @@ fn worker_loop_uses_bounded_framing_and_hides_json_errors() {
         vars: Cow::default(),
         config: Cow::default(),
         db: Cow::default(),
+        net: Cow::default(),
         credential: None,
     })
     .unwrap();

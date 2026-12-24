@@ -1,0 +1,7 @@
+<!-- Replace CHANGE-ME. Follow network setup in examples/README.md. -->
+<snmp op="walk" community="CHANGE-ME" max_rows="100" as="interfaces">
+  1.3.6.1.2.1.2.2.1.2
+</snmp>
+<log>{% for item in interfaces.structured.varbinds %}
+{{ item.oid }} = {{ item.value }}
+{% endfor %}</log>

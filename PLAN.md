@@ -396,7 +396,7 @@ adapter: it is in the registration (section 4).
   network access are limited only by the OS permissions of the host account.
   Manifest permissions control what pongate passes to the worker, not the
   worker's operating system access. The worker implements its own data access.
-- `adapters/mysql-native` provides `<mysql>` and enforces the database allowlist
+- `adapters/mysql` provides `<mysql>` and enforces the database allowlist
   supplied with each request. `adapters/datacom` provides the `datacom_dmos`
   driver and `<datacom>` parser. The Datacom worker processes output from the
   script and does not connect to the device.

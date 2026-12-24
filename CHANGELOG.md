@@ -4,6 +4,13 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
+### Added
+
+- Pass selected password/community credentials and declared network grants to native adapters through the v1 request contract.
+- Add an installable SNMP adapter backed by the existing SNMP transport, with manifest destination enforcement.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
@@ -66,7 +73,7 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 - Persistent native workers exchange versioned, length-prefixed JSON over stdin
   and stdout. The host bounds frame size and concurrency, applies the block
   timeout, and discards failed or interrupted workers.
-- Optional standalone native MySQL/MariaDB adapter in `adapters/mysql-native`.
+- Optional standalone native MySQL/MariaDB adapter in `adapters/mysql`.
   The sandboxed WASM adapter remains available in the catalog.
 
 ### Changed

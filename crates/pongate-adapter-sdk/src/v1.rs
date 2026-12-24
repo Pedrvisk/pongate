@@ -22,6 +22,8 @@ pub struct Request<'a> {
     pub vars: Cow<'a, Map<String, Value>>,
     pub config: Cow<'a, BTreeMap<String, String>>,
     pub db: Cow<'a, [String]>,
+    #[serde(default)]
+    pub net: Cow<'a, [String]>,
     pub credential: Option<Credential>,
 }
 

@@ -11,7 +11,7 @@ use super::{MAX_FRAME, Result};
 
 const SQL_ERROR: &str = "MySQL operation failed";
 
-// ponytail: one session and destination per worker. Add affinity if stateful SQL is required.
+// Each worker keeps one session and destination. Stateful SQL requires worker affinity.
 pub(super) struct Connection {
     session: u64,
     url: String,
@@ -246,7 +246,9 @@ pub(super) async fn execute(
             let id = result.last_insert_id();
             return Ok(ReplyOutput {
                 raw: format!("{affected} row(s) affected"),
-                parsed: Some(json!({"affected": affected, "last_insert_id": (id > 0).then_some(id)})),
+                parsed: Some(
+                    json!({"affected": affected, "last_insert_id": (id > 0).then_some(id)}),
+                ),
             });
         }
         let mut stream = query.fetch(pool);

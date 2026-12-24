@@ -33,6 +33,7 @@ Veja outras opções no [início rápido](docs/getting-started.pt-BR.md).
 | [Operação](docs/operations.pt-BR.md) | Agendamentos cron, histórico, backup e rollback |
 | [API REST e daemon](docs/api.pt-BR.md) | Chaves da API, configuração do serviço e requisições |
 | [Adapters](docs/adapters.pt-BR.md) | Pacotes nativos, instalação online ou offline, permissões e concorrência de workers |
+| [Código do adapter SNMP](adapters/snmp/) | Exemplo de worker SNMP nativo instalável |
 | [Criar um adapter da comunidade](adapters/README.md) | Tutorial Rust, manifest, testes, PR e manutenção pelo autor |
 | [Desenvolvimento](docs/development.pt-BR.md) | Arquitetura, build, testes e roadmap |
 

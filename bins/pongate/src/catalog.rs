@@ -417,7 +417,7 @@ mod tests {
             "version": 1,
             "entries": [{
                 "name": "mysql",
-                "repository": "ReviewedOwner/mysql-native",
+                "repository": "ReviewedOwner/mysql",
                 "release": "v1.0.0",
                 "targets": {(PLATFORM): {
                     "manifest": {"file": "manifest-windows.toml", "size": 3, "sha256": DIGEST},
@@ -436,7 +436,7 @@ mod tests {
         let entry = read().resolve("mysql", PLATFORM).unwrap();
         assert_eq!(
             entry.release_url,
-            "https://github.com/ReviewedOwner/mysql-native/releases/download/v1.0.0"
+            "https://github.com/ReviewedOwner/mysql/releases/download/v1.0.0"
         );
         assert_eq!(entry.target.executable.file, "mysql-windows.exe");
     }

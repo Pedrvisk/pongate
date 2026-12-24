@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 use pongate_runner::pongate_adapter_host::Registry;
 
 fn stage_mysql(dir: &Path, worker: Option<&Path>) {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/mysql-native");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/mysql");
     let package = dir.join("package");
     std::fs::create_dir(&package).unwrap();
     let manifest = if cfg!(windows) {
@@ -215,7 +215,7 @@ fn script_reads_and_writes_real_mysql() {
         &[],
     );
     let recipe = format!(
-        "{}/../../adapters/mysql-native/examples/coleta.pg",
+        "{}/../../adapters/mysql/examples/coleta.pg",
         env!("CARGO_MANIFEST_DIR")
     );
     let recipe = std::fs::read_to_string(recipe).unwrap();

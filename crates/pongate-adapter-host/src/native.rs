@@ -221,6 +221,21 @@ struct Worker {
     output: ChildStdout,
 }
 
+fn wire_credential(credential: &Credential) -> Option<pongate_adapter_sdk::v1::Credential> {
+    let (username, password) = match &credential.kind {
+        pongate_core::CredentialKind::Password {
+            username, password, ..
+        } => (Some(username.clone()), password.expose().to_owned()),
+        pongate_core::CredentialKind::SnmpCommunity { community } => {
+            (None, community.expose().to_owned())
+        }
+        pongate_core::CredentialKind::Key { .. } | pongate_core::CredentialKind::SnmpV3 { .. } => {
+            return None;
+        }
+    };
+    Some(pongate_adapter_sdk::v1::Credential { username, password })
+}
+
 impl Worker {
     fn spawn(
         executable: &std::path::Path,
@@ -284,6 +299,7 @@ pub(crate) struct NativeTransport {
     tag: String,
     limits: Limits,
     target: Option<Target>,
+    credential: Option<Credential>,
     session: u64,
 }
 
@@ -294,6 +310,7 @@ impl NativeTransport {
             tag,
             limits,
             target: None,
+            credential: None,
             session: 0,
         }
     }
@@ -306,11 +323,18 @@ impl Transport for NativeTransport {
     }
 
     fn default_port(&self) -> u16 {
-        0
+        match self.tag.as_str() {
+            "ssh" => 22,
+            "telnet" => 23,
+            "netconf" => 830,
+            "snmp" => 161,
+            _ => 0,
+        }
     }
 
-    async fn connect(&mut self, target: &Target, _credential: &Credential) -> Result<()> {
+    async fn connect(&mut self, target: &Target, credential: &Credential) -> Result<()> {
         self.target = Some(target.clone());
+        self.credential = Some(credential.clone());
         self.session = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
@@ -321,7 +345,7 @@ impl Transport for NativeTransport {
             .as_ref()
             .ok_or_else(|| Error::Other("native adapter not connected".into()))?;
         let timeout = request.timeout(self.limits.call_timeout)?;
-        let credential = request
+        let configured_credential = request
             .attrs
             .get("credential")
             .or_else(|| self.adapter.config.get("credential"))
@@ -332,6 +356,17 @@ impl Transport for NativeTransport {
                 })
             })
             .transpose()?;
+        let credential = if let Some(configured) = configured_credential {
+            Some(configured)
+        } else if let Some(selected) = self.credential.as_ref() {
+            Some(wire_credential(selected).ok_or_else(|| {
+                Error::Unsupported(
+                    "selected credential type is not supported by native adapter IPC v1".to_owned(),
+                )
+            })?)
+        } else {
+            None
+        };
         let request = Request {
             version: VERSION,
             session: self.session,
@@ -346,6 +381,7 @@ impl Transport for NativeTransport {
             vars: Cow::Borrowed(vars),
             config: Cow::Borrowed(&self.adapter.config),
             db: Cow::Borrowed(&self.adapter.db),
+            net: Cow::Borrowed(&self.adapter.net),
             credential,
         };
         let started = Instant::now();
@@ -367,6 +403,7 @@ impl Transport for NativeTransport {
     async fn close(&mut self) -> Result<()> {
         self.adapter.native.close_session(self.session);
         self.target = None;
+        self.credential = None;
         Ok(())
     }
 }
@@ -374,6 +411,69 @@ impl Transport for NativeTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_password_and_community_credentials_are_supported_by_ipc_v1() {
+        let password = Credential {
+            name: "ssh".to_owned(),
+            kind: pongate_core::CredentialKind::Password {
+                username: "operator".to_owned(),
+                password: pongate_core::Secret::new("pw"),
+                enable: Some(pongate_core::Secret::new("enable")),
+            },
+        };
+        let wire = wire_credential(&password).unwrap();
+        assert_eq!(wire.username.as_deref(), Some("operator"));
+        assert_eq!(wire.password, "pw");
+
+        let key = Credential {
+            name: "ssh-key".to_owned(),
+            kind: pongate_core::CredentialKind::Key {
+                username: "admin".to_owned(),
+                private_key: pongate_core::Secret::new("PRIVATE KEY"),
+                passphrase: None,
+            },
+        };
+        assert!(wire_credential(&key).is_none());
+
+        let community = Credential {
+            name: "snmp".to_owned(),
+            kind: pongate_core::CredentialKind::SnmpCommunity {
+                community: pongate_core::Secret::new("public"),
+            },
+        };
+        let wire = wire_credential(&community).unwrap();
+        assert_eq!(wire.username, None);
+        assert_eq!(wire.password, "public");
+    }
+
+    #[test]
+    fn native_protocol_tags_use_standard_default_ports() {
+        let loaded = Arc::new(Loaded {
+            name: "demo".to_owned(),
+            version: "0.1.0".to_owned(),
+            tags: vec![],
+            config: BTreeMap::new(),
+            net: vec![],
+            db: vec![],
+            secrets: Mutex::new(BTreeMap::new()),
+            granted_secrets: vec![],
+            native: Arc::new(Native {
+                executable: PathBuf::new(),
+                test_command: None,
+                sessions: Mutex::new(BTreeMap::new()),
+                create_lock: AsyncMutex::new(()),
+                capacity: Arc::new(Semaphore::new(1)),
+            }),
+        });
+        let limits = Limits::default();
+        for (tag, expected) in [("ssh", 22), ("telnet", 23), ("netconf", 830), ("snmp", 161)] {
+            assert_eq!(
+                NativeTransport::new(Arc::clone(&loaded), tag.to_owned(), limits).default_port(),
+                expected
+            );
+        }
+    }
 
     #[tokio::test]
     async fn reply_validation() {
@@ -436,6 +536,7 @@ mod tests {
             vars: Cow::Owned(serde_json::Map::new()),
             config: Cow::Owned(BTreeMap::new()),
             db: Cow::Owned(Vec::new()),
+            net: Cow::Owned(Vec::new()),
             credential: None,
         };
         let first = native.call(&make_request(42)).await.unwrap();
@@ -480,6 +581,7 @@ mod tests {
             vars: Cow::Owned(serde_json::Map::new()),
             config: Cow::Owned(BTreeMap::new()),
             db: Cow::Owned(Vec::new()),
+            net: Cow::Owned(Vec::new()),
             credential: None,
         };
         native.call(&request).await.unwrap();

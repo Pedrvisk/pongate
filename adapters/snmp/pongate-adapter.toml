@@ -1,0 +1,38 @@
+[adapter]
+name = "snmp"
+version = "0.1.0"
+description = "SNMP v1/v2c operations over UDP"
+pongate = ">=0.18"
+native = "pongate-snmp"
+
+[provides]
+tags = ["snmp"]
+
+[permissions]
+net = ["127.0.0.1:161"]
+secrets = []
+db = []
+
+[config.credential]
+type = "string"
+description = "Default vault SNMP community credential"
+
+[config.timeout]
+type = "string"
+default = "5s"
+description = "Response timeout"
+
+[config.retries]
+type = "integer"
+default = "2"
+description = "Retries after timeout"
+
+[config.max_repetitions]
+type = "integer"
+default = "10"
+description = "SNMPv2c bulk-walk repetitions"
+
+[config.max_rows]
+type = "integer"
+default = "10000"
+description = "Maximum rows per walk"

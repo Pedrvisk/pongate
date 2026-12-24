@@ -100,7 +100,7 @@ jobs:
 
       - name: Test the native MySQL adapter against a real database
         run: |
-          cargo build --locked --manifest-path adapters/mysql-native/Cargo.toml --target-dir "$RUNNER_TEMP/pongate-native"
+          cargo build --locked --manifest-path adapters/mysql/Cargo.toml --target-dir "$RUNNER_TEMP/pongate-native"
           export PONGATE_NATIVE_MYSQL_BIN="$RUNNER_TEMP/pongate-native/debug/pongate-mysql"
           cargo test --locked -p pongate-adapter-host --test mysql
           cargo test --locked -p pongate --test mysql
@@ -223,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        adapter: [datacom, mysql-native]
+        adapter: [datacom, mysql]
     steps:
       - uses: actions/checkout@v4
 

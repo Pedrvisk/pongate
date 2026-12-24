@@ -1,0 +1,9 @@
+<mysql url="mysql://db.example.com:3306/inventory" user="collector" password="CHANGE-ME" p1="{{ device.name }}" limit="1" as="current">
+  SELECT firmware_version, updated_at
+  FROM device_inventory
+  WHERE device_name = ?
+  ORDER BY updated_at DESC
+</mysql>
+<if cond="current.structured.count > 0">
+  <log>{{ device.name }} firmware: {{ current.structured.first.firmware_version }}</log>
+</if>

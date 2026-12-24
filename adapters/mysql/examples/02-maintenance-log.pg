@@ -1,0 +1,5 @@
+<mysql url="mysql://db.example.com:3306/inventory" user="collector" password="CHANGE-ME" op="exec" p1="{{ device.name }}" p2="{{ inventory_note | default('routine check') }}" as="saved">
+  INSERT INTO maintenance_log (device_name, note, created_at)
+  VALUES (?, ?, NOW())
+</mysql>
+<log>Saved {{ saved.structured.affected }} maintenance record(s)</log>

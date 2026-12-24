@@ -59,12 +59,30 @@ mod tests {
         }))
         .unwrap();
         let fallback = Reply::failure("SQL response exceeds 16 MiB");
-        let oversized = reply(ReplyOutput::structured("x".repeat(MAX_FRAME), serde_json::Value::Null));
+        let oversized = reply(ReplyOutput::structured(
+            "x".repeat(MAX_FRAME),
+            serde_json::Value::Null,
+        ));
         bytes.extend(encode_frame(&fallback).unwrap());
         assert!(encode_frame(&oversized).is_err());
         let mut input = bytes.as_slice();
-        assert_eq!(read_frame::<Reply>(&mut input).unwrap().unwrap().output.unwrap().raw, "test");
-        assert_eq!(read_frame::<Reply>(&mut input).unwrap().unwrap().error.as_deref(), Some("SQL response exceeds 16 MiB"));
+        assert_eq!(
+            read_frame::<Reply>(&mut input)
+                .unwrap()
+                .unwrap()
+                .output
+                .unwrap()
+                .raw,
+            "test"
+        );
+        assert_eq!(
+            read_frame::<Reply>(&mut input)
+                .unwrap()
+                .unwrap()
+                .error
+                .as_deref(),
+            Some("SQL response exceeds 16 MiB")
+        );
         assert!(read_frame::<Reply>(&mut input).unwrap().is_none());
     }
 
@@ -74,6 +92,13 @@ mod tests {
         let mut output = Vec::new();
         serve(input.as_slice(), &mut output).unwrap();
         let mut reply = output.as_slice();
-        assert_eq!(read_frame::<Reply>(&mut reply).unwrap().unwrap().error.as_deref(), Some("invalid request"));
+        assert_eq!(
+            read_frame::<Reply>(&mut reply)
+                .unwrap()
+                .unwrap()
+                .error
+                .as_deref(),
+            Some("invalid request")
+        );
     }
 }
