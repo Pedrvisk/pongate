@@ -1,14 +1,37 @@
-//! Adapter MySQL do catálogo pela CLI: instalar, liberar banco e
-//! credencial, consultar e gravar num script e conferir que nenhuma senha
-//! fica no histórico.
+//! Native MySQL CLI grants, queries, writes and redaction in history.
 //!
-//! O teste com banco de verdade só roda com
-//! `PONGATE_TEST_MYSQL=mysql://root:senha@127.0.0.1:3306/banco`.
+//! Set `PONGATE_NATIVE_MYSQL_BIN` to the prebuilt worker and
+//! `PONGATE_TEST_MYSQL` to an administrative URL for a disposable database.
 
 #![allow(clippy::unwrap_used)] // helpers de teste fora de #[test]
 
 use std::path::Path;
 use std::process::{Command, Output};
+
+use pongate_runner::pongate_adapter_host::Registry;
+
+fn stage_mysql(dir: &Path, worker: Option<&Path>) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/mysql-native");
+    let package = dir.join("package");
+    std::fs::create_dir(&package).unwrap();
+    let manifest = if cfg!(windows) {
+        "pongate-adapter.windows.toml"
+    } else {
+        "pongate-adapter.toml"
+    };
+    let binary = format!("pongate-mysql{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(source.join(manifest), package.join("pongate-adapter.toml")).unwrap();
+    if let Some(worker) = worker {
+        std::fs::copy(worker, package.join(binary)).unwrap();
+    } else {
+        // The grants test never launches the worker.
+        std::fs::write(package.join(binary), b"metadata fixture").unwrap();
+    }
+    // The CLI itself requires a real terminal for native install approval.
+    Registry::new(dir.join("adapters"))
+        .install_with_trust(&package, env!("CARGO_PKG_VERSION"), true)
+        .unwrap();
+}
 
 fn pongate(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pongate"));
@@ -38,12 +61,10 @@ fn ok(dir: &Path, args: &[&str], envs: &[(&str, &str)]) -> (String, String) {
 }
 
 #[test]
-fn install_allow_and_deny() {
+fn allow_and_deny() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    // Nada liberado no manifesto: instala sem perguntar.
-    let (_, stderr) = ok(d, &["adapter", "install", "mysql", "--bundled"], &[]);
-    assert!(stderr.contains("mysql 0.1.0 installed"), "{stderr}");
+    stage_mysql(d, None);
 
     let out = pongate(d, &["adapter", "allow", "mysql"], &[]);
     assert!(!out.status.success());
@@ -86,21 +107,6 @@ fn install_allow_and_deny() {
     assert!(stderr.contains("databases *.db.lab:3306;"), "{stderr}");
 }
 
-/// O catálogo embutido é cópia de `adapters/mysql` (veja
-/// `adapters/build-catalog.sh`).
-#[test]
-fn catalog_matches_adapter_source() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in ["pongate-adapter.toml", "adapter.wasm"] {
-        let source = std::fs::read(root.join("../../adapters/mysql").join(file)).unwrap();
-        let copy = std::fs::read(root.join("catalog/mysql").join(file)).unwrap();
-        assert!(
-            source == copy,
-            "{file} difere; rode adapters/build-catalog.sh mysql"
-        );
-    }
-}
-
 /// (usuário, senha, host:porta) do MySQL de teste.
 fn test_mysql() -> Option<(String, String, String)> {
     let url = std::env::var("PONGATE_TEST_MYSQL").ok()?;
@@ -119,12 +125,16 @@ const URL_PASSWORD: &str = "Url-Senha-987";
 #[test]
 fn script_reads_and_writes_real_mysql() {
     let Some((user, password, host_port)) = test_mysql() else {
-        eprintln!("PONGATE_TEST_MYSQL não definido; pulando");
+        eprintln!("Skipping MySQL CLI test: PONGATE_TEST_MYSQL is not set");
+        return;
+    };
+    let Some(worker) = std::env::var_os("PONGATE_NATIVE_MYSQL_BIN") else {
+        eprintln!("Skipping MySQL CLI test: PONGATE_NATIVE_MYSQL_BIN is not set");
         return;
     };
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    ok(d, &["adapter", "install", "mysql", "--bundled"], &[]);
+    stage_mysql(d, Some(Path::new(&worker)));
     ok(
         d,
         &[
@@ -205,7 +215,7 @@ fn script_reads_and_writes_real_mysql() {
         &[],
     );
     let recipe = format!(
-        "{}/../../adapters/mysql/examples/coleta.pg",
+        "{}/../../adapters/mysql-native/examples/coleta.pg",
         env!("CARGO_MANIFEST_DIR")
     );
     let recipe = std::fs::read_to_string(recipe).unwrap();

@@ -1,13 +1,41 @@
-//! Adapter Datacom do catálogo contra o DmOS falso: instalar pelo nome,
-//! rodar as receitas de `adapters/datacom/examples` e o commit recusado
-//! (abort + rollback).
+//! Native Datacom recipes against fake DmOS, including rollback after a refused commit.
+//! Set `PONGATE_NATIVE_DATACOM_BIN` to the prebuilt worker path.
 
 #![allow(clippy::unwrap_used)] // helpers de teste fora de #[test]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use pongate_runner::pongate_adapter_host::Registry;
 use pongate_testkit::{DmosOptions, FakeSshServer, SshServerOptions};
+
+fn worker() -> Option<PathBuf> {
+    let binary = std::env::var_os("PONGATE_NATIVE_DATACOM_BIN");
+    if binary.is_none() {
+        eprintln!("Skipping Datacom CLI test: PONGATE_NATIVE_DATACOM_BIN is not set");
+    }
+    binary.map(PathBuf::from)
+}
+
+fn stage_datacom(dir: &Path, worker: &Path) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../adapters/datacom");
+    let package = dir.join("package");
+    let driver = "drivers/datacom_dmos.toml";
+    std::fs::create_dir_all(package.join("drivers")).unwrap();
+    std::fs::copy(source.join(driver), package.join(driver)).unwrap();
+    let manifest = if cfg!(windows) {
+        "pongate-adapter.windows.toml"
+    } else {
+        "pongate-adapter.toml"
+    };
+    let binary = format!("pongate-datacom{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(source.join(manifest), package.join("pongate-adapter.toml")).unwrap();
+    std::fs::copy(worker, package.join(binary)).unwrap();
+    // The CLI itself requires a real terminal for native install approval.
+    Registry::new(dir.join("adapters"))
+        .install_with_trust(&package, env!("CARGO_PKG_VERSION"), true)
+        .unwrap();
+}
 
 fn pongate(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pongate"))
@@ -84,28 +112,26 @@ fn text(out: &Output) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn catalog_install_and_recipes() {
+async fn installed_worker_runs_recipes() {
+    let Some(worker) = worker() else { return };
     let server = dmos().await;
     let port = server.port;
     let dir = tempfile::tempdir().unwrap();
+    stage_datacom(dir.path(), &worker);
     let d = dir.path().to_owned();
 
     let out = tokio::task::spawn_blocking(move || {
         let d = d.as_path();
-        let (list, _) = ok(d, &["adapter", "available"]);
-        assert!(
-            list.contains("datacom") && list.contains("available"),
-            "{list}"
-        );
-
-        // Sem rede nem segredos: instala sem pedir confirmação.
-        let (_, stderr) = ok(d, &["adapter", "install", "datacom", "--bundled"]);
-        assert!(stderr.contains("datacom 0.1.0 installed"), "{stderr}");
-        let (list, _) = ok(d, &["adapter", "available", "--json"]);
+        let (list, _) = ok(d, &["adapter", "list", "--json"]);
         let list: serde_json::Value = serde_json::from_str(&list).unwrap();
-        assert_eq!(list[0]["installed"], "0.1.0");
+        assert_eq!(list[0]["name"], "datacom");
+        assert_eq!(list[0]["enabled"], true);
         let (drivers, _) = ok(d, &["drivers"]);
         assert!(drivers.contains("datacom_dmos"), "{drivers}");
+        ok(d, &["adapter", "disable", "datacom"]);
+        let (drivers, _) = ok(d, &["drivers"]);
+        assert!(!drivers.contains("datacom_dmos"), "{drivers}");
+        ok(d, &["adapter", "enable", "datacom"]);
 
         let mut all = String::new();
         for (script, extra) in [
@@ -174,14 +200,15 @@ async fn catalog_install_and_recipes() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn refused_commit_aborts_and_rolls_back() {
+    let Some(worker) = worker() else { return };
     let server = dmos().await;
     let port = server.port;
     let dir = tempfile::tempdir().unwrap();
+    stage_datacom(dir.path(), &worker);
     let d = dir.path().to_owned();
 
     let out = tokio::task::spawn_blocking(move || {
         let d = d.as_path();
-        ok(d, &["adapter", "install", "datacom", "--bundled"]);
         let out = run(
             d,
             port,
@@ -199,23 +226,4 @@ async fn refused_commit_aborts_and_rolls_back() {
     // se grava).
     let commit = sent.iter().position(|c| c == "commit").unwrap();
     assert_eq!(sent[commit + 1], "abort", "{sent:?}");
-}
-
-/// O catálogo embutido é cópia de `adapters/datacom` (veja
-/// `adapters/build-catalog.sh`): nada pode ficar para trás.
-#[test]
-fn catalog_matches_adapter_source() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for file in [
-        "pongate-adapter.toml",
-        "adapter.wasm",
-        "drivers/datacom_dmos.toml",
-    ] {
-        let source = std::fs::read(root.join("../../adapters/datacom").join(file)).unwrap();
-        let copy = std::fs::read(root.join("catalog/datacom").join(file)).unwrap();
-        assert!(
-            source == copy,
-            "{file} difere; rode adapters/build-catalog.sh"
-        );
-    }
 }

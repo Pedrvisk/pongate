@@ -14,37 +14,57 @@
 //! O texto vem do corpo da tag ou da variável de `from` (a saída `raw` de
 //! um bloco anterior). Campos `Password` nunca saem no resultado.
 
+use std::collections::BTreeMap;
+use std::io::{self, Read, Write};
+use std::process::ExitCode;
+
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-wit_bindgen::generate!({
-    path: "../../crates/pongate-adapter-host/wit/adapter.wit",
-    world: "adapter",
-});
+const VERSION: u8 = 1;
+const MAX_FRAME: usize = 16 * 1024 * 1024;
 
-struct Datacom;
+#[derive(Deserialize)]
+struct Request {
+    version: u8,
+    tag: String,
+    body: String,
+    attrs: BTreeMap<String, String>,
+    vars: Map<String, Value>,
+}
 
-fn attr<'a>(request: &'a BlockRequest, name: &str) -> Option<&'a str> {
-    request
-        .attrs
-        .iter()
-        .find(|(k, _)| k == name)
-        .map(|(_, v)| v.as_str())
+#[derive(Serialize)]
+struct Output {
+    raw: String,
+    parsed: Value,
+}
+
+#[derive(Serialize)]
+struct Reply {
+    version: u8,
+    #[serde(flatten)]
+    result: ReplyBody,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReplyBody {
+    Output(Output),
+    Error(&'static str),
 }
 
 /// Texto a tratar: a variável de `from` (`raw` se for saída de bloco) ou o
 /// corpo da tag.
-fn input(request: &BlockRequest) -> Result<String, BlockError> {
-    let Some(path) = attr(request, "from") else {
+fn input(request: &Request) -> Result<String, &'static str> {
+    let Some(path) = request.attrs.get("from") else {
         return Ok(request.body.clone());
     };
-    let vars: Value = serde_json::from_str(&request.vars)
-        .map_err(|e| BlockError::Other(format!("variáveis inválidas: {e}")))?;
-    let mut value = &vars;
-    for part in path.split('.') {
-        value = value
-            .get(part)
-            .ok_or_else(|| BlockError::Other(format!("variável `{path}` não existe")))?;
+    let mut parts = path.split('.');
+    let mut value = request.vars.get(parts.next().unwrap_or_default());
+    for part in parts {
+        value = value.and_then(|value| value.get(part));
     }
+    let value = value.ok_or("variável de origem não existe")?;
     Ok(match value {
         Value::String(s) => s.clone(),
         Value::Object(map) => match map.get("raw") {
@@ -170,11 +190,8 @@ fn key_values(text: &str) -> Map<String, Value> {
     out
 }
 
-fn output(raw: String, structured: Value) -> BlockOutput {
-    BlockOutput {
-        raw,
-        structured: Some(structured.to_string()),
-    }
+fn output(raw: String, parsed: Value) -> Output {
+    Output { raw, parsed }
 }
 
 fn is_up(row: &Map<String, Value>) -> bool {
@@ -183,7 +200,7 @@ fn is_up(row: &Map<String, Value>) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("up"))
 }
 
-fn run(op: &str, text: &str) -> Result<BlockOutput, BlockError> {
+fn run(op: &str, text: &str) -> Result<Output, &'static str> {
     match op {
         "table" => {
             let rows = table(text);
@@ -192,7 +209,7 @@ fn run(op: &str, text: &str) -> Result<BlockOutput, BlockError> {
         "kv" | "onu" => {
             let map = key_values(text);
             if map.is_empty() {
-                return Err(BlockError::Other("nenhuma linha `chave : valor`".into()));
+                return Err("nenhuma linha `chave : valor`");
             }
             let raw = map
                 .get("serial_number")
@@ -227,7 +244,7 @@ fn run(op: &str, text: &str) -> Result<BlockOutput, BlockError> {
                     v.as_f64().map(|n| format!("{n} dBm")).unwrap_or_default(),
                     json!({ "rssi_dbm": v }),
                 )),
-                None => Err(BlockError::Device("sem leitura de RSSI na saída".into())),
+                None => Err("sem leitura de RSSI na saída"),
             }
         }
         "alarms" => {
@@ -245,21 +262,72 @@ fn run(op: &str, text: &str) -> Result<BlockOutput, BlockError> {
                 json!({ "total": rows.len(), "critical": critical, "alarms": rows }),
             ))
         }
-        other => Err(BlockError::Other(format!(
-            "op `{other}` desconhecida (use onus, onu, rssi, alarms, table ou kv)"
-        ))),
+        _ => Err("op desconhecida (use onus, onu, rssi, alarms, table ou kv)"),
     }
 }
 
-impl Guest for Datacom {
-    fn execute(request: BlockRequest) -> Result<BlockOutput, BlockError> {
-        let op = attr(&request, "op").unwrap_or("table").to_owned();
-        let text = input(&request)?;
-        run(&op, &text)
-    }
+fn execute(request: Request) -> Result<Output, &'static str> {
+    let op = request.attrs.get("op").map_or("table", String::as_str);
+    run(op, &input(&request)?)
 }
 
-export!(Datacom);
+fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
+    let mut header = [0; 4];
+    if input.read(&mut header[..1])? == 0 {
+        return Ok(None);
+    }
+    input.read_exact(&mut header[1..])?;
+    let length = u32::from_be_bytes(header) as usize;
+    if length > MAX_FRAME {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut payload = vec![0; length];
+    input.read_exact(&mut payload)?;
+    Ok(Some(payload))
+}
+
+fn write_reply(output: &mut impl Write, result: Result<Output, &'static str>) -> io::Result<()> {
+    let encode = |result| {
+        serde_json::to_vec(&Reply {
+            version: VERSION,
+            result,
+        })
+    };
+    let payload = encode(match result {
+        Ok(output) => ReplyBody::Output(output),
+        Err(error) => ReplyBody::Error(error),
+    })?;
+    let payload = if payload.len() > MAX_FRAME {
+        encode(ReplyBody::Error("Datacom response exceeds 16 MiB"))?
+    } else {
+        payload
+    };
+    output.write_all(&(payload.len() as u32).to_be_bytes())?;
+    output.write_all(&payload)?;
+    output.flush()
+}
+
+fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
+    while let Some(payload) = read_frame(&mut input)? {
+        let reply = match serde_json::from_slice::<Request>(&payload) {
+            Ok(request) if request.version == VERSION && request.tag == "datacom" => {
+                execute(request)
+            }
+            Ok(_) => Err("unsupported version or tag"),
+            Err(_) => Err("invalid request"),
+        };
+        write_reply(&mut output, reply)?;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    if serve(io::stdin().lock(), io::stdout().lock()).is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -271,6 +339,70 @@ mod tests {
   0  DACM00001A01   Up          N/A               -19.52          2.10            cliente-joao
   1  DACM00001A02   Down        Dying gasp        N/A             N/A             cliente maria
 ";
+
+    #[test]
+    fn serves_multiple_host_requests_with_structured_replies() {
+        let mut request = json!({
+            "version": 1, "session": 42, "tag": "datacom",
+            "target": { "host": "olt.example", "port": 22, "platform": "datacom_dmos" },
+            "body": "RSSI : -19.52", "attrs": { "op": "rssi" },
+            "vars": {}, "config": {}, "db": [], "credential": null
+        });
+        let mut input = Vec::new();
+        let mut push = |payload: &[u8]| {
+            input.extend((payload.len() as u32).to_be_bytes());
+            input.extend(payload);
+        };
+        push(&serde_json::to_vec(&request).unwrap());
+        push(br#"{"version":"private input"}"#);
+        request["attrs"] = json!({ "op": "private input" });
+        push(&serde_json::to_vec(&request).unwrap());
+        request["version"] = json!(2);
+        push(&serde_json::to_vec(&request).unwrap());
+        request["version"] = json!(1);
+        request["attrs"] = json!({ "op": "onu", "from": "previous.onu" });
+        request["vars"] = json!({ "previous": { "onu": {
+            "raw": "Serial Number : DACM1\nPassword : private input"
+        } } });
+        push(&serde_json::to_vec(&request).unwrap());
+
+        let mut output = Vec::new();
+        serve(input.as_slice(), &mut output).unwrap();
+        let mut output = output.as_slice();
+        for expected in [
+            json!({ "version": 1, "output": { "raw": "-19.52 dBm", "parsed": { "rssi_dbm": -19.52 } } }),
+            json!({ "version": 1, "error": "invalid request" }),
+            json!({ "version": 1, "error": "op desconhecida (use onus, onu, rssi, alarms, table ou kv)" }),
+            json!({ "version": 1, "error": "unsupported version or tag" }),
+            json!({ "version": 1, "output": { "raw": "ONU DACM1", "parsed": { "serial_number": "DACM1" } } }),
+        ] {
+            let payload = read_frame(&mut output).unwrap().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&payload).unwrap(), expected);
+        }
+        assert!(read_frame(&mut output).unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_incomplete_and_oversized_frames() {
+        for mut input in [&[0, 0][..], &[0, 0, 0, 2, b'x']] {
+            assert_eq!(
+                read_frame(&mut input).unwrap_err().kind(),
+                io::ErrorKind::UnexpectedEof
+            );
+        }
+        let header = ((MAX_FRAME + 1) as u32).to_be_bytes();
+        assert_eq!(
+            read_frame(&mut header.as_slice()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        let mut reply = Vec::new();
+        write_reply(&mut reply, Ok(output("x".repeat(MAX_FRAME), Value::Null))).unwrap();
+        let payload = read_frame(&mut reply.as_slice()).unwrap().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&payload).unwrap(),
+            json!({ "version": 1, "error": "Datacom response exceeds 16 MiB" })
+        );
+    }
 
     #[test]
     fn parses_table_by_rule_widths() {

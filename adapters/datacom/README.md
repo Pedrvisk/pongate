@@ -1,39 +1,51 @@
-# Datacom (DmOS) adapter
+# Native Datacom (DmOS) adapter
 
-Official pongate adapter for Datacom OLTs and switches running DmOS. It
-provides the `datacom_dmos` driver (CLI with `config`/`commit`/`abort`,
-pagination disabled with `paginate false`, and backups via `show running-config`)
-and the `<datacom>` tag, which parses DmOS output into JSON (`op` = `onus`,
-`onu`, `rssi`, `alarms`, `table`, `kv`). It requires neither network access
-nor secrets.
+The `datacom_dmos` driver supports OLTs and switches running DmOS, including
+`config`/`commit`/`abort`, `paginate false`, and backups with `show running-config`.
+The `<datacom>` tag parses command output into JSON (`onus`, `onu`, `rssi`,
+`alarms`, `table`, `kv`). It needs no network access or secrets. Commands run
+through Pongate's `<ssh>`, `<telnet>`, or `<netconf>` blocks.
 
-Installation (included in the pongate catalog):
+## Install and run
 
 ```bash
 pongate adapter install datacom
+pongate run examples/onus.pg --device olt-centro --var porta=1/1/1
 ```
 
-See [`examples/`](examples) for recipes and the
-[pongate README](../../README.md#adapter-datacom-dmos) for full documentation.
+Review the native adapter and confirm installation at the interactive prompt.
+See the [Datacom guide](../../docs/adapters.md#datacom-adapter-dmos) for inventory
+and vault setup, plus [`examples/`](examples) for more recipes.
 
-## Build
+## Build from source
+
+Run from this directory. The package needs the manifest, native executable,
+and `drivers/` directory for the target platform.
 
 ```bash
-rustup target add wasm32-wasip2
-cargo test
-cd .. && ./build-catalog.sh   # builds and updates bins/pongate/catalog
+cargo build --locked --release
+mkdir -p dist
+install -m 755 target/release/pongate-datacom dist/pongate-datacom
+cp pongate-adapter.toml dist/
+cp -R drivers dist/
+pongate adapter install ./dist
 ```
 
 ```powershell
-rustup target add wasm32-wasip2
-cargo test
-cargo build --release --target wasm32-wasip2
-Copy-Item target\wasm32-wasip2\release\pongate_adapter_datacom.wasm adapter.wasm
-# then copy pongate-adapter.toml, adapter.wasm, and drivers\ to ..\..\bins\pongate\catalog\datacom
+cargo build --locked --release
+New-Item -ItemType Directory -Path dist -Force | Out-Null
+Copy-Item target/release/pongate-datacom.exe dist/pongate-datacom.exe
+Copy-Item pongate-adapter.windows.toml dist/pongate-adapter.toml
+Copy-Item drivers dist/ -Recurse -Force
+pongate adapter install ./dist
 ```
 
-## What was tested
+## Test
 
-The commands follow the DmOS 12.6 CLI (DM4610). Tests use a simulated
-DmOS device. Check the exact table and `commit` message formats on a real
-device before using the adapter in production.
+```bash
+cargo test --locked
+```
+
+The commands follow the DmOS 12.6 CLI (DM4610). Tests use simulated output.
+Check the exact table and `commit` message formats on a real device before
+using the adapter in production.

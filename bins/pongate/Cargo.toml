@@ -42,7 +42,6 @@ pongate-ssh.workspace = true
 pongate-telnet.workspace = true
 pongate-store.workspace = true
 rpassword.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -51,7 +50,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 pongate-snmp.workspace = true

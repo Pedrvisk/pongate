@@ -2,161 +2,80 @@
 
 [README](../README.pt-BR.md) · [English](adapters.md)
 
-## Adapters
+Adapters adicionam tags `.pg` e podem trazer drivers de CLI. O tipo do equipamento continua vindo do inventário. Adapters rodam **somente como executáveis nativos**, em processo separado, com a conta do `pongate` ou do `pongated`. **Não há sandbox.** O manifesto e as liberações da CLI definem as credenciais e listas de destinos que o Pongate envia ao processo, não os arquivos ou redes que o sistema operacional permite acessar. Instale apenas binários de fontes confiáveis. Use uma conta de serviço restrita no daemon.
 
-Adapters acrescentam tags de script e drivers de fabricante sem recompilar o
-Pongate. Defina `name`, `version` (SemVer) e `description` em `[adapter]` no
-manifesto `pongate-adapter.toml`. Consulte os campos com `pongate adapter show NOME --json`.
+## Instalar e gerenciar
 
-Adapters WebAssembly (`.wasm`) rodam isolados no [wasmtime](https://wasmtime.dev):
+Instale por nome a partir do [catálogo oficial](https://github.com/Pedrvisk/pongate-adapters), quando houver um pacote compatível. O índice aponta para os arquivos da release de cada plataforma. O Pongate verifica o tamanho e o SHA-256 dos arquivos antes de pedir confirmação. Se não houver pacote, ou se o download ou a verificação falhar, o Pongate interrompe a instalação. Para instalar offline, obtenha com antecedência o pacote para seu sistema e arquitetura, extraia e indique a pasta ou o `pongate-adapter.toml` do pacote. **Toda instalação ou atualização exige confirmação em um terminal interativo**, inclusive offline. Não há modo de instalação sem confirmação.
 
-- memória própria a cada execução, com limite (64 MiB) e prazo por
-  chamada (o `timeout` do bloco, 30 s por padrão), mesmo em laço infinito;
-- sem disco, variáveis de ambiente ou sockets; HTTP só para os destinos de
-  `permissions.net`, sem redirecionamento;
-- segredos só os de `permissions.secrets`, lidos do cofre na hora (e
-  mascarados no histórico como `***`);
-- banco de dados só pela função `sql` do pongate e só para os bancos de
-  `permissions.db`;
-- pânico ou erro do adapter vira erro do bloco, nunca derruba o `pongated`.
-
-Um adapter nativo roda como processo separado, **sem sandbox**, com as permissões
-da conta que executa o Pongate. Instale apenas executáveis de fontes confiáveis.
-A instalação ou atualização nativa exige confirmação interativa. `--yes` não
-dispensa essa confirmação.
-
-O tipo do equipamento (OLT, switch...) continua vindo só do cadastro; o
-adapter traz tags e drivers.
-
-### Instalar e gerenciar
+Escolha um comando de instalação:
 
 ```bash
-# Mostra o que o adapter pede (tags, drivers, rede, segredos) e confirma
-pongate adapter install ./meu-adapter
+pongate adapter install mysql
+# Alternativa offline, depois de extrair o pacote:
+pongate adapter install ./mysql-package
+```
 
-# Em scripts e pipelines (sem terminal), a confirmação é explícita
-pongate adapter install ./meu-adapter --yes
+```powershell
+pongate adapter install mysql
+# Alternativa offline, depois de extrair o pacote:
+pongate adapter install .\mysql-package
+```
 
-# Instalados, com versão e situação; detalhes e configuração de um
+Os demais comandos funcionam no Bash e no PowerShell:
+
+```text
 pongate adapter list
-pongate adapter show texto
-
-# Configuração (CHAVE= volta ao padrão do manifesto)
-pongate adapter config texto prefixo='# '
-pongate adapter config texto
-
-# O segredo liberado vem da credencial de mesmo nome no cofre
-PONGATE_PASSWORD='token-da-api' pongate credential add texto_token -u api
-
-# Liberar mais (banco, destino HTTP, credencial do cofre) depois de
-# instalar, e tirar de novo; o que o manifesto pede continua valendo
-pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
-pongate adapter deny mysql --db 10.0.0.5:3306
-
-# Desligar sem remover, ligar de novo, remover
-pongate adapter disable texto
-pongate adapter enable texto
-pongate adapter remove texto --yes
+pongate adapter available
+pongate adapter show mysql
+pongate adapter config mysql
+pongate adapter config mysql limit=500
+pongate adapter config mysql limit=
+pongate adapter allow mysql --db db.example.com:3306 --secret noc-db
+pongate adapter deny mysql --db db.example.com:3306
+pongate adapter disable mysql
+pongate adapter enable mysql
+pongate adapter remove mysql
 ```
 
-```powershell
-pongate adapter install .\meu-adapter --yes
-pongate adapter list --json | ConvertFrom-Json | Format-Table name, version, enabled, tags
-pongate adapter config texto "prefixo=# "
-pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
+`CHAVE=` restaura o padrão do manifesto. Uma atualização preserva a configuração, as liberações e o estado de ativação. `deny` remove uma liberação adicional, não uma permissão declarada no manifesto. Para ver os detalhes em JSON, use `pongate adapter show mysql --json`.
 
-$env:PONGATE_PASSWORD = 'token-da-api'
-pongate credential add texto_token -u api
-Remove-Item Env:PONGATE_PASSWORD
+Por padrão, os adapters ficam na subpasta `adapters` da pasta de dados do usuário. Para compartilhar a pasta entre a CLI e o daemon, use `--adapters-dir` ou `PONGATE_ADAPTERS_DIR` com o mesmo caminho. Reinicie o `pongated` após instalar ou alterar um adapter. `GET /api/v1/adapters` lista os adapters carregados.
 
-pongate adapter remove texto --yes
-```
+`available` consulta o catálogo para a plataforma atual. Instalações WASM antigas não são carregadas nem aparecem em `list`. Instale um pacote nativo com o mesmo nome para manter a configuração salva ou use `remove NOME` para apagar a instalação.
 
-Instalar de novo por cima atualiza o adapter e mantém a configuração, o
-que foi liberado com `allow` e o ligado/desligado. Os adapters ficam em `adapters` na pasta de dados do
-usuário (`--adapters-dir` ou `PONGATE_ADAPTERS_DIR` para outra pasta, a
-mesma para a CLI e o `pongated`). O `pongated` carrega os adapters ligados
-ao subir (reinicie depois de instalar ou mudar um) e lista os carregados
-em `GET /api/v1/adapters`.
+## Datacom (DmOS)
 
-### Usar no script
+O adapter Datacom fornece o driver de CLI `datacom_dmos` e o analisador `<datacom>` para equipamentos DmOS como DM4610, DM4615 e DM4170. Os comandos continuam sendo executados por SSH, Telnet ou NETCONF. `<datacom>` só interpreta o texto da saída.
 
-```xml
-<!-- Tag curta, ou adapter:tag se dois adapters tiverem a mesma -->
-<texto as="up">show version</texto>
-<texto:texto op="count" as="c">uma linha
-outra linha</texto>
-
-<!-- raw é o texto; structured, o JSON que o adapter devolver -->
-<log>{{ up.raw }} / {{ c.structured.lines }} linhas</log>
-```
-
-O adapter recebe o corpo (já com os templates aplicados), os atributos e
-as variáveis do script em JSON. Os atributos comuns (`as`, `timeout`,
-`on_error`) valem como em qualquer bloco. Os drivers do adapter aparecem
-em `pongate drivers` e servem de `platform` no cadastro.
-
-### Catálogo: adapters oficiais
-
-A instalação por nome consulta primeiro o [catálogo do Pongate](https://github.com/Pedrvisk/pongate-adapters).
-Sem pacote compatível, usa o WASM embutido quando disponível. Falhas de download
-ou integridade interrompem a instalação. Use `--bundled` para instalar offline.
+Extraia o pacote nativo do Datacom para sua plataforma. No checkout do Pongate, execute:
 
 ```bash
-pongate adapter available          # nome, versão, se já está instalado
-pongate adapter install datacom --bundled
-```
-
-```powershell
-pongate adapter available --json | ConvertFrom-Json | Format-Table name, version, installed, description
-pongate adapter install datacom
-```
-
-| Adapter | O que traz |
-| --- | --- |
-| [`datacom`](../adapters/datacom) | Driver `datacom_dmos` (CLI com commit) e a tag `<datacom>`, que lê as saídas do DmOS (ONUs, alarmes, RSSI, tabelas) em JSON |
-| [`mysql`](../adapters/mysql) | Tag `<mysql>`: consultas e gravações em MySQL/MariaDB a partir do script, com parâmetros, limite de linhas e senha mascarada |
-
-### Adapter Datacom (DmOS)
-
-Para OLTs e switches Datacom com DmOS (DM4610, DM4615, DM4170...). Os
-comandos vão pelo `<ssh>`/`<telnet>` com o driver `datacom_dmos`, ou pelo
-`<netconf>`; a tag `<datacom>` transforma a saída em JSON.
-
-```bash
-pongate adapter install datacom
+pongate adapter install ./datacom-package
 pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos \
   --kind olt --credential noc
 pongate run adapters/datacom/examples/onus.pg --device olt-centro --var porta=1/1/1
-# --- [15] olt-centro 1/1/1: 3 ONU(s): 2 up, 1 fora
-# --- [16] fora: ONU 1 DACM00001A02 (cliente maria) motivo Dying gasp
 ```
 
 ```powershell
-pongate adapter install datacom
+pongate adapter install .\datacom-package
 pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos `
   --kind olt --credential noc
 pongate run adapters\datacom\examples\onus.pg --device olt-centro --var porta=1/1/1
 ```
 
-O driver entra em configuração com `config`, grava com `commit` e sai com
-`end`. Se um comando ou o `commit` for recusado (`syntax error`,
-`Error:`, `Aborted:`), ele manda `abort`: nada fica pela metade, e numa
-`<transaction>` os `<rollback>` desfazem os passos anteriores. A
-paginação sai com `paginate false`, e `--backup` guarda o
-`show running-config`.
+Crie primeiro a credencial `noc` no cofre. O driver usa `config`, `commit` e `end`. Se um comando ou o commit for recusado, ele envia `abort`. Em `<transaction>`, use `<rollback>` para desfazer os passos anteriores que deram certo. `paginate false` desativa a paginação. `--backup` captura `show running-config`.
 
-| `op` de `<datacom>` | Lê | `structured` |
+| `<datacom op="…">` | Entrada | `structured` |
 | --- | --- | --- |
-| `onus` | `show interface gpon <porta> onu` | `total`, `up`, `down`, `onus` e `down_onus` (id, serial, estado, motivo da queda, potências, nome) |
-| `onu` | `show interface gpon <porta> onu <id>` | os campos `chave : valor` (sem o `Password` da ONU) |
+| `onus` | `show interface gpon <porta> onu` | `total`, `up`, `down`, `onus`, `down_onus` |
+| `onu` | `show interface gpon <porta> onu <id>` | Campos de chave e valor, sem a senha da ONU |
 | `rssi` | `show interface gpon <porta> onu <id> rssi` | `rssi_dbm` (RX na OLT) |
-| `alarms` | `show alarm` | `total`, `critical` e `alarms` |
-| `table` | qualquer tabela com linha de traços (`show platform`, `show firmware`...) | lista de linhas, com as colunas em `snake_case` |
-| `kv` | qualquer saída `chave : valor` | objeto |
+| `alarms` | `show alarm` | `total`, `critical`, `alarms` |
+| `table` | Tabela com linha separadora de traços | Linhas com chaves em `snake_case` |
+| `kv` | Linhas `chave : valor` | Um objeto |
 
-O texto vem de `from="variavel"` (a saída de um bloco anterior) ou do
-corpo da tag. `N/A` vira nulo e números viram número.
+Use `from="variavel"` para ler a saída de um bloco anterior ou insira o texto no corpo da tag. `N/A` vira nulo. A variável indicada em `as` expõe o texto em `raw` e o JSON em `structured`. Se houver tags com o mesmo nome, use um nome qualificado, como `<datacom:datacom>`.
 
 ```xml
 <ssh as="tabela">show interface gpon {{ porta }} onu</ssh>
@@ -164,179 +83,66 @@ corpo da tag. `N/A` vira nulo e números viram número.
 <log>{{ pon.structured.down }} ONU(s) fora em {{ porta }}</log>
 ```
 
-Receitas prontas em [`adapters/datacom/examples`](../adapters/datacom/examples):
+Os [exemplos do Datacom](../adapters/datacom/examples) incluem `onus.pg` (resumo da porta), `onu.pg` (detalhes e RSSI da ONU), `saude.pg` (firmware, placas e alarmes), `descricao.pg` (alteração de descrição com rollback e backup) e `netconf.pg` (consulta da configuração). Os comandos seguem o DmOS 12.6 do DM4610. Os testes usam um equipamento simulado. Valide os formatos de saída, os erros de commit e os caminhos YANG na sua versão antes de usar em produção.
 
-| Receita | O que faz |
-| --- | --- |
-| `onus.pg` | ONUs de uma porta: total, quantas estão fora e quem |
-| `onu.pg` | Detalhe de uma ONU (modelo, distância, firmware, sinal) e o RX na OLT |
-| `saude.pg` | Firmware ativo, placas e alarmes ativos |
-| `descricao.pg` | Muda a descrição de uma interface com commit, rollback e `--backup` |
-| `netconf.pg` | Configuração completa por NETCONF, em JSON |
+## MySQL e MariaDB
 
-> **O que foi validado:** os nomes dos comandos (`paginate false`,
-> `show interface gpon ... onu`, `show alarm`, `show platform`,
-> `show firmware`, `... rssi`) seguem a CLI do DmOS 12.6 de uma DM4610
-> real. Os testes rodam contra um DmOS falso (`pongate-testkit`), cujas
-> tabelas imitam o formato do DmOS mas não são cópia de um equipamento.
-> Antes de usar em produção, confira num equipamento: o formato exato das
-> tabelas da sua versão (a leitura usa a linha de traços, então colunas a
-> mais ou a menos não quebram), as mensagens de erro do commit e os
-> caminhos YANG se for filtrar o NETCONF.
+`<mysql>` executa o SQL escrito no corpo da tag. O processo conecta diretamente por TCP, verifica a lista de destinos permitidos e usa a URL do bloco ou da configuração do adapter, não o endereço do equipamento no inventário. O [guia do MySQL nativo](../adapters/mysql-native/README.md) explica como compilar ou instalar o pacote de release. Use uma conta de banco com privilégios mínimos, armazene a senha no cofre e libere apenas o destino e a credencial necessários.
 
-### Adapter MySQL
+Depois de instalar `mysql`, execute no Bash ou no PowerShell:
 
-`pongate adapter install mysql` prefere o pacote nativo do
-[catálogo oficial](https://github.com/Pedrvisk/pongate-adapters) quando há uma
-release para sua plataforma. O Pongate verifica o SHA-256 de cada arquivo antes
-de pedir confirmação. O executável nativo roda sem sandbox, com as permissões da
-sua conta. `--yes` não ignora essa confirmação.
-
-Sem pacote compatível no catálogo, o Pongate usa o WASM embutido. Falhas de
-download ou verificação interrompem a instalação. Os exemplos abaixo usam
-`--bundled` para instalar o WASM sem acessar o GitHub.
-
-Consulta e grava em MySQL ou MariaDB a partir do script: guardar o
-resultado de uma coleta, ler a lista de clientes de um sistema, marcar o
-que já foi feito. O corpo da tag é o comando SQL.
-
-Depois de instalar, nenhum banco está liberado. O admin libera cada banco
-(`host:porta`) e, se for usar o cofre, a credencial:
-
-```bash
-pongate adapter install mysql --bundled
-pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
-
-# Usuário e senha do banco ficam no cofre (o jeito mais seguro)
-PONGATE_PASSWORD='S3nha-do-banco' pongate credential add banco-noc -u coleta
-
-# Opcional: URL e credencial padrão, para não repetir em toda tag
-pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=banco-noc
+```text
+pongate credential add noc-db -u collector
+pongate adapter allow mysql --db db.example.com:3306 --secret noc-db
+pongate adapter config mysql "url=mysql://db.example.com:3306/inventory?ssl-mode=verify_identity" credential=noc-db
 ```
 
-```powershell
-pongate adapter install mysql --bundled
-pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
-
-$env:PONGATE_PASSWORD = 'S3nha-do-banco'
-pongate credential add banco-noc -u coleta
-Remove-Item Env:PONGATE_PASSWORD
-
-pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=banco-noc
-```
+Salve como `coleta.pg` e execute `pongate run coleta.pg --device olt-centro`, com um equipamento já cadastrado e um banco que contenha as tabelas do exemplo:
 
 ```xml
-<!-- Coleta no equipamento e grava no banco -->
-<ssh as="ver">show version</ssh>
-<mysql url="mysql://10.0.0.5:3306/inventario" credential="banco-noc"
-       p1="{{ device.name }}" p2="{{ ver.raw }}" as="gravou">
+<ssh as="versao">show version</ssh>
+<mysql op="exec" p1="{{ device.name }}" p2="{{ versao.raw }}" as="gravou">
   INSERT INTO coletas (equipamento, versao, quando) VALUES (?, ?, NOW())
 </mysql>
-<log>{{ gravou.structured.affected }} linha(s), id {{ gravou.structured.last_insert_id }}</log>
-
-<!-- Consulta: cada linha vira um objeto -->
+<log>{{ gravou.structured.affected }} linha(s) gravada(s)</log>
 <mysql p1="{{ device.name }}" as="clientes">
   SELECT nome, vlan FROM clientes WHERE olt = ? ORDER BY vlan
 </mysql>
-<for item="c" in="clientes.structured.rows">
-  <log>{{ c.nome }} na vlan {{ c.vlan }}</log>
+<for item="cliente" in="clientes.structured.rows">
+  <log>{{ cliente.nome }}: VLAN {{ cliente.vlan }}</log>
 </for>
 ```
 
-Além do cofre, a senha pode ir no próprio script, na URL ou no atributo
-`password`. Ela é usada para conectar e sai como `***` no terminal, no
-`--json`, no histórico (inclusive no texto do script) e nos erros:
+**Passe os valores como parâmetros `?`.** Não interpole variáveis no texto SQL nem guarde senhas nos scripts.
 
-```xml
-<mysql url="mysql://coleta:S3nha-do-banco@10.0.0.5:3306/inventario">SELECT COUNT(*) AS n FROM clientes</mysql>
-<mysql url="mysql://10.0.0.5/inventario" user="coleta" password="S3nha-do-banco">SELECT 1</mysql>
-```
-
-O cofre continua sendo o melhor lugar: a senha não fica no arquivo do
-script, no Git nem em backups, e trocar a senha não exige mexer nos
-scripts.
-
-| Atributo | O que faz |
+| Atributo | Para que serve |
 | --- | --- |
-| `url` | `mysql://[usuario[:senha]@]host[:porta]/base` (`mariadb://` também vale; porta 3306 se faltar). Sem ela, vale `pongate adapter config mysql url=...` |
-| `credential` | Credencial do cofre (usuário e senha), liberada com `allow --secret`. Vence `user`/`password` e a senha da URL |
-| `user`, `password` | Usuário e senha escritos no script |
-| `p1`, `p2`... | Valores dos `?` do comando, em ordem e sem buraco. Número vira número (`007` continua texto), vazio vira `NULL` |
-| `params` | Os mesmos valores numa lista JSON: `params='["olt-1", 3]'` |
-| `op` | `query` (devolve linhas) ou `exec` (devolve linhas afetadas). Sem ele, `SELECT`, `SHOW`, `WITH`, `DESCRIBE` e `EXPLAIN` são `query` |
-| `limit` | Máximo de linhas da consulta (padrão 1000, até 100000; o padrão muda com `config mysql limit=...`) |
-| `timeout` | Prazo da chamada ao banco: `500ms`, `10s`, `2m` (padrão 30 s) |
+| `url` | `mysql://host[:porta]/base` ou `mariadb://…`. Porta padrão: 3306. Usa a configuração do adapter se omitido. |
+| `credential` | Usuário e senha do cofre. Exige `allow --secret`. Tem precedência sobre credenciais da tag ou da URL. |
+| `p1`, `p2`, … / `params` | Valores em ordem para os parâmetros `?`, ou um array JSON. Um valor numerado vazio vira `NULL`. Valores como `007` continuam como texto. |
+| `op` | `query` (linhas) ou `exec` (resultado da escrita). `SELECT`, `SHOW`, `WITH`, `DESCRIBE` e `EXPLAIN` usam `query` por padrão. |
+| `limit` | Limite de linhas na consulta (padrão: 1.000, máximo: 100.000). |
+| `timeout` | Prazo, por exemplo `500ms`, `10s` ou `2m` (padrão: 30 s). |
 
-| Resultado | `raw` | `structured` |
-| --- | --- | --- |
-| Consulta | tabela em texto (`a \| b`) | `columns`, `rows` (lista de objetos), `count`, `first` (a primeira linha) e `truncated` (passou do `limit`) |
-| Gravação | `N linha(s) afetada(s)` | `affected` e `last_insert_id` |
+Consultas retornam `columns`, `rows`, `count`, `first` e `truncated` em `structured`. Escritas retornam `affected` e `last_insert_id`. Não dependa do estado da conexão entre blocos. Reduza o resultado se ultrapassar o limite da mensagem entre processos. Veja [`coleta.pg`](../adapters/mysql-native/examples/coleta.pg) para um exemplo completo.
 
-> **Nunca cole variáveis dentro do SQL.** Use `?` com `p1`, `p2`...: o
-> valor vai separado do comando e o banco não confunde dado com SQL.
-> `WHERE olt = '{{ device.name }}'` deixa um nome como `x' OR '1'='1`
-> virar parte do comando; `WHERE olt = ?` com `p1="{{ device.name }}"`
-> não deixa.
+### Benchmark histórico de MySQL (v0.18.0)
 
-O adapter não abre conexões sozinho (o WASM não tem sockets): ele pede ao
-pongate pela função `sql`, que confere o banco na lista liberada, conecta
-(TLS quando o servidor oferece) e mantém a conexão aberta até o fim da
-rodada no equipamento. Datas voltam como `2026-12-21 10:00:00`, `DECIMAL`
-como texto (sem perder casas), `JSON` como objeto e binário como texto.
-Os testes rodam contra um MySQL 8.4 de verdade no CI. Receita pronta em
-[`adapters/mysql/examples/coleta.pg`](../adapters/mysql/examples/coleta.pg)
-(grava uma linha por equipamento e mostra as últimas).
+Builds de debug no Windows, MySQL 8.4.13 local, 20 execuções da CLI por implementação e carga, em ordem alternada. Cada execução abriu um processo e rodou blocos idênticos `SELECT 1 AS answer` sem histórico. Os tempos incluem a inicialização. O runtime descontinuado não é uma opção de instalação.
 
-### Escrever um adapter
+| Consultas por execução | WASM descontinuado, mediana / p95 | Nativo, mediana / p95 | Ganho na mediana |
+| ---: | ---: | ---: | ---: |
+| 1 | 4.235 / 4.460 ms | 449 / 493 ms | 9,4× |
+| 50 | 4.370 / 4.631 ms | 644 / 686 ms | 6,8× |
 
-A interface é o arquivo WIT
-[`crates/pongate-adapter-host/wit/adapter.wit`](../crates/pongate-adapter-host/wit/adapter.wit)
-(`pongate:adapter@0.1.0`): o adapter exporta `execute(request)` e pode
-chamar `log`, `config`, `secret`, `http` e `sql` (MySQL/MariaDB, só para
-os bancos de `permissions.db`) do pongate. Qualquer linguagem
-que gere componente WASM serve; em Rust, com `wit-bindgen`. O exemplo
-completo está em [`adapters/examples/texto`](../adapters/examples/texto):
+O teste não mede builds de release, latência do daemon em regime estável nem vazão sob concorrência.
 
-```toml
-# pongate-adapter.toml
-[adapter]
-name = "texto"
-version = "0.1.0"
-description = "Exemplo: tratamento de texto"
-pongate = ">=0.15"          # versões do pongate aceitas (semver)
-wasm = "adapter.wasm"
+## Criar e distribuir um adapter
 
-[provides]
-tags = ["texto", "eco"]
-drivers = ["texto_cli"]     # drivers/texto_cli.toml
+Para workers em Rust, comece pelo [exemplo de eco do SDK](../crates/pongate-adapter-sdk/examples/echo.rs). O SDK fornece tipos IPC v1 e enquadramento com limite de 16 MiB por mensagem.
 
-[permissions]
-net = ["127.0.0.1:*"]       # host:porta; *.dominio.com:443 também vale
-secrets = ["texto_token"]
-# db = ["10.0.0.5:3306"]    # bancos para a função sql (host:porta)
+Empacote o `pongate-adapter.toml` junto do executável para o sistema e a arquitetura de destino. Em `[adapter]`, defina `name`, `version` (SemVer) e `description`. Em `native`, indique o nome do executável, não um caminho. Use `.exe` no Windows e permissão de execução no Unix. Declare as tags de script em `[provides]`. Veja a [implementação nativa de MySQL](../adapters/mysql-native/) e o [protocolo do processo nativo](../PLAN.md#native-worker-protocol).
 
-[config.prefixo]
-type = "string"             # string, integer ou boolean
-default = ">> "
-description = "Texto posto antes de cada linha no op=prefix"
-```
+Para os transportes SSH ou Telnet existentes, um driver TOML pode bastar. Carregue drivers independentes com `--drivers-dir <diretório>`, sem instalar um executável. Para distribuir um driver com o adapter, inclua `drivers/acme_cli.toml` no pacote e declare `drivers = ["acme_cli"]` em `[provides]`. Confira com `pongate drivers` e selecione `acme_cli` como `platform` no inventário.
 
-```bash
-rustup target add wasm32-wasip2
-cd adapters/examples/texto
-cargo build --release --target wasm32-wasip2
-cp target/wasm32-wasip2/release/pongate_adapter_texto.wasm adapter.wasm
-pongate adapter install . --yes
-```
-
-```powershell
-rustup target add wasm32-wasip2
-Set-Location adapters\examples\texto
-cargo build --release --target wasm32-wasip2
-Copy-Item target\wasm32-wasip2\release\pongate_adapter_texto.wasm adapter.wasm
-pongate adapter install . --yes
-```
-
-Nomes de tag dos blocos embutidos (`ssh`, `netconf`, `transaction`...) são
-recusados no manifesto, e a mesma tag em dois adapters ligados é erro na
-carga até um ser desligado (ou use sempre `<adapter:tag>`).
+Publique um pacote por plataforma, com manifesto, executável e arquivos de driver. Os usuários podem extrair o pacote e instalar a partir de uma pasta local. Envie os arquivos da release e os hashes SHA-256 ao catálogo oficial para instalação por nome. `cargo install` sozinho não registra o adapter.

@@ -12,11 +12,16 @@ Download `pongate` from [GitHub Releases](https://github.com/Pedrvisk/pongate/re
 <ssh>show version</ssh>
 ```
 
-```sh
-pongate validate version.pg
+On a new installation, run these commands in Bash or PowerShell. Replace the example address with your device. The credential command prompts for the password.
+
+```text
+pongate vault init
+pongate credential add noc -u admin
+pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
+pongate run version.pg --device sw01
 ```
 
-To run it on a Cisco IOS device, [set up the vault, credentials and inventory](docs/getting-started.md).
+See the [quick start](docs/getting-started.md) for more options.
 
 ## Guides
 
@@ -27,7 +32,7 @@ To run it on a Cisco IOS device, [set up the vault, credentials and inventory](d
 | [Scripting](docs/scripting.md) | Protocol tags, variables, timeouts, transactions |
 | [Operations](docs/operations.md) | Cron schedules, execution history, backups and rollback |
 | [REST API and daemon](docs/api.md) | API keys, service setup and requests |
-| [Adapters](docs/adapters.md) | Install by name, use offline WASM, manage permissions |
+| [Adapters](docs/adapters.md) | Native packages, online or offline installation, permissions |
 | [Development](docs/development.md) | Architecture, build, tests and roadmap |
 
 [Apache 2.0](LICENSE)

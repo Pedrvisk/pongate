@@ -1,5 +1,7 @@
 # Native MySQL adapter
 
+[Adapter guide](../../docs/adapters.md#mysql-and-mariadb) · [Português (Brasil)](../../docs/adapters.pt-BR.md#mysql-e-mariadb)
+
 Optional adapter for pongate 0.18 or later. The `<mysql>` tag runs the SQL in
 its block body against a MySQL or MariaDB server approved by the administrator.
 
@@ -9,9 +11,11 @@ but the operating system does not enforce that list for the process.
 
 ## Install a release package
 
-Download the `pongate-adapter-mysql` archive for your OS and architecture from
-the [Pongate releases](https://github.com/Pedrvisk/pongate/releases). Extract it
-and run `pongate adapter install <extracted-directory>`.
+Use `pongate adapter install mysql` if the [official catalog](https://github.com/Pedrvisk/pongate-adapters)
+has an entry for your target. To install offline, download or build a native
+package for your OS and architecture in advance. Extract it and run
+`pongate adapter install <extracted-directory>`. Both methods require
+confirmation in an interactive terminal.
 The prebuilt adapter does not require Rust, a MySQL client, or a MySQL driver
 installation. It still needs a reachable MySQL or MariaDB server.
 
@@ -37,7 +41,7 @@ pongate adapter install ./dist
 
 Distribute only `pongate-adapter.toml` and the executable built for the target
 OS and architecture. Installation replaces any existing adapter named `mysql`.
-Reapply grants and check them with `pongate adapter show mysql`.
+Check configuration and grants with `pongate adapter show mysql`.
 
 ## Run a query
 

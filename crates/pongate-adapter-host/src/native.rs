@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -6,55 +7,98 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use async_trait::async_trait;
+use pongate_adapter_sdk::v1::{
+    Credential as SecretValue, Reply, Request, Target as WireTarget, VERSION, encode_frame,
+    read_frame_async,
+};
 use pongate_core::{BlockRequest, Credential, Error, Output, Result, Target, Transport, Vars};
-use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Semaphore;
 
-use crate::runtime::{Backend, Loaded, SecretValue};
-use crate::{AdapterError, Limits};
+use crate::{AdapterError, Installed, Limits};
 
-const VERSION: u8 = 1;
-const MAX_FRAME: usize = 16 * 1024 * 1024;
 const WORKERS: usize = 4;
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) struct Native {
+pub(crate) struct Loaded {
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) tags: Vec<String>,
+    config: BTreeMap<String, String>,
+    net: Vec<String>,
+    pub(crate) db: Vec<String>,
+    secrets: Mutex<BTreeMap<String, SecretValue>>,
+    granted_secrets: Vec<String>,
+    native: Native,
+}
+
+impl Loaded {
+    pub(crate) fn new(installed: &Installed) -> std::result::Result<Self, AdapterError> {
+        let permissions = installed.permissions();
+        Ok(Self {
+            name: installed.name().to_owned(),
+            version: installed.manifest.adapter.version.clone(),
+            tags: installed.manifest.provides.tags.clone(),
+            config: installed.effective_config(),
+            net: permissions.net,
+            db: permissions.db,
+            secrets: Mutex::new(BTreeMap::new()),
+            granted_secrets: permissions.secrets,
+            native: Native {
+                executable: installed.validate_native()?,
+                idle: Mutex::new(Vec::new()),
+                capacity: Semaphore::new(WORKERS),
+            },
+        })
+    }
+
+    pub(crate) fn net(&self) -> &[String] {
+        &self.net
+    }
+
+    pub(crate) fn granted_secrets(&self) -> &[String] {
+        &self.granted_secrets
+    }
+
+    pub(crate) fn set_secret(&self, name: &str, username: Option<String>, password: String) {
+        if !self.granted_secrets.iter().any(|s| s == name) {
+            return;
+        }
+        if let Ok(mut secrets) = self.secrets.lock() {
+            secrets.insert(name.to_owned(), SecretValue { username, password });
+        }
+    }
+
+    fn secret(&self, name: &str) -> Option<SecretValue> {
+        if !self.granted_secrets.iter().any(|s| s == name) {
+            return None;
+        }
+        self.secrets.lock().ok().and_then(|s| s.get(name).cloned())
+    }
+
+    pub(crate) fn secret_values(&self) -> Vec<String> {
+        self.secrets
+            .lock()
+            .map(|s| s.values().map(|v| v.password.clone()).collect())
+            .unwrap_or_default()
+    }
+}
+
+struct Native {
     executable: PathBuf,
     idle: Mutex<Vec<Worker>>,
     capacity: Semaphore,
 }
 
 impl Native {
-    pub(crate) fn new(path: PathBuf) -> std::result::Result<Self, AdapterError> {
-        let io = |source| AdapterError::Io {
-            path: path.display().to_string(),
-            source,
-        };
-        if !path.symlink_metadata().map_err(io)?.file_type().is_file() {
-            return Err(AdapterError::Config(
-                "native adapter must be a regular file".into(),
-            ));
-        }
-        let executable = path.canonicalize().map_err(io)?;
-        Ok(Self {
-            executable,
-            idle: Mutex::new(Vec::new()),
-            capacity: Semaphore::new(WORKERS),
-        })
-    }
-
     async fn call(&self, request: &Request<'_>) -> std::io::Result<Reply> {
         let _permit = self
             .capacity
             .acquire()
             .await
             .map_err(std::io::Error::other)?;
-        let mut frame = Frame(vec![0; 4]);
-        serde_json::to_writer(&mut frame, request)?;
-        let len = u32::try_from(frame.0.len() - 4).map_err(std::io::Error::other)?;
-        frame.0[..4].copy_from_slice(&len.to_be_bytes());
+        let frame = encode_frame(request)?;
         let idle = self
             .idle
             .lock()
@@ -65,28 +109,12 @@ impl Native {
             Some(worker) => worker,
             None => Worker::spawn(&self.executable)?,
         };
-        let reply = worker.exchange(&frame.0).await?;
+        let reply = worker.exchange(&frame).await?;
         self.idle
             .lock()
             .map_err(|_| std::io::Error::other("worker pool unavailable"))?
             .push(worker);
         Ok(reply)
-    }
-}
-
-struct Frame(Vec<u8>);
-
-impl std::io::Write for Frame {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        if bytes.len() > (MAX_FRAME + 4).saturating_sub(self.0.len()) {
-            return Err(std::io::Error::other("request exceeds frame limit"));
-        }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 
@@ -134,52 +162,12 @@ impl Worker {
     }
 }
 
-async fn read_reply(mut stream: impl AsyncReadExt + Unpin) -> std::io::Result<Reply> {
-    let len = stream.read_u32().await? as usize;
-    if !(1..=MAX_FRAME).contains(&len) {
-        return Err(std::io::Error::other("invalid frame length"));
-    }
-    let mut frame = vec![0; len];
-    stream.read_exact(&mut frame).await?;
-    let reply: Reply = serde_json::from_slice(&frame)?;
-    if reply.version != VERSION || reply.output.is_some() == reply.error.is_some() {
-        return Err(std::io::Error::other("invalid native adapter reply"));
-    }
+async fn read_reply(mut stream: impl AsyncRead + Unpin) -> std::io::Result<Reply> {
+    let reply: Reply = read_frame_async(&mut stream)
+        .await?
+        .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+    reply.validate()?;
     Ok(reply)
-}
-
-#[derive(Serialize)]
-struct Request<'a> {
-    version: u8,
-    session: u64,
-    tag: &'a str,
-    target: WireTarget<'a>,
-    body: &'a str,
-    attrs: &'a BTreeMap<String, String>,
-    vars: &'a Vars,
-    config: &'a BTreeMap<String, String>,
-    db: &'a [String],
-    credential: Option<&'a SecretValue>,
-}
-
-#[derive(Serialize)]
-struct WireTarget<'a> {
-    host: &'a str,
-    port: u16,
-    platform: &'a str,
-}
-
-#[derive(Deserialize)]
-struct Reply {
-    version: u8,
-    output: Option<ReplyOutput>,
-    error: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ReplyOutput {
-    raw: String,
-    parsed: Option<serde_json::Value>,
 }
 
 pub(crate) struct NativeTransport {
@@ -219,9 +207,6 @@ impl Transport for NativeTransport {
     }
 
     async fn execute(&mut self, request: &BlockRequest, vars: &Vars) -> Result<Output> {
-        let Backend::Native(native) = &self.adapter.backend else {
-            return Err(Error::Other("expected a native adapter".into()));
-        };
         let target = self
             .target
             .as_ref()
@@ -241,21 +226,21 @@ impl Transport for NativeTransport {
         let request = Request {
             version: VERSION,
             session: self.session,
-            tag: &self.tag,
+            tag: Cow::Borrowed(&self.tag),
             target: WireTarget {
-                host: &target.host,
+                host: Cow::Borrowed(&target.host),
                 port: target.port,
-                platform: &target.platform,
+                platform: Cow::Borrowed(&target.platform),
             },
-            body: &request.body,
-            attrs: &request.attrs,
-            vars,
-            config: &self.adapter.config,
-            db: &self.adapter.db,
-            credential: credential.as_ref(),
+            body: Cow::Borrowed(&request.body),
+            attrs: Cow::Borrowed(&request.attrs),
+            vars: Cow::Borrowed(vars),
+            config: Cow::Borrowed(&self.adapter.config),
+            db: Cow::Borrowed(&self.adapter.db),
+            credential,
         };
         let started = Instant::now();
-        let reply = tokio::time::timeout(timeout, native.call(&request))
+        let reply = tokio::time::timeout(timeout, self.adapter.native.call(&request))
             .await
             .map_err(|_| Error::Timeout(timeout))?
             .map_err(|_| Error::Other(format!("native adapter {} worker failed", self.name())))?;
@@ -294,6 +279,13 @@ mod tests {
         }
         let ok = frame(br#"{"version":1,"output":{"raw":"ok","parsed":42}}"#);
         assert!(read_reply(ok.as_slice()).await.is_ok());
+        for json in [
+            br#"{"version":1,"output":{"raw":""}}"#.as_slice(),
+            br#"{"version":1,"output":{"raw":"","parsed":null}}"#,
+            br#"{"version":1,"error":""}"#,
+        ] {
+            assert!(read_reply(frame(json).as_slice()).await.is_ok());
+        }
         let wrong_version = frame(br#"{"version":2,"output":{"raw":"ok"}}"#);
         assert!(read_reply(wrong_version.as_slice()).await.is_err());
         let ambiguous = frame(br#"{"version":1,"output":{"raw":"ok"},"error":"failed"}"#);

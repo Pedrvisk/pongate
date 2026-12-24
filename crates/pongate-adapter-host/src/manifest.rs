@@ -54,22 +54,12 @@ pub struct AdapterInfo {
     /// Required pongate version range, e.g. `">=0.15"`.
     #[serde(default = "any_version")]
     pub pongate: String,
-    /// WebAssembly component path relative to the adapter directory.
-    #[serde(default = "default_wasm")]
-    pub wasm: String,
     /// Native executable filename, relative to the adapter directory.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native: Option<String>,
+    pub native: String,
 }
 
 fn any_version() -> String {
     "*".to_owned()
-}
-
-const DEFAULT_WASM: &str = "adapter.wasm";
-
-fn default_wasm() -> String {
-    DEFAULT_WASM.to_owned()
 }
 
 pub(crate) fn validate_native_filename(name: &str) -> Result<(), AdapterError> {
@@ -113,18 +103,18 @@ pub struct Provides {
     pub drivers: Vec<String>,
 }
 
-/// Requested permissions for host services that are denied by default.
+/// Permissions requested from the operator. Native adapters are not sandboxed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Permissions {
-    /// Allowed HTTP(S) destinations: `host:port`, with a wildcard host prefix
+    /// Requested HTTP(S) destinations: `host:port`, with a wildcard host prefix
     /// (`*.example.com:443`) or port (`10.0.0.5:*`).
     #[serde(default)]
     pub net: Vec<String>,
     /// Named vault credentials the adapter can read.
     #[serde(default)]
     pub secrets: Vec<String>,
-    /// Databases allowed for the host `sql` function, in the same format as
+    /// Database destinations passed to the adapter, in the same format as
     /// `net` (`10.0.0.5:3306`, `*.db.local:3306`).
     #[serde(default)]
     pub db: Vec<String>,
@@ -214,7 +204,7 @@ impl ConfigType {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_lowercase())
         && name.len() <= 64
@@ -282,22 +272,7 @@ impl Manifest {
                 info.pongate
             ));
         }
-        if let Some(native) = &info.native {
-            validate_native_filename(native)?;
-            // An omitted `wasm` field is indistinguishable from the explicit default.
-            if info.wasm != DEFAULT_WASM {
-                return bad("native and a non-default wasm entry cannot be combined".into());
-            }
-        } else if info.wasm.contains("..")
-            || info.wasm.starts_with(['/', '\\'])
-            || (cfg!(windows) && info.wasm.contains(':'))
-            || info.wasm.is_empty()
-        {
-            return bad(format!(
-                "wasm = `{}` tem que ficar dentro da pasta",
-                info.wasm
-            ));
-        }
+        validate_native_filename(&info.native)?;
         if self.provides.tags.is_empty() && self.provides.drivers.is_empty() {
             return bad("o adapter não traz nada (provides.tags e provides.drivers vazios)".into());
         }
@@ -345,18 +320,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_manifest_requires_portable_leaf_and_excludes_custom_wasm() {
+    fn native_manifest_requires_portable_leaf() {
         let parse = |fields: &str| {
             Manifest::parse(&format!(
                 "[adapter]\nname = 'native'\nversion = '1.0.0'\n{fields}\n[provides]\ntags = ['native']"
             ))
         };
-        let legacy = parse("").unwrap();
-        assert_eq!(legacy.adapter.wasm, "adapter.wasm");
-        assert!(legacy.adapter.native.is_none());
+        assert!(parse("").unwrap_err().to_string().contains("native"));
         let native = parse("native = 'pongate-sql.EXE'").unwrap();
-        assert_eq!(native.adapter.native.as_deref(), Some("pongate-sql.EXE"));
-        assert!(parse("native = 'pongate-sql.exe'\nwasm = 'custom.wasm'").is_err());
+        assert_eq!(native.adapter.native, "pongate-sql.EXE");
+        let err = parse("native = 'pongate-sql.exe'\nwasm = 'adapter.wasm'").unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
         for invalid in [
             "",
             ".",
@@ -411,6 +385,7 @@ mod tests {
 name = "zabbix"
 version = "0.1.0"
 pongate = ">=0.15"
+native = "zabbix.exe"
 
 [provides]
 tags = ["zabbix"]
@@ -424,7 +399,7 @@ url = { type = "string", required = true }
 retries = { type = "integer", default = "3" }
 "#;
         let m = Manifest::parse(ok).unwrap();
-        assert_eq!(m.adapter.wasm, "adapter.wasm");
+        assert_eq!(m.adapter.native, "zabbix.exe");
         assert!(m.supports("0.15.0"));
         assert!(!m.supports("0.14.9"));
 

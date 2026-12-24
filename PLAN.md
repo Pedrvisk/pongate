@@ -328,61 +328,28 @@ run together. An adapter brings **script tags** (new protocol, API from another 
 text processing) and **vendor drivers**. The type of device does NOT come from the
 adapter: it is in the registration (section 4).
 
-### 8.1 WASM adapters in v0.15
+### 8.1 Registry and installation
 
-- Crate `pongate-adapter-host`: manifest (`pongate-adapter.toml`), installed folder
-  (`Registry`, one `state.toml` per adapter with the enabled state, granted permissions and
-  configuration) and execution in wasmtime 48 LTS (Component Model). WIT
-  `pongate:adapter@0.1.0` (`wit/adapter.wit`) interface: the adapter exports
-  `execute(block-request) -> result<block-output, block-error>` and imports `log`,
-  `config`, `secret` and `http`.
-- Each tag becomes a transport registered in the engine (`Engine::register_transport`),
-  by the short tag and by `adapter:tag`. Tag repeated between enabled adapters is a
-  load error; Built-in tags are rejected in the manifest.
-- Isolation: one instance per script execution (own memory), 64 MiB `StoreLimits`,
-  interrupt per epoch (20 ms clock) with the block's `timeout`, WASI without sockets,
-  disk or environment; HTTP made by the host (ureq + rustls/ring) only for
-  `permissions.net` (`host:porta`, `*.dominio:443`, port `*`), without redirection, body
-  up to 8 MiB. Trap (panic, memory, deadline) dismisses the instance.
-- Secrets: only the names in `permissions.secrets`; the value is the first secret of the
-  credential of the same name in the vault, resolved for each batch and masked in
-  history.
-- CLI `pongate adapter install|list|show|enable|disable|config|remove`;
-  `--adapters-dir`/`PONGATE_ADAPTERS_DIR`; `GET /api/v1/adapters`.
-- Example in `adapters/examples/texto` (Rust + wit-bindgen, target `wasm32-wasip2`),
-  with `.wasm` in the repository for testing.
+- `pongate-adapter-host` loads only trusted native executables. A package contains
+  `pongate-adapter.toml`, an executable named by `native` under `[adapter]`, and
+  any declared `drivers/*.toml` files. The manifest has a name, SemVer version
+  and description. Device kinds stay in the inventory.
+- `pongate adapter install <name-or-path>` requires explicit consent in an
+  interactive terminal on every install or update. A local path can name the
+  package directory or its manifest. Named installs use the separate
+  [official catalog](https://github.com/Pedrvisk/pongate-adapters), verify the
+  selected target's assets against pinned SHA-256 hashes and stage the package
+  before installation. Use a local package offline. Missing or invalid catalog
+  packages do not fall back to another runtime.
+- The registry stores trust, enablement, configuration and extra grants in
+  `state.toml`. `pongate adapter list|show|config|allow|deny|enable|disable|remove`
+  manages installed packages. Use `--adapters-dir` or `PONGATE_ADAPTERS_DIR` to
+  share the registry with `pongated`. `GET /api/v1/adapters` reports loaded adapters.
+- The engine registers tags under both `tag` and `adapter:tag`. Built-in tag names
+  are reserved. Enabled adapters can also contribute vendor driver files.
 
-### 8.1.1 Adapter catalog in v0.16
+### Native worker protocol
 
-- Catalog embedded in the binary (`bins/pongate/catalog`, copied from `adapters/<nome>`
-  by `adapters/build-catalog.sh`; a test checks that the copies match): `pongate adapter
-  available` and `install <nome>`.
-- Official `datacom` adapter: `datacom_dmos` driver (with `config_abort`) and
-  `<datacom>` tag that reads DmOS outputs (dashline tables, `chave : valor`, RSSI) in
-  JSON. The adapter does not talk to the device (WASM without sockets): the commands go
-  through `<ssh>`/`<netconf>` and the adapter handles the text (`from="var"`).
-
-### 8.1.2 Host SQL in v0.17
-
-- Host function `sql` (`query`/`execute`, sqlx MySQL), only for `permissions.db`
-  databases. Login: credential released from the vault (username and password) >
-  `user`/`password` > URL. Connection saved per batch; Line, byte and time limits. The
-  SQL is what the author wrote; values only as parameters.
-- `State.allowed`: the admin releases network, databases and secrets after installing
-  (`pongate adapter allow|deny`).
-- Official adapter `mysql` (tag `<mysql>`). PostgreSQL and other databases can enter the
-  same `sql` function via the URL scheme.
-
-### 8.1.3 Native adapters in v0.18
-
-- The registry loads WASM components or trusted native executables. A native
-  package names a platform-specific executable beside `pongate-adapter.toml`
-  with `native = "worker"` under `[adapter]`. Installation and updates require
-  explicit terminal confirmation, even with `--yes`. The registry records this
-  trust in `state.toml` and rejects untrusted native packages at load time.
-- Named installs consult the separate `Pedrvisk/pongate-adapters` index. The
-  CLI selects packages for its platform, verifies pinned SHA-256 hashes, then
-  passes the staged package to the registry. `--bundled` installs offline.
 - The host starts up to four persistent workers on demand per loaded adapter.
   Each worker serves one request at a time. The block deadline
   covers waiting for a worker and the exchange. A timeout, cancelled exchange
@@ -403,9 +370,10 @@ adapter: it is in the registration (section 4).
   network access are limited only by the OS permissions of the host account.
   Manifest permissions control what pongate passes to the worker, not the
   worker's operating system access. The worker implements its own data access.
-- `adapters/mysql-native` is a standalone MySQL/MariaDB worker. It implements
-  `<mysql>` with the same adapter name as the WASM catalog package and enforces
-  the database allowlist supplied with each request.
+- `adapters/mysql-native` provides `<mysql>` and enforces the database allowlist
+  supplied with each request. `adapters/datacom` provides the `datacom_dmos`
+  driver and `<datacom>` parser. The Datacom worker processes output from the
+  script and does not connect to the device.
 
 ### 8.2 Next extension points
 
@@ -417,17 +385,32 @@ adapter: it is in the registration (section 4).
 | **API Routes** | `/api/v1/adapters/backup/...` |
 | **Own data** | collections with adapter prefix |
 | **Inventory Source** | synchronize device from an IPAM, CMDB or spreadsheet |
-| **Installation via API** | `POST /api/v1/adapters` with package |
-| **Compiled cache** | save cranelift native code by version |
 
-### 8.3 Rules
+### 8.3 Proposal: standard protocol adapters
 
-- Semantic WIT interface version; incompatible change uploads the package
-  (`pongate:adapter@0.2.0`) and the host rejects a component that does not speak the
-  interface during installation.
-- Both backends have call deadlines. WASM also enforces a per-instance memory
-  limit and mediates access to the vault through `secret()`. Native workers
-  enforce a frame limit, not a process memory limit.
+The adapter owns protocol-specific transaction operations: open/reuse the session,
+commit or discard when the protocol supports it, and execute compensating commands.
+The engine owns step ordering, reverses completed steps across protocols, and records
+rollback failures. Preserve existing `.pg` tags, inventory and credentials.
+
+#### Follow-up: `pongate-adapter-sdk`
+
+Create a small Rust package for adapter authors. Share the versioned IPC types,
+bounded framing and worker loop, manifest validation (`name`, SemVer `version`,
+`description`), and test fixtures. Demonstrate it with SNMP before extracting
+session and transaction helpers for SSH, Telnet and NETCONF. Keep engine policy
+and protocol implementations out of the SDK.
+
+SSH, Telnet, NETCONF and SNMP remain built-in transports today. Evaluate moving
+them to separately versioned native packages as future work. Support offline
+deployment through packages shipped with the distribution or staged locally,
+with no catalog access required. Preserve existing `.pg` tags, inventory and
+credentials. Define an explicit update and rollback path using local packages.
+
+Start with SNMP to validate the transport contract and offline deployment.
+SSH, Telnet and NETCONF require session affinity across blocks, plus lifecycle
+support for transactions and rollback. The current worker protocol does not
+guarantee that affinity.
 
 ## 9. Suggested Stack
 
@@ -440,7 +423,7 @@ adapter: it is in the registration (section 4).
 | XML | `quick-xml` |
 | Templates | `minijinja` |
 | Embedded logic | `rhai` |
-| Adapters | `wasmtime` (Component Model, WIT) or `tokio::process` (framed JSON over stdio) |
+| Adapters | `tokio::process` (framed JSON over stdio) |
 | API | `axum` + `utoipa` |
 | Database | `sqlx` (SQLite/PostgreSQL/MySQL) and `mongodb` |
 | Safe | `aes-gcm` (AES-256-GCM), `zeroize` |
@@ -484,9 +467,8 @@ adapter: it is in the registration (section 4).
     `pongated` with the scheduler together.
 14. **Distributed agents** (section 13): running from different servers, with automatic
     updating.
-15. ✅ **Adapters** (v0.15, section 8): `pongate-adapter-host` (WIT, wasmtime,
-    permissions), tags and adapter drivers and `pongate adapter`; then filters, hooks,
-    API routes and own data.
+15. ✅ **Native adapters** (section 8): trusted workers, script tags, vendor drivers,
+    catalog and local installs. Filters, hooks, API routes and adapter-owned data remain proposals.
 16. **Parsing**: TextFSM/regex/JSON, `<rhai>`.
 17. Extras (many as adapters): SFTP/SCP for backup, gNMI, RESTCONF, web UI,
     notifications (webhook, email).

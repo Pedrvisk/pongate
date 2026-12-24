@@ -95,46 +95,50 @@ jobs:
           fi
           echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
 
-      - name: Package the independent MySQL adapter
-        if: ${{ hashFiles('adapters/mysql-native/Cargo.toml') != '' }}
-        id: mysql
+      - name: Build and package native adapters
         shell: bash
         run: |
+          set -euo pipefail
           target='${{ matrix.target }}'
-          source=adapters/mysql-native
-          cargo build --release --locked --manifest-path "$source/Cargo.toml" --target "$target" --target-dir target
-          name="pongate-adapter-mysql-${TAG}-$target"
-          mkdir -p "dist/$name"
-          ext=""
+          ext=
           manifest=pongate-adapter.toml
           if [ "$RUNNER_OS" = Windows ]; then
             ext=.exe
             manifest=pongate-adapter.windows.toml
           fi
-          cp "target/$target/release/pongate-mysql$ext" "$source/README.md" LICENSE "dist/$name/"
-          cp "$source/$manifest" "dist/$name/pongate-adapter.toml"
-          cd dist
-          if [ "$RUNNER_OS" = Windows ]; then
-            archive="$name.zip"
-            7z a "$archive" "$name" > /dev/null
-          else
-            archive="$name.tar.gz"
-            tar czf "$archive" "$name"
-          fi
-          if command -v sha256sum > /dev/null; then
-            sha256sum "$archive" > "$archive.sha256"
-          else
-            shasum -a 256 "$archive" > "$archive.sha256"
-          fi
-          echo "archive=dist/$archive" >> "$GITHUB_OUTPUT"
+          build_dir="$RUNNER_TEMP/pongate-native"
+          for adapter in mysql datacom; do
+            source="adapters/$adapter"
+            if [ "$adapter" = mysql ]; then source=adapters/mysql-native; fi
+            cargo build --locked --release --target "$target" --manifest-path "$source/Cargo.toml" --target-dir "$build_dir"
+            name="pongate-adapter-$adapter-${TAG}-$target"
+            mkdir -p "dist/$name"
+            cp "$build_dir/$target/release/pongate-$adapter$ext" "$source/README.md" LICENSE "dist/$name/"
+            cp "$source/$manifest" "dist/$name/pongate-adapter.toml"
+            if [ -d "$source/drivers" ]; then cp -r "$source/drivers" "dist/$name/"; fi
+            (
+              cd dist
+              if [ "$RUNNER_OS" = Windows ]; then
+                archive="$name.zip"
+                7z a "$archive" "$name" > /dev/null
+              else
+                archive="$name.tar.gz"
+                tar czf "$archive" "$name"
+              fi
+              if command -v sha256sum > /dev/null; then
+                sha256sum "$archive" > "$archive.sha256"
+              else
+                shasum -a 256 "$archive" > "$archive.sha256"
+              fi
+            )
+          done
 
       - uses: actions/upload-artifact@v4
-        if: ${{ steps.mysql.outputs.archive != '' }}
         with:
-          name: pongate-adapter-mysql-${{ matrix.target }}
+          name: pongate-adapters-${{ matrix.target }}
           path: |
-            ${{ steps.mysql.outputs.archive }}
-            ${{ steps.mysql.outputs.archive }}.sha256
+            dist/pongate-adapter-*.zip*
+            dist/pongate-adapter-*.tar.gz*
 
       - uses: actions/upload-artifact@v4
         with:

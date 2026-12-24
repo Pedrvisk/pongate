@@ -12,11 +12,16 @@ Baixe o `pongate` nas [releases do GitHub](https://github.com/Pedrvisk/pongate/r
 <ssh>show version</ssh>
 ```
 
-```sh
-pongate validate version.pg
+Em uma instalação nova, execute no Bash ou no PowerShell. Troque o endereço de exemplo pelo do seu equipamento. O comando de credencial pede a senha.
+
+```text
+pongate vault init
+pongate credential add noc -u admin
+pongate device add sw01 --host 10.0.0.1 --platform cisco_ios --credential noc
+pongate run version.pg --device sw01
 ```
 
-Para executar em um Cisco IOS, [configure o cofre, as credenciais e o inventário](docs/getting-started.pt-BR.md).
+Veja outras opções no [início rápido](docs/getting-started.pt-BR.md).
 
 ## Guias
 
@@ -27,7 +32,7 @@ Para executar em um Cisco IOS, [configure o cofre, as credenciais e o inventári
 | [Scripts](docs/scripting.pt-BR.md) | Tags de protocolo, variáveis, timeouts e transações |
 | [Operação](docs/operations.pt-BR.md) | Agendamentos cron, histórico, backup e rollback |
 | [API REST e daemon](docs/api.pt-BR.md) | Chaves da API, configuração do serviço e requisições |
-| [Adapters](docs/adapters.pt-BR.md) | Instalação por nome, WASM offline e permissões |
+| [Adapters](docs/adapters.pt-BR.md) | Pacotes nativos, instalação online ou offline e permissões |
 | [Desenvolvimento](docs/development.pt-BR.md) | Arquitetura, build, testes e roadmap |
 
 [Apache 2.0](LICENSE)

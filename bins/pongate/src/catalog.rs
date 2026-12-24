@@ -16,76 +16,8 @@ const INDEX_URL: &str =
 const MANIFEST_FILE: &str = "pongate-adapter.toml";
 const MAX_INDEX_SIZE: u64 = 1024 * 1024;
 const MAX_MANIFEST_SIZE: u64 = 64 * 1024;
+const MAX_DRIVER_SIZE: u64 = 64 * 1024;
 const MAX_EXECUTABLE_SIZE: u64 = 64 * 1024 * 1024;
-
-/// Um adapter do catálogo: os arquivos como são instalados.
-pub struct Entry {
-    pub name: &'static str,
-    files: &'static [(&'static str, &'static [u8])],
-}
-
-pub const CATALOG: &[Entry] = &[
-    Entry {
-        name: "datacom",
-        files: &[
-            (
-                "pongate-adapter.toml",
-                include_bytes!("../catalog/datacom/pongate-adapter.toml"),
-            ),
-            (
-                "adapter.wasm",
-                include_bytes!("../catalog/datacom/adapter.wasm"),
-            ),
-            (
-                "drivers/datacom_dmos.toml",
-                include_bytes!("../catalog/datacom/drivers/datacom_dmos.toml"),
-            ),
-        ],
-    },
-    Entry {
-        name: "mysql",
-        files: &[
-            (
-                "pongate-adapter.toml",
-                include_bytes!("../catalog/mysql/pongate-adapter.toml"),
-            ),
-            (
-                "adapter.wasm",
-                include_bytes!("../catalog/mysql/adapter.wasm"),
-            ),
-        ],
-    },
-];
-
-pub fn find(name: &str) -> Option<&'static Entry> {
-    CATALOG.iter().find(|e| e.name == name)
-}
-
-impl Entry {
-    pub fn manifest(&self) -> anyhow::Result<Manifest> {
-        let (_, bytes) = self
-            .files
-            .iter()
-            .find(|(path, _)| *path == MANIFEST_FILE)
-            .context("bundled catalog entry has no manifest")?;
-        let text = std::str::from_utf8(bytes).context("invalid bundled manifest encoding")?;
-        Ok(Manifest::parse(text)?)
-    }
-
-    pub fn extract(&self) -> anyhow::Result<tempfile::TempDir> {
-        let dir = tempfile::tempdir()?;
-        for (path, bytes) in self.files {
-            let target = dir.path().join(path);
-            if let Some(folder) = target.parent() {
-                std::fs::create_dir_all(folder)
-                    .with_context(|| format!("could not create {}", folder.display()))?;
-            }
-            std::fs::write(&target, bytes)
-                .with_context(|| format!("could not write {}", target.display()))?;
-        }
-        Ok(dir)
-    }
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,7 +32,7 @@ struct IndexedEntry {
     name: String,
     repository: String,
     release: String,
-    #[serde(deserialize_with = "unique_targets")]
+    #[serde(deserialize_with = "unique_map")]
     targets: BTreeMap<String, Target>,
 }
 
@@ -109,6 +41,8 @@ struct IndexedEntry {
 struct Target {
     manifest: Asset,
     executable: Asset,
+    #[serde(default, deserialize_with = "unique_map")]
+    drivers: BTreeMap<String, Asset>,
 }
 
 #[derive(Deserialize)]
@@ -130,12 +64,31 @@ pub fn resolve_remote(name: &str) -> anyhow::Result<Option<RemoteEntry>> {
     if !adapter_name(name) {
         return Ok(None);
     }
+    Ok(fetch_index()?
+        .and_then(|index| current_target().and_then(|target| index.resolve(name, &target))))
+}
+
+pub fn available() -> anyhow::Result<Vec<(String, String, String)>> {
+    let Some(target) = current_target() else {
+        return Ok(Vec::new());
+    };
+    let Some(index) = fetch_index()? else {
+        return Ok(Vec::new());
+    };
+    Ok(index
+        .entries
+        .into_iter()
+        .filter(|entry| entry.targets.contains_key(&target))
+        .map(|entry| (entry.name, entry.release, entry.repository))
+        .collect())
+}
+
+fn fetch_index() -> anyhow::Result<Option<Index>> {
     let response = client()
         .get(INDEX_URL)
         .call()
         .context("could not download the official adapter catalog")?;
-    Ok(read_index(response)?
-        .and_then(|index| current_target().and_then(|target| index.resolve(name, &target))))
+    read_index(response)
 }
 
 fn read_index(mut response: Response<ureq::Body>) -> anyhow::Result<Option<Index>> {
@@ -165,7 +118,17 @@ impl RemoteEntry {
         let agent = client();
         let mut manifest = Vec::new();
         self.download(&agent, &self.target.manifest, &mut manifest)?;
-        let executable = native_filename(&manifest, &self.name, cfg!(windows))?;
+        let manifest_spec = remote_manifest(&manifest, &self.name, cfg!(windows))?;
+        let executable = &manifest_spec.adapter.native;
+        ensure!(
+            manifest_spec.provides.drivers.len() == self.target.drivers.len()
+                && manifest_spec
+                    .provides
+                    .drivers
+                    .iter()
+                    .all(|name| self.target.drivers.contains_key(name)),
+            "remote manifest drivers do not match the catalog"
+        );
 
         let mut builder = tempfile::Builder::new();
         builder.prefix(".catalogo-");
@@ -184,6 +147,14 @@ impl RemoteEntry {
         {
             use std::os::unix::fs::PermissionsExt;
             file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        }
+        if !self.target.drivers.is_empty() {
+            let folder = dir.path().join("drivers");
+            std::fs::create_dir(&folder)?;
+            for (name, asset) in &self.target.drivers {
+                let file = std::fs::File::create_new(folder.join(format!("{name}.toml")))?;
+                self.download(&agent, asset, file)?;
+            }
         }
         Ok(dir)
     }
@@ -238,6 +209,20 @@ impl Index {
                 );
                 files.manifest.validate(MAX_MANIFEST_SIZE)?;
                 files.executable.validate(MAX_EXECUTABLE_SIZE)?;
+                ensure!(files.drivers.len() <= 32, "too many driver assets");
+                let mut asset_names = BTreeSet::from([files.manifest.file.to_ascii_lowercase()]);
+                ensure!(
+                    asset_names.insert(files.executable.file.to_ascii_lowercase()),
+                    "duplicate asset names in the catalog"
+                );
+                for (name, asset) in &files.drivers {
+                    ensure!(component(name), "invalid driver name in the catalog");
+                    asset.validate(MAX_DRIVER_SIZE)?;
+                    ensure!(
+                        asset_names.insert(asset.file.to_ascii_lowercase()),
+                        "duplicate asset names in the catalog"
+                    );
+                }
             }
         }
         Ok(index)
@@ -257,15 +242,15 @@ impl Index {
     }
 }
 
-fn unique_targets<'de, D: serde::Deserializer<'de>>(
+fn unique_map<'de, V: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<BTreeMap<String, Target>, D::Error> {
-    struct TargetsVisitor;
-    impl<'de> serde::de::Visitor<'de> for TargetsVisitor {
-        type Value = BTreeMap<String, Target>;
+) -> Result<BTreeMap<String, V>, D::Error> {
+    struct EntriesVisitor<V>(std::marker::PhantomData<V>);
+    impl<'de, V: Deserialize<'de>> serde::de::Visitor<'de> for EntriesVisitor<V> {
+        type Value = BTreeMap<String, V>;
 
         fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("unique targets")
+            formatter.write_str("unique keys")
         }
 
         fn visit_map<M: serde::de::MapAccess<'de>>(
@@ -275,13 +260,13 @@ fn unique_targets<'de, D: serde::Deserializer<'de>>(
             let mut targets = BTreeMap::new();
             while let Some((key, value)) = map.next_entry()? {
                 if targets.insert(key, value).is_some() {
-                    return Err(serde::de::Error::custom("duplicate target in the catalog"));
+                    return Err(serde::de::Error::custom("duplicate key in the catalog"));
                 }
             }
             Ok(targets)
         }
     }
-    deserializer.deserialize_map(TargetsVisitor)
+    deserializer.deserialize_map(EntriesVisitor(std::marker::PhantomData))
 }
 
 impl Asset {
@@ -335,12 +320,8 @@ fn current_target() -> Option<String> {
 }
 
 fn client() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(rustls::crypto::ring::default_provider().into())
-        .build();
     ureq::Agent::config_builder()
         .https_only(true)
-        .tls_config(tls)
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
@@ -406,27 +387,20 @@ fn verify_asset(reader: impl Read, mut out: impl Write, asset: &Asset) -> anyhow
     Ok(())
 }
 
-fn native_filename(bytes: &[u8], name: &str, windows: bool) -> anyhow::Result<String> {
+fn remote_manifest(bytes: &[u8], name: &str, windows: bool) -> anyhow::Result<Manifest> {
     let manifest =
         Manifest::parse(std::str::from_utf8(bytes).context("remote manifest is not UTF-8")?)?;
     ensure!(
         manifest.adapter.name == name,
         "remote manifest name does not match the catalog"
     );
-    ensure!(
-        manifest.provides.drivers.is_empty(),
-        "catalog v1 does not install driver files"
-    );
-    let executable = manifest
-        .adapter
-        .native
-        .context("remote manifest does not declare a native executable")?;
-    ensure!(component(&executable), "invalid native executable name");
+    let executable = &manifest.adapter.native;
+    ensure!(component(executable), "invalid native executable name");
     ensure!(
         !windows || executable.to_ascii_lowercase().ends_with(".exe"),
         "Windows native executable must end with .exe"
     );
-    Ok(executable)
+    Ok(manifest)
 }
 
 #[cfg(test)]
@@ -491,6 +465,23 @@ mod tests {
     }
 
     #[test]
+    fn catalog_accepts_hashed_driver_assets_only() {
+        let mut json = index();
+        let target = &mut json["entries"][0]["targets"][PLATFORM];
+        target["drivers"] = serde_json::json!({
+            "datacom_dmos": {"file": "driver.toml", "size": 3, "sha256": DIGEST}
+        });
+        let parsed = Index::parse(json.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            parsed.resolve("mysql", PLATFORM).unwrap().target.drivers["datacom_dmos"].file,
+            "driver.toml"
+        );
+        let target = &mut json["entries"][0]["targets"][PLATFORM];
+        target["drivers"]["datacom_dmos"]["file"] = "../driver.toml".into();
+        assert!(Index::parse(json.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
     fn verified_assets_require_exact_size_and_sha256() {
         let asset = Asset {
             file: "asset".into(),
@@ -508,17 +499,20 @@ mod tests {
     #[test]
     fn remote_manifest_must_match_native_adapter() {
         let read = |filename: &str, name: &str, windows| {
-            native_filename(
+            remote_manifest(
                 format!("{MANIFEST}native = {filename:?}\n{TAGS}").as_bytes(),
                 name,
                 windows,
             )
         };
-        assert_eq!(read("mysqld.exe", "mysql", true).unwrap(), "mysqld.exe");
+        assert_eq!(
+            read("mysqld.exe", "mysql", true).unwrap().adapter.native,
+            "mysqld.exe"
+        );
         assert!(read("mysqld.exe", "outro", true).is_err());
         assert!(read("mysqld", "mysql", true).is_err());
         assert!(read("../mysqld", "mysql", false).is_err());
-        assert!(native_filename(format!("{MANIFEST}{TAGS}").as_bytes(), "mysql", false).is_err());
+        assert!(remote_manifest(format!("{MANIFEST}{TAGS}").as_bytes(), "mysql", false).is_err());
     }
 
     #[test]

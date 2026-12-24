@@ -98,12 +98,12 @@ jobs:
       - name: Test storage, inventory, and history across all four databases
         run: cargo test -p pongate-store -p pongate-inventory -p pongate-history --all-features
 
-      - name: Test both MySQL adapter backends against a real database
+      - name: Test the native MySQL adapter against a real database
         run: |
           cargo build --locked --manifest-path adapters/mysql-native/Cargo.toml --target-dir "$RUNNER_TEMP/pongate-native"
           export PONGATE_NATIVE_MYSQL_BIN="$RUNNER_TEMP/pongate-native/debug/pongate-mysql"
-          cargo test -p pongate-adapter-host --test mysql
-          cargo test -p pongate --test mysql
+          cargo test --locked -p pongate-adapter-host --test mysql
+          cargo test --locked -p pongate --test mysql
 
   coverage:
     name: Coverage
@@ -218,28 +218,12 @@ jobs:
         run: cargo check --workspace --all-targets --all-features --locked
 
   adapters:
-    name: Official WASM adapters
+    name: Native adapter (${{ matrix.adapter }})
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-wasip2
-
-      - name: Test and build WASM adapters
-        run: |
-          for dir in adapters/datacom adapters/mysql adapters/examples/texto; do
-            (cd "$dir" && cargo test --locked && cargo build --release --locked --target wasm32-wasip2)
-          done
-
-  mysql-native:
-    name: Native MySQL adapter
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: adapters/mysql-native
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [datacom, mysql-native]
     steps:
       - uses: actions/checkout@v4
 
@@ -248,14 +232,19 @@ jobs:
         with:
           components: clippy, rustfmt
 
-      - name: Formatting
-        run: cargo fmt --all -- --check
+      - name: Check, test, and build native worker
+        working-directory: adapters/${{ matrix.adapter }}
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
 
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Tests
-        run: cargo test --locked
+      - name: Test Datacom CLI recipes against fake DmOS
+        if: matrix.adapter == 'datacom'
+        env:
+          PONGATE_NATIVE_DATACOM_BIN: ${{ github.workspace }}/adapters/datacom/target/debug/pongate-datacom
+        run: cargo test --locked -p pongate --test datacom
 
   audit:
     name: Security audit

@@ -24,7 +24,7 @@ Workspace com um crate por responsabilidade. Hoje existem:
 | [`pongate-api`](../crates/pongate-api) | API REST (axum) com OpenAPI 3.1 |
 | [`pongate-history`](../crates/pongate-history) | Histórico de execuções: cada execução e cada passo gravados no banco, com filtros e retenção |
 | [`pongate-inventory`](../crates/pongate-inventory) | Equipamentos, grupos com herança, cofre de credenciais (AES-256-GCM) e import/export YAML |
-| [`pongate-adapter-host`](../crates/pongate-adapter-host) | Adapters: manifesto, pasta dos instalados e execução isolada no wasmtime (Component Model, interface WIT) |
+| [`pongate-adapter-host`](../crates/pongate-adapter-host) | Manifestos, registro e processos nativos confiáveis com mensagens JSON por stdio |
 | [`pongate-testkit`](../crates/pongate-testkit) | Cisco IOS falso, servidores SSH, Telnet e NETCONF e agente SNMP locais para os testes (não publicado) |
 | [`pongate`](../bins/pongate) | O pacote dos binários: a CLI `pongate` (`validate`, `run`, `rollback`, `device`, `group`, `kind`, `credential`, `vault`, `inventory`, `schedule`, `apikey`, `history`, `adapter`, `drivers`, `databases`) e o daemon `pongated` (API REST + agendador no mesmo processo, em `src/bin/pongated.rs`) |
 
@@ -34,15 +34,9 @@ O desenho completo está no [PLAN.md](../PLAN.md).
 
 ### Proposta: adapters padrão de protocolo
 
-Distribuir SSH, Telnet, NETCONF e SNMP junto com o Pongate para funcionar offline
-desde a primeira instalação. Dar a cada adapter `name`, `version` (SemVer) e
-`description`. Permitir atualização oficial explícita e retorno à versão
-embutida sem mudar tags `.pg`, inventário ou credenciais existentes.
+SSH, Telnet, NETCONF e SNMP continuam embutidos. A [proposta](../PLAN.md#83-proposal-standard-protocol-adapters) migraria esses transportes para pacotes nativos com versões independentes, disponíveis offline pela distribuição ou por arquivos de pacote locais. Atualizações e reversões seriam explícitas, sem alterar tags `.pg`, inventário ou credenciais.
 
-Começar pelo SNMP. A API atual de adapters executa um bloco por vez e componentes
-WASM não abrem sockets. Validar a interface de transporte e a volta à versão
-offline antes de migrar os demais. SSH, Telnet e NETCONF precisam manter sessões
-entre blocos, inclusive durante transações e rollback.
+Começar pelo SNMP para validar a interface de transporte e a instalação offline. SSH, Telnet e NETCONF precisam manter a sessão entre blocos, inclusive durante transações e rollback. O protocolo atual dos processos nativos não garante isso.
 
 1. **Fundação**: workspace, core, parser de scripts, CI ✅
 2. **SSH CLI** com drivers `generic` e `cisco_ios`; `pongate run` funcionando ✅
@@ -58,7 +52,7 @@ entre blocos, inclusive durante transações e rollback.
 12. **`if`/`for`** no script, `<inventory>` e mais drivers (Huawei, Juniper, MikroTik)
 13. **API REST e daemon** `pongated`, com chaves por escopo e OpenAPI (v0.12) ✅
 14. **Agents distribuídos** em vários servidores, com atualização automática
-15. **Adapters WASM**: tags e drivers em componentes isolados, com permissões no manifesto e `pongate adapter` (v0.15) ✅; catálogo e adapter Datacom (v0.16) ✅; adapter MySQL com a função `sql` do host (v0.17) ✅
+15. **Adapters nativos**: executáveis confiáveis adicionam tags e drivers, com instalação por nome ou caminho local e confirmação interativa ✅
 16. **Parsing** com TextFSM, regex e JSON; `<rhai>`
 
 ## Build e testes

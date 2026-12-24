@@ -21,9 +21,6 @@ AGENTS.md
 *.pem
 master.key
 
-# Plugins compilados localmente
-/plugins/*.wasm
-
 # Logs e editores
 *.log
 .idea/

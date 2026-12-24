@@ -44,25 +44,14 @@ impl Installed {
         &self.manifest.adapter.name
     }
 
-    pub fn wasm_path(&self) -> PathBuf {
-        self.dir.join(&self.manifest.adapter.wasm)
-    }
-
     /// The declared executable path, without checking its trust or metadata.
-    pub fn native_path(&self) -> Option<PathBuf> {
-        self.manifest
-            .adapter
-            .native
-            .as_ref()
-            .map(|name| self.dir.join(name))
+    pub fn native_path(&self) -> PathBuf {
+        self.dir.join(&self.manifest.adapter.native)
     }
 
-    pub(crate) fn validate_native(&self) -> Result<Option<PathBuf>, AdapterError> {
-        let Some(name) = &self.manifest.adapter.native else {
-            return Ok(None);
-        };
+    pub(crate) fn validate_native(&self) -> Result<PathBuf, AdapterError> {
         require_native_trust(self.name(), self.state.trusted_native)?;
-        checked_executable(&self.dir, name).map(Some)
+        checked_executable(&self.dir, &self.manifest.adapter.native)
     }
 
     /// TOML files for the adapter's vendor drivers.
@@ -141,18 +130,7 @@ impl Registry {
             source: e,
         })?;
         let manifest = Manifest::parse(&text)?;
-        let entry = if let Some(native) = &manifest.adapter.native {
-            checked_executable(&source_dir, native)?
-        } else {
-            let wasm = source_dir.join(&manifest.adapter.wasm);
-            if !wasm.is_file() {
-                return Err(AdapterError::Manifest(format!(
-                    "não achei o componente {}",
-                    wasm.display()
-                )));
-            }
-            wasm
-        };
+        let entry = checked_executable(&source_dir, &manifest.adapter.native)?;
         for driver in &manifest.provides.drivers {
             let file = source_dir.join("drivers").join(format!("{driver}.toml"));
             if !file.is_file() {
@@ -165,12 +143,8 @@ impl Registry {
         Ok((source_dir, manifest, text, entry))
     }
 
-    /// Installs a WebAssembly adapter, preserving its settings and enabled status on upgrade.
-    pub fn install(&self, source: &Path, pongate_version: &str) -> Result<Installed, AdapterError> {
-        self.install_with_trust(source, pongate_version, false)
-    }
-
-    /// Installs an adapter. Native executables require explicit trust on each install.
+    /// Installs an adapter, preserving its settings and enabled status on upgrade.
+    /// Requires explicit trust on each install.
     pub fn install_with_trust(
         &self,
         source: &Path,
@@ -178,9 +152,7 @@ impl Registry {
         trust_native: bool,
     ) -> Result<Installed, AdapterError> {
         let (source_dir, manifest, text, source_entry) = Self::inspect_source(source)?;
-        if manifest.adapter.native.is_some() {
-            require_native_trust(&manifest.adapter.name, trust_native)?;
-        }
+        require_native_trust(&manifest.adapter.name, trust_native)?;
         if !manifest.supports(pongate_version) {
             return Err(AdapterError::Incompatible {
                 name: manifest.adapter.name.clone(),
@@ -190,7 +162,7 @@ impl Registry {
         }
         let name = manifest.adapter.name.clone();
         let target = self.dir.join(&name);
-        let previous = self.read_installed(&name).ok();
+        let previous = read_state(&target)?;
         let io = |path: &Path, source: std::io::Error| AdapterError::Io {
             path: path.display().to_string(),
             source,
@@ -200,45 +172,42 @@ impl Registry {
             .prefix(".install-")
             .tempdir_in(&self.dir)
             .map_err(|e| io(&self.dir, e))?;
-        let staging = temporary.path();
-        fs::create_dir(staging.join("drivers")).map_err(|e| io(staging, e))?;
-        let entry = manifest
-            .adapter
-            .native
-            .as_ref()
-            .unwrap_or(&manifest.adapter.wasm);
-        let mut files = vec![(source_entry, staging.join(entry))];
+        let staging = temporary.path().join("package");
+        let drivers = staging.join("drivers");
+        fs::create_dir_all(&drivers).map_err(|e| io(&drivers, e))?;
+        fs::copy(&source_entry, staging.join(&manifest.adapter.native))
+            .map_err(|e| io(&source_entry, e))?;
         for driver in &manifest.provides.drivers {
             let file = format!("{driver}.toml");
-            files.push((
-                source_dir.join("drivers").join(&file),
-                staging.join("drivers").join(&file),
-            ));
-        }
-        for (from, to) in files {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
-            }
-            fs::copy(&from, &to).map_err(|e| io(&from, e))?;
+            let from = source_dir.join("drivers").join(&file);
+            fs::copy(&from, drivers.join(&file)).map_err(|e| io(&from, e))?;
         }
         let manifest_path = staging.join(MANIFEST_FILE);
         fs::write(&manifest_path, text).map_err(|e| io(&manifest_path, e))?;
-        if let Some(native) = &manifest.adapter.native {
-            checked_executable(staging, native)?;
-        }
-        let mut state = previous.map(|p| p.state).unwrap_or(State {
+        checked_executable(&staging, &manifest.adapter.native)?;
+        let mut state = previous.unwrap_or(State {
             enabled: true,
             ..State::default()
         });
         state.granted = manifest.permissions.clone();
-        state.trusted_native = manifest.adapter.native.is_some() && trust_native;
+        state.trusted_native = true;
         // Drop settings removed from the manifest.
         state.config.retain(|k, _| manifest.config.contains_key(k));
-        write_state(staging, &state)?;
-        if target.exists() {
-            fs::remove_dir_all(&target).map_err(|e| io(&target, e))?;
+        write_state(&staging, &state)?;
+        let backup = temporary.path().join("previous");
+        let replacing = match fs::rename(&target, &backup) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(io(&target, e)),
+        };
+        if let Err(publish) = fs::rename(&staging, &target) {
+            if replacing && let Err(rollback) = fs::rename(&backup, &target) {
+                // Keep the previous package recoverable even if rollback fails.
+                let _ = temporary.keep();
+                return Err(io(&backup, rollback));
+            }
+            return Err(io(&target, publish));
         }
-        fs::rename(staging, &target).map_err(|e| io(&target, e))?;
         self.get(&name)
     }
 
@@ -276,6 +245,9 @@ impl Registry {
     }
 
     fn read_installed(&self, name: &str) -> Result<Installed, AdapterError> {
+        if !crate::manifest::valid_name(name) {
+            return Err(AdapterError::NotFound(name.to_owned()));
+        }
         let dir = self.dir.join(name);
         let manifest_path = dir.join(MANIFEST_FILE);
         let text = match fs::read_to_string(&manifest_path) {
@@ -291,12 +263,7 @@ impl Registry {
             }
         };
         let manifest = Manifest::parse(&text)?;
-        let state_path = dir.join(STATE_FILE);
-        let state = match fs::read_to_string(&state_path) {
-            Ok(text) => toml::from_str(&text)
-                .map_err(|e| AdapterError::Manifest(format!("{}: {e}", state_path.display())))?,
-            Err(_) => State::default(),
-        };
+        let state = read_state(&dir)?.unwrap_or_default();
         Ok(Installed {
             dir,
             manifest,
@@ -377,11 +344,28 @@ impl Registry {
     }
 
     pub fn remove(&self, name: &str) -> Result<(), AdapterError> {
-        let installed = self.read_installed(name)?;
-        fs::remove_dir_all(&installed.dir).map_err(|e| AdapterError::Io {
-            path: installed.dir.display().to_string(),
+        let dir = self.dir.join(name);
+        if !crate::manifest::valid_name(name) || !dir.join(MANIFEST_FILE).is_file() {
+            return Err(AdapterError::NotFound(name.to_owned()));
+        }
+        fs::remove_dir_all(&dir).map_err(|e| AdapterError::Io {
+            path: dir.display().to_string(),
             source: e,
         })
+    }
+}
+
+fn read_state(dir: &Path) -> Result<Option<State>, AdapterError> {
+    let path = dir.join(STATE_FILE);
+    match fs::read_to_string(&path) {
+        Ok(text) => toml::from_str(&text)
+            .map(Some)
+            .map_err(|err| AdapterError::Manifest(format!("{}: {err}", path.display()))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(AdapterError::Io {
+            path: path.display().to_string(),
+            source,
+        }),
     }
 }
 
@@ -434,6 +418,16 @@ fn checked_executable(dir: &Path, name: &str) -> Result<PathBuf, AdapterError> {
             path.display()
         )));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o111 == 0 {
+            return Err(AdapterError::Manifest(format!(
+                "Native adapter must have executable permissions: {}",
+                path.display()
+            )));
+        }
+    }
     let canonical = path.canonicalize().map_err(io)?;
     let same_name = canonical
         .file_name()
@@ -476,15 +470,16 @@ mod tests {
 
     fn package(dir: &Path, version: &str, entry: &str) -> PathBuf {
         let source = dir.join("package.toml");
-        let native = if entry == "adapter.wasm" {
-            String::new()
-        } else {
-            format!("native = '{entry}'")
-        };
         fs::write(&source, format!(
-            "[adapter]\nname = '{NAME}'\nversion = '{version}'\n{native}\n[provides]\ntags = ['sample']"
+            "[adapter]\nname = '{NAME}'\nversion = '{version}'\nnative = '{entry}'\n[provides]\ntags = ['sample']"
         )).unwrap();
-        fs::write(dir.join(entry), b"not an executable or a wasm component").unwrap();
+        let executable = dir.join(entry);
+        fs::write(&executable, b"executable fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        }
         source
     }
 
@@ -502,7 +497,7 @@ mod tests {
 
         assert!(
             registry
-                .install(&manifest, VERSION)
+                .install_with_trust(&manifest, VERSION, false)
                 .unwrap_err()
                 .to_string()
                 .contains("explicit consent")
@@ -511,15 +506,16 @@ mod tests {
         let installed = registry
             .install_with_trust(&manifest, VERSION, true)
             .unwrap();
-        assert_eq!(
-            installed.native_path().unwrap(),
-            installed.dir.join(EXECUTABLE)
-        );
+        assert_eq!(installed.native_path(), installed.dir.join(EXECUTABLE));
         assert!(registry.get(NAME).unwrap().state.trusted_native);
         registry.set_enabled(NAME, false).unwrap();
 
         package(source.path(), "2.0.0", EXECUTABLE);
-        assert!(registry.install(&manifest, VERSION).is_err());
+        assert!(
+            registry
+                .install_with_trust(&manifest, VERSION, false)
+                .is_err()
+        );
         assert_eq!(
             registry.get(NAME).unwrap().manifest.adapter.version,
             VERSION
@@ -539,11 +535,29 @@ mod tests {
                 .contains("explicit consent")
         );
         assert!(registry.list().unwrap().is_empty());
-        let wasm = package(source.path(), VERSION, "adapter.wasm");
-        let installed = registry.install_with_trust(&wasm, VERSION, true).unwrap();
-        assert!(installed.native_path().is_none());
-        assert!(!installed.state.trusted_native);
-        assert!(!installed.state.enabled);
+        let mut untrusted = installed;
+        untrusted.state.trusted_native = false;
+        assert!(crate::verify(&untrusted).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn native_entry_requires_executable_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = package(dir.path(), VERSION, EXECUTABLE);
+        fs::set_permissions(
+            dir.path().join(EXECUTABLE),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+        assert!(
+            Registry::inspect(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("executable permissions")
+        );
     }
 
     #[cfg(unix)]

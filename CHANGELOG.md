@@ -4,6 +4,13 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-24
+
+- Breaking: adapters are native executables only. Reinstall existing WebAssembly adapters as native packages. Removed `adapter install --bundled` and `adapter install --yes`.
+- Ship native MySQL and Datacom packages with independent adapter metadata. Native installation still requires interactive trust confirmation.
+- List platform-compatible official releases with `adapter available`. The catalog now verifies and downloads optional driver files alongside the executable and manifest.
+- Add `pongate-adapter-sdk` with native IPC v1 types, bounded framing and an echo worker example.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

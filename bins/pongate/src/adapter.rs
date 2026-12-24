@@ -1,4 +1,4 @@
-//! `pongate adapter`: manages WebAssembly and trusted native adapters that
+//! `pongate adapter`: manages trusted native adapters that
 //! add script tags and drivers.
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use anyhow::{Context, bail};
 use clap::Subcommand;
 use pongate_runner::pongate_adapter_host::{
-    self as host, Installed, Limits, Manifest, Permissions, Registry, State,
+    self as host, Installed, Manifest, Permissions, Registry, State,
 };
 use serde_json::json;
 
@@ -17,22 +17,16 @@ use crate::context::StoreArgs;
 
 #[derive(Subcommand)]
 pub enum AdapterCommand {
-    /// List bundled adapters (install them by name)
+    /// List official adapters available for this platform
     Available {
         /// Output JSON
         #[arg(long)]
         json: bool,
     },
-    /// Install or upgrade an adapter, prompting for requested permissions
+    /// Install or upgrade a native adapter after interactive confirmation
     Install {
         /// Catalog name, package directory, or path to pongate-adapter.toml
         source: PathBuf,
-        /// Install the bundled WASM adapter without contacting GitHub
-        #[arg(long)]
-        bundled: bool,
-        /// Skip the permission prompt for sandboxed adapters
-        #[arg(long, short = 'y')]
-        yes: bool,
     },
     /// List installed adapters
     List {
@@ -136,9 +130,7 @@ fn print_request(manifest: &Manifest) {
     if !a.description.is_empty() {
         println!("description: {}", a.description);
     }
-    if let Some(native) = &a.native {
-        println!("native:    {native} (not sandboxed)");
-    }
+    println!("native:    {} (not sandboxed)", a.native);
     println!("tags:      {}", list_or_none(&manifest.provides.tags));
     println!("drivers:   {}", list_or_none(&manifest.provides.drivers));
     println!("network:   {}", list_or_none(&manifest.permissions.net));
@@ -192,36 +184,21 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
     let registry = store.registry()?;
     match command {
         AdapterCommand::Available { json } => available(&registry, json),
-        AdapterCommand::Install {
-            source,
-            bundled,
-            yes,
-        } => {
-            if !bundled && source.exists() {
-                return install(&registry, &source, yes, None);
+        AdapterCommand::Install { source } => {
+            if !source.exists()
+                && let Some(name) = source
+                    .to_str()
+                    .filter(|_| source.file_name() == Some(source.as_os_str()))
+            {
+                let package = catalog::resolve_remote(name)?.with_context(|| {
+                    format!("No adapter package named {name:?} is available for this platform")
+                })?;
+                require_native_terminal()?;
+                std::fs::create_dir_all(registry.dir())?;
+                let dir = package.stage(registry.dir())?;
+                return install(&registry, dir.path(), Some(package.origin()));
             }
-            let name = source
-                .to_str()
-                .filter(|_| source.file_name() == Some(source.as_os_str()));
-            if let Some(name) = name {
-                if !bundled && let Some(package) = catalog::resolve_remote(name)? {
-                    require_native_terminal()?;
-                    std::fs::create_dir_all(registry.dir())?;
-                    let dir = package.stage(registry.dir())?;
-                    return install(&registry, dir.path(), yes, Some(package.origin()));
-                }
-                if let Some(entry) = catalog::find(name) {
-                    let dir = entry.extract()?;
-                    return install(&registry, dir.path(), yes, None);
-                }
-            }
-            if bundled {
-                bail!("No bundled adapter named {}", source.display());
-            }
-            if let Some(name) = name {
-                bail!("No adapter package named {name:?} is available for this platform");
-            }
-            install(&registry, &source, yes, None)
+            install(&registry, &source, None)
         }
         AdapterCommand::List { json } => {
             let adapters = registry.list()?;
@@ -329,53 +306,39 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
 }
 
 fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
-    let mut items = Vec::new();
-    for entry in catalog::CATALOG {
-        let manifest = entry.manifest()?;
-        let installed = registry.get(entry.name).ok();
-        items.push((manifest, installed));
-    }
+    let installed = registry.list()?;
+    let items = catalog::available()?;
+    let installed_version = |name: &str| {
+        installed
+            .iter()
+            .find(|item| item.name() == name)
+            .map(|item| &item.manifest.adapter.version)
+    };
     if json {
         let list: Vec<_> = items
             .iter()
-            .map(|(m, installed)| {
+            .map(|(name, release, repository)| {
                 json!({
-                    "name": m.adapter.name,
-                    "version": m.adapter.version,
-                    "description": m.adapter.description,
-                    "pongate": m.adapter.pongate,
-                    "tags": m.provides.tags,
-                    "drivers": m.provides.drivers,
-                    "permissions": m.permissions,
-                    "installed": installed.as_ref().map(|i| i.manifest.adapter.version.clone()),
+                    "name": name,
+                    "release": release,
+                    "repository": repository,
+                    "installed": installed_version(name),
                 })
             })
             .collect();
         println!("{}", serde_json::to_string_pretty(&list)?);
-        return Ok(ExitCode::SUCCESS);
+    } else {
+        for (name, release, repository) in items {
+            println!("{name:<16} {release:<16} {repository}");
+        }
     }
-    for (m, installed) in &items {
-        let status = match installed {
-            Some(i) if i.manifest.adapter.version == m.adapter.version => "installed".to_owned(),
-            Some(i) => format!(
-                "installed {} (update available)",
-                i.manifest.adapter.version
-            ),
-            None => "available".to_owned(),
-        };
-        println!(
-            "{:<12} {:<8} {:<24} {}",
-            m.adapter.name, m.adapter.version, status, m.adapter.description
-        );
-    }
-    eprintln!("Install with: pongate adapter install <name>");
     Ok(ExitCode::SUCCESS)
 }
 
 fn require_native_terminal() -> anyhow::Result<()> {
     anyhow::ensure!(
         std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
-        "Native adapter installation requires confirmation in an interactive terminal; --yes does not bypass it"
+        "Native adapter installation requires confirmation in an interactive terminal"
     );
     Ok(())
 }
@@ -383,51 +346,36 @@ fn require_native_terminal() -> anyhow::Result<()> {
 fn install(
     registry: &Registry,
     source: &std::path::Path,
-    yes: bool,
     origin: Option<&str>,
 ) -> anyhow::Result<ExitCode> {
     let (source_dir, manifest) = Registry::inspect(source)?;
     print_request(&manifest);
-    let native = manifest.adapter.native.is_some();
-    if native {
-        require_native_terminal()?;
-        if let Some(origin) = origin {
-            eprintln!("Native package: {origin}");
-        } else {
-            eprintln!("Native package: {}", source_dir.display());
-        }
-        eprintln!(
-            "This executable runs without a sandbox, with your account's permissions. Install it only if you trust its source."
-        );
-        if !ask(&format!(
-            "Trust and install adapter {}?",
-            manifest.adapter.name
-        ))? {
-            eprintln!("Nothing installed");
-            return Ok(ExitCode::FAILURE);
-        }
+    require_native_terminal()?;
+    match origin {
+        Some(url) => eprintln!("Native package: {url}"),
+        None => eprintln!("Native package: {}", source_dir.display()),
+    }
+    eprintln!(
+        "This executable runs without a sandbox, with your account's permissions. Install it only if you trust its source."
+    );
+    if !ask(&format!(
+        "Trust and install adapter {}?",
+        manifest.adapter.name
+    ))? {
+        eprintln!("Nothing installed");
+        return Ok(ExitCode::FAILURE);
     }
     // Verify the candidate before changing the registry.
     let candidate = Installed {
         dir: source_dir,
         manifest: manifest.clone(),
         state: State {
-            trusted_native: native,
+            trusted_native: true,
             ..State::default()
         },
     };
-    host::verify(&candidate, Limits::default())?;
-    let asks_access = !manifest.permissions.is_empty();
-    if !native && asks_access && !yes {
-        if !std::io::stdin().is_terminal() {
-            bail!("This adapter requests permissions. Confirm with --yes outside a terminal");
-        }
-        if !ask("Grant these permissions and install?")? {
-            eprintln!("Nothing installed");
-            return Ok(ExitCode::FAILURE);
-        }
-    }
-    let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), native)?;
+    host::verify(&candidate)?;
+    let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), true)?;
     let missing = installed.missing_config();
     eprintln!(
         "adapter {} {} installed in {}",
@@ -458,7 +406,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_install_requires_terminal_confirmation_even_with_yes() {
+    fn native_install_requires_terminal_confirmation() {
         let source = tempfile::tempdir().unwrap();
         let storage = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -475,12 +423,13 @@ mod tests {
             "adapter",
             "install",
             source.path().to_str().unwrap(),
-            "--yes",
         ];
         let cli = crate::Cli::try_parse_from(args).unwrap();
         let err = crate::dispatch(cli).unwrap_err();
         assert!(err.to_string().contains("interactive terminal"));
         assert!(Registry::new(storage.path()).list().unwrap().is_empty());
-        assert!(crate::Cli::try_parse_from(args.into_iter().chain(["--trust-native"])).is_err());
+        for removed in ["--yes", "--trust-native", "--bundled"] {
+            assert!(crate::Cli::try_parse_from(args.into_iter().chain([removed])).is_err());
+        }
     }
 }

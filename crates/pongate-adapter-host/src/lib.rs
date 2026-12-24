@@ -1,10 +1,8 @@
-//! WebAssembly and trusted native adapters for Pongate.
+//! Trusted native adapters for Pongate.
 
 mod manifest;
 mod native;
 mod registry;
-mod runtime;
-mod sql;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,12 +12,8 @@ pub use manifest::{
     AdapterInfo, ConfigField, ConfigType, MANIFEST_FILE, Manifest, Permissions, Provides,
     RESERVED_TAGS, net_allows,
 };
+use native::{Loaded, NativeTransport};
 pub use registry::{Installed, Registry, State};
-pub use runtime::AdapterTransport;
-
-use runtime::{Backend, Loaded, Runtime};
-
-pub const WIT_VERSION: &str = "0.1.0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdapterError {
@@ -36,9 +30,6 @@ pub enum AdapterError {
         have: String,
     },
 
-    #[error("invalid component for adapter {name}: {message}")]
-    Wasm { name: String, message: String },
-
     #[error("configuration: {0}")]
     Config(String),
 
@@ -51,9 +42,6 @@ pub enum AdapterError {
         second: String,
     },
 
-    #[error("wasmtime: {0}")]
-    Runtime(String),
-
     #[error("{path}: {source}")]
     Io {
         path: String,
@@ -64,14 +52,12 @@ pub enum AdapterError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    pub memory_bytes: usize,
     pub call_timeout: Duration,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            memory_bytes: 64 * 1024 * 1024,
             call_timeout: Duration::from_secs(30),
         }
     }
@@ -101,7 +87,6 @@ pub struct LoadedSummary {
 
 #[derive(Clone)]
 pub struct Adapters {
-    runtime: Option<Arc<Runtime>>,
     limits: Limits,
     loaded: Vec<Arc<Loaded>>,
     drivers: Vec<PathBuf>,
@@ -128,19 +113,14 @@ impl Default for Adapters {
     }
 }
 
-pub fn verify(installed: &Installed, limits: Limits) -> Result<(), AdapterError> {
-    let runtime = installed
-        .native_path()
-        .is_none()
-        .then(|| Runtime::new(limits))
-        .transpose()?;
-    Loaded::compile(runtime.as_ref(), installed).map(|_| ())
+/// Checks trust and executable metadata without starting the adapter.
+pub fn verify(installed: &Installed) -> Result<(), AdapterError> {
+    installed.validate_native().map(|_| ())
 }
 
 impl Adapters {
     pub fn none() -> Self {
         Self {
-            runtime: None,
             limits: Limits::default(),
             loaded: Vec::new(),
             drivers: Vec::new(),
@@ -160,11 +140,6 @@ impl Adapters {
         if enabled.is_empty() {
             return Ok(Self::none());
         }
-        let runtime = enabled
-            .iter()
-            .any(|a| a.native_path().is_none())
-            .then(|| Runtime::new(limits).map(Arc::new))
-            .transpose()?;
         let mut loaded = Vec::new();
         let mut drivers = Vec::new();
         let mut owners: Vec<(String, String)> = Vec::new();
@@ -196,10 +171,9 @@ impl Adapters {
                 owners.push((tag.clone(), name.clone()));
             }
             drivers.extend(installed.driver_files());
-            loaded.push(Arc::new(Loaded::compile(runtime.as_deref(), installed)?));
+            loaded.push(Arc::new(Loaded::new(installed)?));
         }
         Ok(Self {
-            runtime,
             limits,
             loaded,
             drivers,
@@ -275,27 +249,13 @@ impl Adapters {
                 let tag_name = tag.clone();
                 let limits = self.limits;
                 let factory: Arc<dyn Fn() -> Box<dyn pongate_core::Transport> + Send + Sync> =
-                    match &adapter.backend {
-                        Backend::Wasm(_) => {
-                            let Some(runtime) = self.runtime.as_ref().map(Arc::clone) else {
-                                continue;
-                            };
-                            Arc::new(move || {
-                                Box::new(AdapterTransport::new(
-                                    Arc::clone(&runtime),
-                                    Arc::clone(&loaded),
-                                    tag_name.clone(),
-                                ))
-                            })
-                        }
-                        Backend::Native(_) => Arc::new(move || {
-                            Box::new(native::NativeTransport::new(
-                                Arc::clone(&loaded),
-                                tag_name.clone(),
-                                limits,
-                            ))
-                        }),
-                    };
+                    Arc::new(move || {
+                        Box::new(NativeTransport::new(
+                            Arc::clone(&loaded),
+                            tag_name.clone(),
+                            limits,
+                        ))
+                    });
                 for name in [tag.clone(), format!("{}:{tag}", adapter.name)] {
                     out.push(TagTransport {
                         tag: name,
