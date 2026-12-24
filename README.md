@@ -1522,6 +1522,19 @@ Ready-made recipes in [`adapters/datacom/examples`](adapters/datacom/examples):
 
 ### MySQL adapter
 
+**CLI benchmark (v0.18.0):** Windows debug builds, local MySQL 8.4.13,
+20 runs per adapter and workload, alternating order. Each run starts a fresh
+`pongate run` process and executes identical `SELECT 1 AS answer` blocks
+without history. Times are totals per run, including startup.
+
+| Queries per run | WASM median / p95 | Native median / p95 | Median speedup |
+| ---: | ---: | ---: | ---: |
+| 1 | 4,235 / 4,460 ms | 449 / 493 ms | 9.4× |
+| 50 | 4,370 / 4,631 ms | 644 / 686 ms | 6.8× |
+
+This benchmark does not measure release builds, steady-state daemon latency,
+or concurrent throughput.
+
 Use `<mysql>` to query or write to MySQL or MariaDB from a script. The tag body
 contains the SQL statement. The commands below install the sandboxed WASM adapter
 from the catalog. If you need the optional trusted executable, see the
