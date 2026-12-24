@@ -378,7 +378,7 @@ adapter: it is in the registration (section 4).
 - The registry loads WASM components or trusted native executables. A native
   package names a platform-specific executable beside `pongate-adapter.toml`
   with `native = "worker"` under `[adapter]`. Installation and updates require
-  `--trust-native`, even with `--yes`. The registry records this trust in
+  explicit terminal confirmation, even with `--yes`. The registry records this trust in
   `state.toml` and rejects untrusted native packages at load time.
 - The host starts up to four persistent workers on demand per loaded adapter.
   Each worker serves one request at a time. The block deadline

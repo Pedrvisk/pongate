@@ -4,6 +4,12 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-24
+
+### Changed
+
+- Native adapter installation requires an interactive confirmation instead of the --trust-native flag. The --yes flag never bypasses it.
+
 ## [0.18.1] - 2026-12-24
 
 ### Fixed

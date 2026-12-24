@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "pongate API",
-    "version": "0.18.1",
+    "version": "0.18.2",
     "description": "pongate REST API: inventory, credentials (without exposing secrets), scripts, runs, schedules, history, and loaded adapters. Authenticate with an API key (`pongate apikey create`) in `Authorization: Bearer pgk_...` or `X-API-Key`."
   },
   "servers": [

@@ -1408,15 +1408,15 @@ build it for the host OS and architecture. On Windows, use the `.exe` filename
 in the manifest. On Unix, the file must be executable.
 
 ```bash
-pongate adapter install ./my-native-adapter --trust-native --yes
+pongate adapter install ./my-native-adapter
 ```
 
 ```powershell
-pongate adapter install .\my-native-adapter --trust-native --yes
+pongate adapter install .\my-native-adapter
 ```
 
-`--yes` skips confirmation, but does not grant native trust. Pass `--trust-native`
-with every native installation or update. The host starts the worker on demand,
+Pongate asks for explicit confirmation in an interactive terminal for every
+native installation or update. `--yes` does not skip that confirmation. The host starts the worker on demand,
 reuses it across calls and exchanges length-prefixed JSON over stdin and stdout.
 See the [wire format](PLAN.md#813-native-adapters-in-v018).
 
@@ -1544,12 +1544,12 @@ For a new protocol, ship an OS/architecture-specific executable implementing
 the [native wire format](PLAN.md#813-native-adapters-in-v018). Its tags run in
 the adapter process, not as built-in Pongate transports. See the
 [native MySQL adapter](adapters/mysql-native/) for a working example. Native
-packages are not sandboxed and must be installed with `--trust-native`.
+packages are not sandboxed and must be confirmed in an interactive terminal.
 
 Distribute ready-to-install packages through GitHub Releases: one archive per
 OS and architecture, with `pongate-adapter.toml`, the executable, and any driver
 files. Users download and extract the matching archive, then run
-`pongate adapter install ./extracted-adapter --trust-native`.
+`pongate adapter install ./extracted-adapter`.
 [crates.io](https://crates.io/) is an option for publishing Rust libraries and
 source packages. `cargo install` alone does not install the adapter manifest
 or register the adapter with Pongate.

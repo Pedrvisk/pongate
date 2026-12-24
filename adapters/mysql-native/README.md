@@ -11,7 +11,7 @@ but the operating system does not enforce that list for the process.
 
 Download the `pongate-adapter-mysql` archive for your OS and architecture from
 the [Pongate releases](https://github.com/Pedrvisk/pongate/releases). Extract it
-and run `pongate adapter install <extracted-directory> --trust-native`.
+and run `pongate adapter install <extracted-directory>`.
 The prebuilt adapter does not require Rust, a MySQL client, or a MySQL driver
 installation. It still needs a reachable MySQL or MariaDB server.
 
@@ -24,7 +24,7 @@ cargo build --locked --release
 mkdir -p dist
 install -m 755 target/release/pongate-mysql dist/pongate-mysql
 cp pongate-adapter.toml dist/
-pongate adapter install ./dist --trust-native
+pongate adapter install ./dist
 ```
 
 ```powershell
@@ -32,7 +32,7 @@ cargo build --locked --release
 New-Item -ItemType Directory -Path dist -Force | Out-Null
 Copy-Item target/release/pongate-mysql.exe dist/pongate-mysql.exe
 Copy-Item pongate-adapter.windows.toml dist/pongate-adapter.toml
-pongate adapter install ./dist --trust-native
+pongate adapter install ./dist
 ```
 
 Distribute only `pongate-adapter.toml` and the executable built for the target

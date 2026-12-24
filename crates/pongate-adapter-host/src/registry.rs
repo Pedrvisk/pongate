@@ -388,7 +388,7 @@ impl Registry {
 fn require_native_trust(name: &str, trusted: bool) -> Result<(), AdapterError> {
     if !trusted {
         return Err(AdapterError::Manifest(format!(
-            "Native adapter {name} requires explicit opt-in with --trust-native"
+            "Native adapter {name} requires explicit consent"
         )));
     }
     Ok(())
@@ -505,7 +505,7 @@ mod tests {
                 .install(&manifest, VERSION)
                 .unwrap_err()
                 .to_string()
-                .contains("--trust-native")
+                .contains("explicit consent")
         );
         assert!(!storage.path().join(NAME).exists());
         let installed = registry
@@ -536,7 +536,7 @@ mod tests {
                 .get(NAME)
                 .unwrap_err()
                 .to_string()
-                .contains("--trust-native")
+                .contains("explicit consent")
         );
         assert!(registry.list().unwrap().is_empty());
         let wasm = package(source.path(), VERSION, "adapter.wasm");

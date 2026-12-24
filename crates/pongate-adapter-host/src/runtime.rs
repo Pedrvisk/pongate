@@ -60,7 +60,7 @@ impl Loaded {
         let backend = if let Some(path) = installed.native_path() {
             if !installed.state.trusted_native {
                 return Err(AdapterError::Config(format!(
-                    "native adapter {} must be installed with --trust-native",
+                    "native adapter {} must be explicitly trusted before loading",
                     installed.name()
                 )));
             }

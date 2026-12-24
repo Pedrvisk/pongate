@@ -27,12 +27,9 @@ pub enum AdapterCommand {
     Install {
         /// Catalog name, package directory, or path to pongate-adapter.toml
         source: PathBuf,
-        /// Grant requested permissions without prompting, including in non-interactive sessions
+        /// Skip the permission prompt for sandboxed adapters
         #[arg(long, short = 'y')]
         yes: bool,
-        /// Trust this native executable to run with your account's permissions, without a sandbox
-        #[arg(long)]
-        trust_native: bool,
     },
     /// List installed adapters
     List {
@@ -192,11 +189,7 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
     let registry = store.registry()?;
     match command {
         AdapterCommand::Available { json } => available(&registry, json),
-        AdapterCommand::Install {
-            source,
-            yes,
-            trust_native,
-        } => {
+        AdapterCommand::Install { source, yes } => {
             // Prefer a local package over a matching catalog name.
             let name = source.to_string_lossy().into_owned();
             match catalog::find(&name).filter(|_| !source.exists()) {
@@ -205,11 +198,11 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
                         format!("could not create {}", registry.dir().display())
                     })?;
                     let dir = entry.extract(registry.dir())?;
-                    let result = install(&registry, &dir, yes, trust_native);
+                    let result = install(&registry, &dir, yes);
                     let _ = std::fs::remove_dir_all(&dir);
                     result
                 }
-                None => install(&registry, &source, yes, trust_native),
+                None => install(&registry, &source, yes),
             }
         }
         AdapterCommand::List { json } => {
@@ -361,31 +354,40 @@ fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn install(
-    registry: &Registry,
-    source: &std::path::Path,
-    yes: bool,
-    trust_native: bool,
-) -> anyhow::Result<ExitCode> {
+fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::Result<ExitCode> {
     let (source_dir, manifest) = Registry::inspect(source)?;
     print_request(&manifest);
-    if manifest.adapter.native.is_some() && !trust_native {
-        bail!(
-            "Native adapters run without a sandbox. Install only from a source you trust and opt in with --trust-native."
+    let native = manifest.adapter.native.is_some();
+    if native {
+        if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
+            bail!(
+                "Native adapter installation requires confirmation in an interactive terminal; --yes does not bypass it"
+            );
+        }
+        eprintln!("Native package: {}", source_dir.display());
+        eprintln!(
+            "This executable runs without a sandbox, with your account's permissions. Install it only if you trust its source."
         );
+        if !ask(&format!(
+            "Trust and install adapter {}?",
+            manifest.adapter.name
+        ))? {
+            eprintln!("Nothing installed");
+            return Ok(ExitCode::FAILURE);
+        }
     }
     // Verify the candidate before changing the registry.
     let candidate = Installed {
         dir: source_dir,
         manifest: manifest.clone(),
         state: State {
-            trusted_native: trust_native,
+            trusted_native: native,
             ..State::default()
         },
     };
     host::verify(&candidate, Limits::default())?;
     let asks_access = !manifest.permissions.is_empty();
-    if asks_access && !yes {
+    if !native && asks_access && !yes {
         if !std::io::stdin().is_terminal() {
             bail!("This adapter requests permissions. Confirm with --yes outside a terminal");
         }
@@ -394,7 +396,7 @@ fn install(
             return Ok(ExitCode::FAILURE);
         }
     }
-    let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), trust_native)?;
+    let installed = registry.install_with_trust(source, env!("CARGO_PKG_VERSION"), native)?;
     let missing = installed.missing_config();
     eprintln!(
         "adapter {} {} installed in {}",
@@ -425,7 +427,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_install_requires_explicit_trust_even_with_yes() {
+    fn native_install_requires_terminal_confirmation_even_with_yes() {
         let source = tempfile::tempdir().unwrap();
         let storage = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -446,17 +448,8 @@ mod tests {
         ];
         let cli = crate::Cli::try_parse_from(args).unwrap();
         let err = crate::dispatch(cli).unwrap_err();
-        assert!(err.to_string().contains("--trust-native"));
+        assert!(err.to_string().contains("interactive terminal"));
         assert!(Registry::new(storage.path()).list().unwrap().is_empty());
-
-        let cli = crate::Cli::try_parse_from(args.into_iter().chain(["--trust-native"])).unwrap();
-        assert_eq!(crate::dispatch(cli).unwrap(), ExitCode::SUCCESS);
-        assert!(
-            Registry::new(storage.path())
-                .get("sample")
-                .unwrap()
-                .state
-                .trusted_native
-        );
+        assert!(crate::Cli::try_parse_from(args.into_iter().chain(["--trust-native"])).is_err());
     }
 }
