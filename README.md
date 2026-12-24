@@ -34,6 +34,15 @@ See the [quick start](docs/getting-started.md) for more options.
 | [REST API and daemon](docs/api.md) | API keys, service setup and requests |
 | [Adapters](docs/adapters.md) | Native packages, online or offline installation, permissions, worker concurrency |
 | [SNMP adapter source](adapters/snmp/) | Installable native SNMP worker example |
+| [SSH adapter](adapters/ssh/) | Password-based CLI sessions with stored or inline credentials |
 | [Development](docs/development.md) | Architecture, build, tests and roadmap |
+
+With the SSH adapter installed and the destination allowed, use the device's vault login in Bash or PowerShell:
+
+```text
+pongate run adapters/ssh/examples/show-version.pg --device sw01
+```
+
+Only install trusted workers. Native adapters can receive the selected device password or SNMP community. Inline credentials are plain text. Keep real values out of source control.
 
 [Apache 2.0](LICENSE)

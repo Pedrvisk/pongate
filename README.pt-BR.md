@@ -34,7 +34,16 @@ Veja outras opções no [início rápido](docs/getting-started.pt-BR.md).
 | [API REST e daemon](docs/api.pt-BR.md) | Chaves da API, configuração do serviço e requisições |
 | [Adapters](docs/adapters.pt-BR.md) | Pacotes nativos, instalação online ou offline, permissões e concorrência de workers |
 | [Código do adapter SNMP](adapters/snmp/) | Exemplo de worker SNMP nativo instalável |
+| [Adapter SSH](adapters/ssh/) | Sessões CLI com senha do cofre ou do bloco |
 | [Criar um adapter da comunidade](adapters/README.md) | Tutorial Rust, manifest, testes, PR e manutenção pelo autor |
 | [Desenvolvimento](docs/development.pt-BR.md) | Arquitetura, build, testes e roadmap |
+
+Com o adapter SSH instalado e o destino autorizado, use a credencial do dispositivo no cofre pelo Bash ou PowerShell:
+
+```text
+pongate run adapters/ssh/examples/show-version.pg --device sw01
+```
+
+Instale apenas executáveis confiáveis. Adapters nativos podem receber a senha ou a comunidade SNMP selecionada para o dispositivo. Credenciais no script ficam em texto puro. Não versione valores reais.
 
 [Apache 2.0](LICENSE)

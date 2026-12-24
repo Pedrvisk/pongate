@@ -4,6 +4,13 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-24
+
+### Added
+
+- Install an SSH adapter for password-based CLI sessions. SSH, SNMP and MySQL adapters accept credentials in a block or from Pongate.
+- Register protocol adapters and built-in transports in one engine registry. Installed adapters take precedence for their tags. Script control tags remain reserved.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

@@ -223,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        adapter: [datacom, mysql]
+        adapter: [datacom, mysql, snmp, ssh]
     steps:
       - uses: actions/checkout@v4
 

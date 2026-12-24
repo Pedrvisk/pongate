@@ -371,8 +371,9 @@ adapter: it is in the registration (section 4).
   `state.toml`. `pongate adapter list|show|config|allow|deny|enable|disable|remove`
   manages installed packages. Use `--adapters-dir` or `PONGATE_ADAPTERS_DIR` to
   share the registry with `pongated`. `GET /api/v1/adapters` reports loaded adapters.
-- The engine registers tags under both `tag` and `adapter:tag`. Built-in tag names
-  are reserved. Enabled adapters can also contribute vendor driver files.
+- The engine registers tags under both `tag` and `adapter:tag`. Enabled protocol adapters replace
+  the matching built-in factory in one registry used for validation and execution.
+  Control tags remain reserved. Enabled adapters can also contribute vendor driver files.
 
 ### Native worker protocol
 
@@ -438,18 +439,12 @@ including SSH connection setup and host-key lookup, not only CLI parsing. Preser
 contains only published, reviewed native releases; local package installation remains
 necessary when a release is not yet listed in the catalog.
 
-Implement protocol adapters in stages. Start by validating adapter-backed execution
-and direct target/credential passing, then move SNMP. SSH, Telnet and NETCONF require
-session affinity across blocks, plus lifecycle support for transactions and rollback.
-Although v1 requests carry a `session` number, the host currently checks out any idle
-worker for every call, so that number does not guarantee process affinity. Extend the
-host router to pin a worker to a session until an explicit close/end-session operation;
-serialize calls per session, bound the number of live sessions, and release the worker
-on close, adapter failure, timeout or cancellation. Define versioned open/execute/close
-operations and preserve compatibility for stateless v1 adapters. Test interleaved
-sessions, worker failure, cancellation, capacity limits and cleanup before migrating
-SSH, Telnet or NETCONF. Keep the built-in implementations available until each adapter
-path is equivalent and verified.
+SSH and SNMP are optional adapters. A native session pins one worker until close
+or failure. The host supplies the selected password or community, and a worker
+can use explicit block credentials instead. SSH reconnects when the login changes.
+Keep built-ins available for unsupported features, including SSH keys, backup
+and transaction operations. Telnet and NETCONF still use built-in transports
+by default. Verify session lifecycle and rollback before removing fallbacks.
 
 ## 9. Suggested Stack
 

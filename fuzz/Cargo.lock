@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-script"
-version = "1.0.0"
+version = "1.4.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -110,7 +110,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-template"
-version = "1.0.0"
+version = "1.4.0"
 dependencies = [
  "minijinja",
  "serde_json",

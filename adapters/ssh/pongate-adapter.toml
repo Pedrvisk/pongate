@@ -1,0 +1,41 @@
+[adapter]
+name = "ssh"
+version = "0.1.0"
+description = "Run interactive CLI commands over SSH"
+pongate = ">=0.18"
+native = "pongate-ssh"
+
+[provides]
+tags = ["ssh"]
+
+[permissions]
+net = []
+secrets = []
+db = []
+
+[config.credential]
+type = "string"
+description = "Default vault username and password credential"
+
+[config.host_key_policy]
+type = "string"
+default = "accept-new"
+description = "Host key verification: accept-new, strict, or accept-any (unsafe)"
+
+[config.connect_timeout]
+type = "integer"
+default = "15"
+description = "Connection timeout in seconds"
+
+[config.timeout]
+type = "string"
+default = "30s"
+description = "Command timeout"
+
+[config.mode]
+type = "string"
+description = "CLI mode"
+
+[config.expect]
+type = "string"
+description = "CLI prompt pattern"

@@ -301,15 +301,80 @@ async fn cli_protocol_credentials(
     Ok(out)
 }
 
+fn inline_only(script: &pongate_script::Script, installed: impl Fn(&str) -> bool) -> bool {
+    let blocks = script.blocks();
+    !blocks.is_empty()
+        && blocks.into_iter().all(|block| {
+            let tag = block.kind.tag();
+            let attr = |key: &str| block.attrs.get(key).map(String::as_str);
+            let present = |key| attr(key).is_some_and(|v| !v.trim().is_empty());
+            if !installed(tag) || present("credential") {
+                return false;
+            }
+            let login = attr("user")
+                .or_else(|| attr("username"))
+                .is_some_and(|u| !u.trim().is_empty())
+                && present("password");
+            match tag {
+                "ssh" => login,
+                "snmp" => present("community"),
+                "mysql" => {
+                    login
+                        || attr("url").is_some_and(|url| {
+                            let Some(("mysql" | "mariadb", rest)) = url.trim().split_once("://")
+                            else {
+                                return false;
+                            };
+                            let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                            authority.rsplit_once('@').is_some_and(|(user, host)| {
+                                !user.trim().is_empty()
+                                    && !user.starts_with(':')
+                                    && !host.is_empty()
+                            })
+                        })
+                }
+                _ => false,
+            }
+        })
+}
+
+fn inline_fallback() -> Credential {
+    Credential {
+        name: "inline".to_owned(),
+        kind: CredentialKind::Password {
+            username: String::new(),
+            password: Secret::new(""),
+            enable: None,
+        },
+    }
+}
+
 /// Equipamento e credenciais (geral e por protocolo): do inventário
 /// (`--device`) ou da linha de comando (`--host`).
 async fn target(
     args: &RunArgs,
     store: &StoreArgs,
+    inline: bool,
 ) -> anyhow::Result<(Device, Credential, BTreeMap<String, Credential>)> {
     let from_cli = cli_protocol_credentials(args, store).await?;
     if let Some(name) = &args.device {
         let inventory = store.open().await?;
+        if inline && args.credential.is_none() {
+            let (mut device, assigned) = inventory.effective(name).await?;
+            if assigned.is_none() {
+                let mut protocols = BTreeMap::new();
+                let wanted = inventory.effective_protocol_credentials(name).await?;
+                if !wanted.is_empty() {
+                    let vault = store.vault()?;
+                    for (protocol, (c, _)) in wanted {
+                        protocols.insert(protocol, inventory.credential(&vault, &c).await?);
+                    }
+                }
+                protocols.extend(from_cli);
+                apply_ports(args, &mut device);
+                return Ok((device, inline_fallback(), protocols));
+            }
+        }
         let vault = store.vault()?;
         let (mut device, credential, mut protocols) = match &args.credential {
             Some(credential) => {
@@ -360,6 +425,13 @@ async fn target(
         None if args.username.is_none() && from_cli.contains_key("snmp") => {
             from_cli["snmp"].clone()
         }
+        None if inline
+            && args.username.is_none()
+            && args.password.is_none()
+            && args.key.is_none() =>
+        {
+            inline_fallback()
+        }
         None => credential(args)?,
     };
     Ok((device, credential, from_cli))
@@ -378,8 +450,14 @@ pub async fn run(args: RunArgs, store: &StoreArgs) -> anyhow::Result<ExitCode> {
         )
     })?;
 
-    let (device, credential, credentials) = target(&args, store).await?;
     let adapters = store.adapters_with_secrets().await?;
+    let loaded = adapters.summary();
+    let inline = inline_only(&script, |tag| {
+        loaded
+            .iter()
+            .any(|adapter| adapter.tags.iter().any(|t| t == tag))
+    });
+    let (device, credential, credentials) = target(&args, store, inline).await?;
     let drivers = load_drivers(args.drivers_dir.as_deref(), &adapters)?;
     if drivers.get(&device.platform).is_none() {
         bail!(
@@ -623,6 +701,29 @@ fn format_event(out: &mut dyn Write, event: &Event, prefix: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_requires_every_block_to_have_auth_and_an_adapter() {
+        let source = r#"<mysql user="u" password="p">select 1</mysql>
+<mysql url="mysql://u@db/test">select 2</mysql>
+<ssh user="u" password="p">show version</ssh>
+<snmp community="public">get sysName</snmp>"#;
+        let script = pongate_script::parse(source).unwrap();
+        assert!(inline_only(&script, |_| true));
+        assert!(!inline_only(&script, |tag| tag != "ssh"));
+        for missing in [
+            r#"<mysql url="mysql://db/test?x=u@db">select 3</mysql>"#,
+            r#"<ssh user="u">show version</ssh>"#,
+            "<snmp>get sysName</snmp>",
+        ] {
+            let mixed = pongate_script::parse(&format!("{source}\n{missing}")).unwrap();
+            assert!(!inline_only(&mixed, |_| true));
+        }
+        assert!(!inline_only(
+            &pongate_script::Script { nodes: vec![] },
+            |_| true
+        ));
+    }
 
     #[test]
     fn vars_from_cli() {

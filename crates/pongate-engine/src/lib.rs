@@ -181,31 +181,66 @@ pub type TransportFactory = Arc<dyn Fn() -> Box<dyn Transport> + Send + Sync>;
 
 /// Executor de scripts.
 pub struct Engine {
-    /// Transportes registrados por fora (adapters, testes). Vencem os
-    /// embutidos com a mesma tag.
-    custom: BTreeMap<String, TransportFactory>,
-    #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
-    drivers: Arc<Drivers>,
-    #[cfg_attr(not(any(feature = "ssh", feature = "telnet")), allow(dead_code))]
-    config: EngineConfig,
+    transports: BTreeMap<String, TransportFactory>,
     templates: Templates,
 }
 
 impl Engine {
     pub fn new(drivers: Arc<Drivers>, config: EngineConfig) -> Self {
-        Self {
-            custom: BTreeMap::new(),
-            drivers,
-            config,
+        let mut engine = Self {
+            transports: BTreeMap::new(),
             templates: Templates::new(),
+        };
+        engine.register_defaults(drivers, config);
+        engine
+    }
+
+    #[allow(unused_variables)]
+    fn register_defaults(&mut self, drivers: Arc<Drivers>, config: EngineConfig) {
+        #[cfg(feature = "ssh")]
+        {
+            let drivers = Arc::clone(&drivers);
+            self.register_transport(
+                "ssh",
+                Arc::new(move || {
+                    Box::new(pongate_ssh::SshTransport::new(
+                        config.ssh.clone(),
+                        Arc::clone(&drivers),
+                    ))
+                }),
+            );
         }
+        #[cfg(feature = "telnet")]
+        self.register_transport(
+            "telnet",
+            Arc::new(move || {
+                Box::new(pongate_telnet::TelnetTransport::new(
+                    config.telnet.clone(),
+                    Arc::clone(&drivers),
+                ))
+            }),
+        );
+        #[cfg(feature = "netconf")]
+        self.register_transport(
+            "netconf",
+            Arc::new(move || {
+                Box::new(pongate_netconf::NetconfTransport::new(
+                    config.netconf.clone(),
+                ))
+            }),
+        );
+        #[cfg(feature = "snmp")]
+        self.register_transport(
+            "snmp",
+            Arc::new(move || Box::new(pongate_snmp::SnmpTransport::new(config.snmp.clone()))),
+        );
     }
 
     /// Registra um transporte para a tag `tag` (`<tag>...</tag>` no
     /// script). Serve para transportes de adapter e para trocar um embutido
     /// (por exemplo, um falso nos testes).
     pub fn register_transport(&mut self, tag: impl Into<String>, factory: TransportFactory) {
-        self.custom.insert(tag.into(), factory);
+        self.transports.insert(tag.into(), factory);
     }
 
     /// Valores marcados com `{{ x | secret }}` nos scripts que este engine
@@ -219,7 +254,7 @@ impl Engine {
     pub fn check(&self, script: &Script) -> Result<(), EngineError> {
         check_nodes(
             &script.nodes,
-            &|kind| self.custom.contains_key(kind.tag()) || supported(kind),
+            &|kind| self.transports.contains_key(kind.tag()),
             false,
         )
     }
@@ -361,41 +396,7 @@ impl Engine {
     }
 
     fn transport(&self, kind: &BlockKind) -> Option<Box<dyn Transport>> {
-        if let Some(factory) = self.custom.get(kind.tag()) {
-            return Some(factory());
-        }
-        match kind {
-            #[cfg(feature = "ssh")]
-            BlockKind::Ssh => Some(Box::new(pongate_ssh::SshTransport::new(
-                self.config.ssh.clone(),
-                Arc::clone(&self.drivers),
-            ))),
-            #[cfg(feature = "snmp")]
-            BlockKind::Snmp => Some(Box::new(pongate_snmp::SnmpTransport::new(
-                self.config.snmp.clone(),
-            ))),
-            #[cfg(feature = "netconf")]
-            BlockKind::Netconf => Some(Box::new(pongate_netconf::NetconfTransport::new(
-                self.config.netconf.clone(),
-            ))),
-            #[cfg(feature = "telnet")]
-            BlockKind::Telnet => Some(Box::new(pongate_telnet::TelnetTransport::new(
-                self.config.telnet.clone(),
-                Arc::clone(&self.drivers),
-            ))),
-            _ => None,
-        }
-    }
-}
-
-#[allow(clippy::match_like_matches_macro)] // um braço por protocolo fica mais legível
-fn supported(kind: &BlockKind) -> bool {
-    match kind {
-        BlockKind::Ssh => cfg!(feature = "ssh"),
-        BlockKind::Telnet => cfg!(feature = "telnet"),
-        BlockKind::Netconf => cfg!(feature = "netconf"),
-        BlockKind::Snmp => cfg!(feature = "snmp"),
-        _ => false,
+        self.transports.get(kind.tag()).map(|factory| factory())
     }
 }
 

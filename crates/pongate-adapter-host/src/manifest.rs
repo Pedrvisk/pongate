@@ -11,10 +11,6 @@ pub const MANIFEST_FILE: &str = "pongate-adapter.toml";
 
 /// Built-in tags that adapters cannot claim.
 pub const RESERVED_TAGS: &[&str] = &[
-    "ssh",
-    "telnet",
-    "netconf",
-    "snmp",
     "vars",
     "set",
     "if",
@@ -402,12 +398,15 @@ retries = { type = "integer", default = "3" }
         assert_eq!(m.adapter.native, "zabbix.exe");
         assert!(m.supports("0.15.0"));
         assert!(!m.supports("0.14.9"));
+        for tag in ["ssh", "telnet", "netconf", "snmp"] {
+            Manifest::parse(&ok.replace("[\"zabbix\"]", &format!("[\"{tag}\"]"))).unwrap();
+        }
 
         for (bad, expected) in [
             (ok.replace("zabbix\"\nversion", "Zabbix\"\nversion"), "nome"),
             (ok.replace("0.1.0", "um"), "SemVer"),
             (
-                ok.replace("tags = [\"zabbix\"]", "tags = [\"ssh\"]"),
+                ok.replace("tags = [\"zabbix\"]", "tags = [\"if\"]"),
                 "é do pongate",
             ),
             (

@@ -1,0 +1,19 @@
+[package]
+name = "pongate-ssh"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+pongate-adapter-sdk = { version = "1.0.1", path = "../../crates/pongate-adapter-sdk" }
+pongate-core = { path = "../../crates/pongate-core" }
+pongate-ssh = { path = "../../crates/transports/pongate-ssh" }
+pongate-drivers = { path = "../../crates/pongate-drivers" }
+tokio = { version = "1", features = ["rt", "net", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

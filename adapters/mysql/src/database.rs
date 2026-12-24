@@ -33,7 +33,7 @@ fn db_allows(rule: &str, host: &str, port: u16) -> bool {
     port_ok && host_ok
 }
 
-fn checked_options(url: &str, rules: &[String]) -> Result<MySqlConnectOptions> {
+fn checked_options(url: &str, rules: &[String]) -> Result<(MySqlConnectOptions, bool)> {
     let invalid = "invalid database URL";
     let rest = url
         .strip_prefix("mysql://")
@@ -62,7 +62,8 @@ fn checked_options(url: &str, rules: &[String]) -> Result<MySqlConnectOptions> {
         return Err("unsupported local connection option");
     }
     let options: MySqlConnectOptions = url.as_str().parse().map_err(|_| invalid)?;
-    Ok(options.disable_statement_logging())
+    let has_login = !url.username().is_empty() || url.password().is_some();
+    Ok((options.disable_statement_logging(), has_login))
 }
 
 #[derive(PartialEq, Eq)]
@@ -84,22 +85,25 @@ fn attr<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
     request.attrs.get(name).map(String::as_str)
 }
 
-fn resolved_login(request: &mut Request<'_>) -> Result<Login> {
-    if setting(request, "credential").is_some() {
-        let credential = request
-            .credential
-            .take()
-            .ok_or("credential not allowed or not found in the vault")?;
+fn resolved_login(
+    request: &Request<'_>,
+    url_has_login: bool,
+    credential: Option<pongate_adapter_sdk::v1::Credential>,
+) -> Result<Login> {
+    let username = attr(request, "user").or_else(|| attr(request, "username"));
+    let password = attr(request, "password");
+    if setting(request, "credential").is_some()
+        || (!url_has_login && username.is_none() && password.is_none() && credential.is_some())
+    {
+        let credential = credential.ok_or("credential not allowed or not found in the vault")?;
         return Ok(Login {
             username: credential.username,
             password: Some(credential.password),
         });
     }
     Ok(Login {
-        username: attr(request, "user")
-            .or_else(|| attr(request, "username"))
-            .map(str::to_owned),
-        password: attr(request, "password").map(str::to_owned),
+        username: username.map(str::to_owned),
+        password: password.map(str::to_owned),
     })
 }
 
@@ -188,13 +192,14 @@ pub(super) async fn execute(
     mut request: Request<'_>,
     connection: &mut Option<Connection>,
 ) -> Result<ReplyOutput> {
-    let login = resolved_login(&mut request)?;
+    let credential = request.credential.take();
     let statement = request.body.trim();
     if statement.is_empty() {
         return Err("the tag body must contain SQL");
     }
     let url = setting(&request, "url").ok_or("missing url attribute or adapter configuration")?;
-    let mut options = checked_options(url, &request.db)?;
+    let (mut options, url_has_login) = checked_options(url, &request.db)?;
+    let login = resolved_login(&request, url_has_login, credential)?;
     let is_query = is_query(attr(&request, "op"), statement)?;
     let limit = setting(&request, "limit")
         .and_then(|v| v.trim().parse::<u32>().ok())
@@ -352,6 +357,35 @@ fn decode(row: &MySqlRow, index: usize, ty: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_login_only_fills_missing_credentials() {
+        let mut request: Request<'_> = serde_json::from_value(json!({
+            "version":1, "session":1, "tag":"mysql", "body":"SELECT 1",
+            "target":{"host":"db", "port":3306, "platform":"test"},
+            "attrs":{}, "vars":{}, "config":{}, "db":["db:3306"],
+            "credential":{"username":"vault", "password":"secret"}
+        }))
+        .unwrap();
+        let resolve = |req: &Request<'_>, url| {
+            let (_, has_login) = checked_options(url, &req.db).unwrap();
+            resolved_login(req, has_login, req.credential.clone()).unwrap()
+        };
+        let login = resolve(&request, "mysql://db/test");
+        assert_eq!(login.username.as_deref(), Some("vault"));
+        assert_eq!(login.password.as_deref(), Some("secret"));
+        for url in ["mysql://user@db/test", "mariadb://user:p@db/test"] {
+            let login = resolve(&request, url);
+            assert!(login.username.is_none() && login.password.is_none());
+        }
+        request
+            .attrs
+            .to_mut()
+            .insert("password".into(), "inline".into());
+        let login = resolve(&request, "mysql://db/test");
+        assert!(login.username.is_none());
+        assert_eq!(login.password.as_deref(), Some("inline"));
+    }
 
     #[test]
     fn grants_match_host_and_prevent_local_transport() {

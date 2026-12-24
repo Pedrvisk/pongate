@@ -216,33 +216,6 @@ fn target_address(target: &Target) -> String {
     }
 }
 
-#[cfg(test)]
-mod address_tests {
-    use super::*;
-
-    #[test]
-    fn ipv6_target_address_is_bracketed() {
-        let target = Target {
-            host: "2001:db8::10".to_owned(),
-            port: 2222,
-            platform: "generic".to_owned(),
-        };
-
-        assert_eq!(target_address(&target), "[2001:db8::10]:2222");
-    }
-
-    #[test]
-    fn hostname_target_address_is_unchanged() {
-        let target = Target {
-            host: "router.example.test".to_owned(),
-            port: 22,
-            platform: "generic".to_owned(),
-        };
-
-        assert_eq!(target_address(&target), "router.example.test:22");
-    }
-}
-
 /// Autentica e devolve a senha de enable, quando houver.
 async fn authenticate(
     handle: &mut client::Handle<ClientHandler>,
@@ -424,5 +397,32 @@ impl Transport for SshTransport {
                 .await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn ipv6_target_address_is_bracketed() {
+        let target = Target {
+            host: "2001:db8::10".to_owned(),
+            port: 2222,
+            platform: "generic".to_owned(),
+        };
+
+        assert_eq!(target_address(&target), "[2001:db8::10]:2222");
+    }
+
+    #[test]
+    fn hostname_target_address_is_unchanged() {
+        let target = Target {
+            host: "router.example.test".to_owned(),
+            port: 22,
+            platform: "generic".to_owned(),
+        };
+
+        assert_eq!(target_address(&target), "router.example.test:22");
     }
 }
