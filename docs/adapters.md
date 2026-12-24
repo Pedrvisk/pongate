@@ -139,7 +139,7 @@ These results do not measure release builds, steady-state daemon latency or conc
 
 ## Build and distribute an adapter
 
-For Rust workers, start with the [SDK echo example](../crates/pongate-adapter-sdk/examples/echo.rs). The SDK provides IPC v1 types and framing with a 16 MiB payload limit.
+For Rust workers, start with the [SDK echo example](../crates/pongate-adapter-sdk/examples/echo.rs). The SDK provides IPC v1 request/reply types, safe attribute/config lookup helpers, reply constructors, framing, and a worker loop with a 16 MiB payload limit. Use `Request::attr` for block attributes and `Request::setting` when an attribute should override adapter configuration. Return output with `ReplyOutput::raw` or `ReplyOutput::structured`, then `Reply::success`; use `Reply::failure` with a stable safe error message. The host still owns manifests, permissions and adapter installation policy.
 
 Package `pongate-adapter.toml` alongside the executable for the target OS and architecture. Under `[adapter]`, set `name`, the SemVer `version`, and `description`, and set `native` to the executable's filename, not a path. Use `.exe` on Windows and set executable permissions on Unix. Declare script tags under `[provides]`. See the [native MySQL implementation](../adapters/mysql-native/) and the [worker protocol](../PLAN.md#native-worker-protocol).
 

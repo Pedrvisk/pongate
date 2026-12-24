@@ -2594,7 +2594,7 @@ dependencies = [
 
 [[package]]
 name = "pongate"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2631,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-adapter-host"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-adapter-sdk",
@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-adapter-sdk"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2657,7 +2657,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-api"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "axum",
  "chrono",
@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-auth"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.4",
@@ -2699,7 +2699,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-drivers"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "pongate-core",
  "pongate-testkit",
@@ -2724,7 +2724,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-engine"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "pongate-core",
  "pongate-drivers",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-history"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "pongate-core",
  "pongate-engine",
@@ -2760,7 +2760,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-inventory"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -2777,7 +2777,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-netconf"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-runner"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-schedule"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2831,7 +2831,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-script"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "insta",
  "proptest",
@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-snmp"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-ssh"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2868,7 +2868,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-store"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2883,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-telnet"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-core",
@@ -2896,7 +2896,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-template"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "minijinja",
  "proptest",
@@ -2906,7 +2906,7 @@ dependencies = [
 
 [[package]]
 name = "pongate-testkit"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "async-trait",
  "pongate-core",

@@ -25,6 +25,26 @@ pub struct Request<'a> {
     pub credential: Option<Credential>,
 }
 
+impl Request<'_> {
+    /// Look up an attribute, ignoring blank values.
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .get(name)
+            .map(String::as_str)
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    /// Resolve an attribute before a configured default.
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.attr(name).or_else(|| {
+            self.config
+                .get(name)
+                .map(String::as_str)
+                .filter(|v| !v.trim().is_empty())
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Target<'a> {
     pub host: Cow<'a, str>,
@@ -48,6 +68,24 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// Construct a successful reply.
+    pub fn success(output: ReplyOutput) -> Self {
+        Self {
+            version: VERSION,
+            output: Some(output),
+            error: None,
+        }
+    }
+
+    /// Construct a failed reply with a safe adapter-authored message.
+    pub fn failure(error: impl Into<String>) -> Self {
+        Self {
+            version: VERSION,
+            output: None,
+            error: Some(error.into()),
+        }
+    }
+
     /// Require v1 and exactly one non-null result. Empty strings are valid.
     pub fn validate(&self) -> io::Result<()> {
         if self.version != VERSION || self.output.is_some() == self.error.is_some() {
@@ -65,6 +103,24 @@ pub struct ReplyOutput {
     pub raw: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parsed: Option<Value>,
+}
+
+impl ReplyOutput {
+    /// Construct output containing raw text and structured JSON.
+    pub fn structured(raw: impl Into<String>, parsed: Value) -> Self {
+        Self {
+            raw: raw.into(),
+            parsed: Some(parsed),
+        }
+    }
+
+    /// Construct output containing raw text only.
+    pub fn raw(raw: impl Into<String>) -> Self {
+        Self {
+            raw: raw.into(),
+            parsed: None,
+        }
+    }
 }
 
 /// Encode a whole frame, enforcing the size limit during serialization.
@@ -94,6 +150,32 @@ impl Write for Frame {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+/// Serve framed requests until clean EOF. Invalid JSON is passed to the handler
+/// as a secret-safe `InvalidData` error; frame corruption terminates the loop.
+pub fn worker_loop(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    mut handle: impl FnMut(io::Result<Request<'static>>) -> Reply,
+) -> io::Result<()> {
+    loop {
+        let mut header = [0; 4];
+        match input.read(&mut header[..1]) {
+            Ok(0) => return Ok(()),
+            Ok(_) => (),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+        input.read_exact(&mut header[1..])?;
+        let mut payload = vec![0; payload_length(header)?];
+        input.read_exact(&mut payload)?;
+        let request = decode_payload::<Request<'static>>(&payload);
+        let reply = handle(request);
+        reply.validate()?;
+        output.write_all(&encode_frame(&reply)?)?;
+        output.flush()?;
     }
 }
 
@@ -143,4 +225,33 @@ fn decode_payload<T: DeserializeOwned>(payload: &[u8]) -> io::Result<T> {
     // JSON errors may quote input that contains credentials.
     serde_json::from_slice(payload)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid native adapter JSON"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setting_prefers_nonblank_attribute_then_config() {
+        let request: Request<'static> = serde_json::from_value(serde_json::json!({
+            "version": 1, "session": 1, "tag": "test",
+            "target": {"host": "host", "port": 22, "platform": "test"},
+            "body": "", "attrs": {"timeout": "  ", "mode": "fast"},
+            "vars": {}, "config": {"timeout": "10s", "mode": "safe"}, "db": [], "credential": null
+        }))
+        .unwrap();
+        assert_eq!(request.attr("timeout"), None);
+        assert_eq!(request.setting("timeout"), Some("10s"));
+        assert_eq!(request.setting("mode"), Some("fast"));
+        assert_eq!(request.setting("missing"), None);
+    }
+
+    #[test]
+    fn reply_constructors_create_valid_protocol_shapes() {
+        let success = Reply::success(ReplyOutput::raw("ok"));
+        success.validate().unwrap();
+        let failure = Reply::failure("safe error");
+        failure.validate().unwrap();
+        assert_eq!(failure.error.as_deref(), Some("safe error"));
+    }
 }

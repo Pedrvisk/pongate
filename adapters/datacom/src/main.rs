@@ -14,50 +14,17 @@
 //! O texto vem do corpo da tag ou da variável de `from` (a saída `raw` de
 //! um bloco anterior). Campos `Password` nunca saem no resultado.
 
-use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-use serde::{Deserialize, Serialize};
+use pongate_adapter_sdk::v1::{Reply, ReplyOutput, Request, VERSION, worker_loop};
 use serde_json::{Map, Value, json};
-
-const VERSION: u8 = 1;
-const MAX_FRAME: usize = 16 * 1024 * 1024;
-
-#[derive(Deserialize)]
-struct Request {
-    version: u8,
-    tag: String,
-    body: String,
-    attrs: BTreeMap<String, String>,
-    vars: Map<String, Value>,
-}
-
-#[derive(Serialize)]
-struct Output {
-    raw: String,
-    parsed: Value,
-}
-
-#[derive(Serialize)]
-struct Reply {
-    version: u8,
-    #[serde(flatten)]
-    result: ReplyBody,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ReplyBody {
-    Output(Output),
-    Error(&'static str),
-}
 
 /// Texto a tratar: a variável de `from` (`raw` se for saída de bloco) ou o
 /// corpo da tag.
-fn input(request: &Request) -> Result<String, &'static str> {
+fn input(request: &Request<'_>) -> Result<String, &'static str> {
     let Some(path) = request.attrs.get("from") else {
-        return Ok(request.body.clone());
+        return Ok(request.body.to_string());
     };
     let mut parts = path.split('.');
     let mut value = request.vars.get(parts.next().unwrap_or_default());
@@ -190,8 +157,8 @@ fn key_values(text: &str) -> Map<String, Value> {
     out
 }
 
-fn output(raw: String, parsed: Value) -> Output {
-    Output { raw, parsed }
+fn output(raw: String, parsed: Value) -> ReplyOutput {
+    ReplyOutput { raw, parsed: Some(parsed) }
 }
 
 fn is_up(row: &Map<String, Value>) -> bool {
@@ -200,7 +167,7 @@ fn is_up(row: &Map<String, Value>) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("up"))
 }
 
-fn run(op: &str, text: &str) -> Result<Output, &'static str> {
+fn run(op: &str, text: &str) -> Result<ReplyOutput, &'static str> {
     match op {
         "table" => {
             let rows = table(text);
@@ -266,59 +233,26 @@ fn run(op: &str, text: &str) -> Result<Output, &'static str> {
     }
 }
 
-fn execute(request: Request) -> Result<Output, &'static str> {
-    let op = request.attrs.get("op").map_or("table", String::as_str);
+fn execute(request: Request<'_>) -> Result<ReplyOutput, &'static str> {
+    let op = request.attr("op").unwrap_or("table");
     run(op, &input(&request)?)
 }
 
-fn read_frame(input: &mut impl Read) -> io::Result<Option<Vec<u8>>> {
-    let mut header = [0; 4];
-    if input.read(&mut header[..1])? == 0 {
-        return Ok(None);
-    }
-    input.read_exact(&mut header[1..])?;
-    let length = u32::from_be_bytes(header) as usize;
-    if length > MAX_FRAME {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    let mut payload = vec![0; length];
-    input.read_exact(&mut payload)?;
-    Ok(Some(payload))
-}
-
-fn write_reply(output: &mut impl Write, result: Result<Output, &'static str>) -> io::Result<()> {
-    let encode = |result| {
-        serde_json::to_vec(&Reply {
-            version: VERSION,
-            result,
-        })
-    };
-    let payload = encode(match result {
-        Ok(output) => ReplyBody::Output(output),
-        Err(error) => ReplyBody::Error(error),
-    })?;
-    let payload = if payload.len() > MAX_FRAME {
-        encode(ReplyBody::Error("Datacom response exceeds 16 MiB"))?
-    } else {
-        payload
-    };
-    output.write_all(&(payload.len() as u32).to_be_bytes())?;
-    output.write_all(&payload)?;
-    output.flush()
-}
-
 fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<()> {
-    while let Some(payload) = read_frame(&mut input)? {
-        let reply = match serde_json::from_slice::<Request>(&payload) {
-            Ok(request) if request.version == VERSION && request.tag == "datacom" => {
-                execute(request)
-            }
-            Ok(_) => Err("unsupported version or tag"),
-            Err(_) => Err("invalid request"),
+    worker_loop(&mut input, &mut output, |request| {
+        let Ok(request) = request else {
+            return Reply::failure("invalid request");
         };
-        write_reply(&mut output, reply)?;
-    }
-    Ok(())
+        let result = if request.version == VERSION && request.tag == "datacom" {
+            execute(request)
+        } else {
+            Err("unsupported version or tag")
+        };
+        match result {
+            Ok(output) => Reply::success(output),
+            Err(error) => Reply::failure(error),
+        }
+    })
 }
 
 fn main() -> ExitCode {
@@ -332,6 +266,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pongate_adapter_sdk::v1::{MAX_FRAME, encode_frame, read_frame};
 
     const ONUS: &str =
         " ID  Serial Number  Oper State  Last Down Reason  Rx Power [dBm]  Tx Power [dBm]  Name
@@ -376,31 +311,33 @@ mod tests {
             json!({ "version": 1, "error": "unsupported version or tag" }),
             json!({ "version": 1, "output": { "raw": "ONU DACM1", "parsed": { "serial_number": "DACM1" } } }),
         ] {
-            let payload = read_frame(&mut output).unwrap().unwrap();
-            assert_eq!(serde_json::from_slice::<Value>(&payload).unwrap(), expected);
+            let payload = read_frame::<Value>(&mut output).unwrap().unwrap();
+            assert_eq!(payload, expected);
         }
-        assert!(read_frame(&mut output).unwrap().is_none());
+        assert!(read_frame::<Value>(&mut output).unwrap().is_none());
     }
 
     #[test]
     fn rejects_incomplete_and_oversized_frames() {
         for mut input in [&[0, 0][..], &[0, 0, 0, 2, b'x']] {
             assert_eq!(
-                read_frame(&mut input).unwrap_err().kind(),
+                read_frame::<Value>(&mut input).unwrap_err().kind(),
                 io::ErrorKind::UnexpectedEof
             );
         }
         let header = ((MAX_FRAME + 1) as u32).to_be_bytes();
         assert_eq!(
-            read_frame(&mut header.as_slice()).unwrap_err().kind(),
+            read_frame::<Value>(&mut header.as_slice()).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
-        let mut reply = Vec::new();
-        write_reply(&mut reply, Ok(output("x".repeat(MAX_FRAME), Value::Null))).unwrap();
-        let payload = read_frame(&mut reply.as_slice()).unwrap().unwrap();
+        let oversized = Reply {
+            version: VERSION,
+            output: Some(output("x".repeat(MAX_FRAME), Value::Null)),
+            error: None,
+        };
         assert_eq!(
-            serde_json::from_slice::<Value>(&payload).unwrap(),
-            json!({ "version": 1, "error": "Datacom response exceeds 16 MiB" })
+            encode_frame(&oversized).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
         );
     }
 

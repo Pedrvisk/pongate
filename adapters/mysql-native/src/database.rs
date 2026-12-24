@@ -1,3 +1,4 @@
+use pongate_adapter_sdk::v1::{ReplyOutput, Request};
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
@@ -6,7 +7,7 @@ use sqlx::mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions, MySqlRow};
 use sqlx::{Column, ConnectOptions, Row, TypeInfo};
 use url::Url;
 
-use super::{MAX_FRAME, Output, Request, Result};
+use super::{MAX_FRAME, Result};
 
 const SQL_ERROR: &str = "MySQL operation failed";
 
@@ -70,8 +71,21 @@ struct Login {
     password: Option<String>,
 }
 
-fn resolved_login(request: &mut Request) -> Result<Login> {
-    if request.setting("credential").is_some() {
+fn setting<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
+    request
+        .attrs
+        .get(name)
+        .map(String::as_str)
+        .or_else(|| request.config.get(name).map(String::as_str))
+        .filter(|value| !value.trim().is_empty())
+}
+
+fn attr<'a>(request: &'a Request<'_>, name: &str) -> Option<&'a str> {
+    request.attrs.get(name).map(String::as_str)
+}
+
+fn resolved_login(request: &mut Request<'_>) -> Result<Login> {
+    if setting(request, "credential").is_some() {
         let credential = request
             .credential
             .take()
@@ -82,16 +96,15 @@ fn resolved_login(request: &mut Request) -> Result<Login> {
         });
     }
     Ok(Login {
-        username: request
-            .attr("user")
-            .or_else(|| request.attr("username"))
+        username: attr(request, "user")
+            .or_else(|| attr(request, "username"))
             .map(str::to_owned),
-        password: request.attr("password").map(str::to_owned),
+        password: attr(request, "password").map(str::to_owned),
     })
 }
 
-fn params(request: &Request) -> Result<Vec<Value>> {
-    if let Some(list) = request.attr("params") {
+fn params(request: &Request<'_>) -> Result<Vec<Value>> {
+    if let Some(list) = attr(request, "params") {
         return serde_json::from_str(list).map_err(|_| "params tem que ser uma lista JSON");
     }
     let mut numbered: Vec<_> = request
@@ -172,27 +185,24 @@ fn is_query(op: Option<&str>, statement: &str) -> Result<bool> {
 }
 
 pub(super) async fn execute(
-    mut request: Request,
+    mut request: Request<'_>,
     connection: &mut Option<Connection>,
-) -> Result<Output> {
+) -> Result<ReplyOutput> {
     let login = resolved_login(&mut request)?;
     let statement = request.body.trim();
     if statement.is_empty() {
         return Err("the tag body must contain SQL");
     }
-    let url = request
-        .setting("url")
-        .ok_or("missing url attribute or adapter configuration")?;
+    let url = setting(&request, "url").ok_or("missing url attribute or adapter configuration")?;
     let mut options = checked_options(url, &request.db)?;
-    let is_query = is_query(request.attr("op"), statement)?;
-    let limit = request
-        .setting("limit")
+    let is_query = is_query(attr(&request, "op"), statement)?;
+    let limit = setting(&request, "limit")
         .and_then(|v| v.trim().parse::<u32>().ok())
         .filter(|&n| n > 0)
         .unwrap_or(1000)
         .min(100_000) as usize;
     let values = params(&request)?;
-    let timeout = timeout(request.attr("timeout"));
+    let timeout = timeout(attr(&request, "timeout"));
     let work = async {
         if connection
             .as_ref()
@@ -234,9 +244,9 @@ pub(super) async fn execute(
             let result = query.execute(pool).await.map_err(|_| SQL_ERROR)?;
             let affected = result.rows_affected();
             let id = result.last_insert_id();
-            return Ok(Output {
+            return Ok(ReplyOutput {
                 raw: format!("{affected} row(s) affected"),
-                parsed: json!({"affected": affected, "last_insert_id": (id > 0).then_some(id)}),
+                parsed: Some(json!({"affected": affected, "last_insert_id": (id > 0).then_some(id)})),
             });
         }
         let mut stream = query.fetch(pool);
@@ -290,11 +300,11 @@ pub(super) async fn execute(
             raw.push_str(&line);
             rows.push(object);
         }
-        Ok(Output {
+        Ok(ReplyOutput {
             raw,
-            parsed: json!({
+            parsed: Some(json!({
                 "columns": columns, "rows": rows, "count": rows.len(), "truncated": truncated, "first": rows.first(),
-            }),
+            })),
         })
     };
     let result = tokio::time::timeout(timeout, work)

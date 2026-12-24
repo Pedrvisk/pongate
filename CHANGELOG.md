@@ -4,7 +4,10 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-24
+- Expand the native adapter SDK with shared worker framing, request setting helpers, reply constructors, and safe malformed-JSON handling.
+- Migrate Datacom and MySQL native workers to the shared SDK IPC implementation and document the author API.
+
+## [1.0.1] - 2026-12-24
 
 - Breaking: adapters are native executables only. Reinstall existing WebAssembly adapters as native packages. Removed `adapter install --bundled` and `adapter install --yes`.
 - Ship native MySQL and Datacom packages with independent adapter metadata. Native installation still requires interactive trust confirmation.

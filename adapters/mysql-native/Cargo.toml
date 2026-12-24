@@ -13,6 +13,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+pongate-adapter-sdk = { version = "1.0.1", path = "../../crates/pongate-adapter-sdk" }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "mysql", "tls-rustls-ring-webpki", "chrono", "json"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 url = "2"

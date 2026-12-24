@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::io;
 
 use pongate_adapter_sdk::v1::{
-    Credential, MAX_FRAME, Reply, Request, Target, VERSION, encode_frame, read_frame,
+    Credential, MAX_FRAME, Reply, Request, Target, VERSION, encode_frame, read_frame, worker_loop,
 };
 use serde_json::{Value, json};
 
@@ -125,4 +125,64 @@ fn framing_boundary_and_truncation() {
     for expected in [Some(0), Some(1), None] {
         assert_eq!(read_frame::<u8>(&mut stream).unwrap(), expected);
     }
+}
+
+#[test]
+fn worker_loop_uses_bounded_framing_and_hides_json_errors() {
+    let mut input = encode_frame(&Request {
+        version: VERSION,
+        session: 1,
+        tag: "echo".into(),
+        target: Target {
+            host: "h".into(),
+            port: 1,
+            platform: "p".into(),
+        },
+        body: "x".into(),
+        attrs: Cow::default(),
+        vars: Cow::default(),
+        config: Cow::default(),
+        db: Cow::default(),
+        credential: None,
+    })
+    .unwrap();
+    input.extend_from_slice(&[0, 0, 0, 1, b'{']);
+    let mut output = Vec::new();
+    worker_loop(&mut input.as_slice(), &mut output, |request| {
+        let error = request.err();
+        Reply {
+            version: VERSION,
+            output: None,
+            error: Some(if error.is_some() {
+                "invalid request".into()
+            } else {
+                "accepted".into()
+            }),
+        }
+    })
+    .unwrap();
+    let mut replies = output.as_slice();
+    for expected in [Some("accepted"), Some("invalid request")] {
+        assert_eq!(
+            read_frame::<Reply>(&mut replies)
+                .unwrap()
+                .unwrap()
+                .error
+                .as_deref(),
+            expected
+        );
+    }
+    assert!(read_frame::<Reply>(&mut replies).unwrap().is_none());
+
+    let oversized = u32::MAX.to_be_bytes();
+    assert_eq!(
+        worker_loop(
+            &mut oversized.as_slice(),
+            &mut Vec::new(),
+            |_| unreachable!()
+        )
+        .unwrap_err()
+        .kind(),
+        io::ErrorKind::InvalidData
+    );
 }
