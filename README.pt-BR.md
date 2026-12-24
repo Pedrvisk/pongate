@@ -6,7 +6,9 @@ Conecta em roteadores, switches, OLTs e firewalls por **SSH**, **Telnet**,
 comando como variável nos passos seguintes. Tem inventário com credenciais
 cifradas, API REST, agendamento por cron e um sistema de adapters.
 
-> **Status:** v0.17. Os quatro protocolos já rodam de ponta a ponta nos
+[Read in English](README.md)
+
+> **Status:** v0.19. Os quatro protocolos já rodam de ponta a ponta nos
 > scripts: `<ssh>` e `<telnet>` (CLI em Cisco IOS/IOS-XE ou qualquer CLI
 > com o driver `generic`, com modo de configuração e paginação automática),
 > `<netconf>` (resposta convertida para JSON) e `<snmp>` v1/v2c (`get`,
@@ -1560,6 +1562,16 @@ Receitas prontas em [`adapters/datacom/examples`](adapters/datacom/examples):
 
 ### Adapter MySQL
 
+`pongate adapter install mysql` prefere o pacote nativo do
+[catálogo oficial](https://github.com/Pedrvisk/pongate-adapters) quando há uma
+release para sua plataforma. O Pongate verifica o SHA-256 de cada arquivo antes
+de pedir confirmação. O executável nativo roda sem sandbox, com as permissões da
+sua conta. `--yes` não ignora essa confirmação.
+
+Sem pacote compatível no catálogo, o Pongate usa o WASM embutido. Falhas de
+download ou verificação interrompem a instalação. Os exemplos abaixo usam
+`--bundled` para instalar o WASM sem acessar o GitHub.
+
 Consulta e grava em MySQL ou MariaDB a partir do script: guardar o
 resultado de uma coleta, ler a lista de clientes de um sistema, marcar o
 que já foi feito. O corpo da tag é o comando SQL.
@@ -1568,7 +1580,7 @@ Depois de instalar, nenhum banco está liberado. O admin libera cada banco
 (`host:porta`) e, se for usar o cofre, a credencial:
 
 ```bash
-pongate adapter install mysql
+pongate adapter install mysql --bundled
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
 # Usuário e senha do banco ficam no cofre (o jeito mais seguro)
@@ -1579,7 +1591,7 @@ pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=ban
 ```
 
 ```powershell
-pongate adapter install mysql
+pongate adapter install mysql --bundled
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
 $env:PONGATE_PASSWORD = 'S3nha-do-banco'
@@ -1797,7 +1809,7 @@ cargo publish --workspace --dry-run
 ```
 
 A versão das dependências internas fica no `Cargo.toml` da raiz
-(`pongate-core = { version = "0.17.0", path = ... }`) e sobe junto com a
+(`pongate-core = { version = "0.19.0", path = ... }`) e sobe junto com a
 versão do workspace; o workflow confere isso antes de publicar. Uma versão
 publicada não pode ser trocada, só retirada (`cargo yank`).
 

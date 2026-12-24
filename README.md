@@ -9,7 +9,7 @@ firewalls over **SSH**, **Telnet**, **NETCONF** and **SNMP**. Run custom scripts
 and pass command output to later steps. Manage devices and encrypted credentials
 in an inventory, run jobs on a cron schedule, or use the REST API.
 
-> **Status:** v0.18. Scripts can combine `<ssh>` and `<telnet>` (interactive CLI,
+> **Status:** v0.19. Scripts can combine `<ssh>` and `<telnet>` (interactive CLI,
 > configuration mode and automatic pagination), `<netconf>` (responses as JSON)
 > and `<snmp>` v1/v2c (`get`, `walk`, `bulk-walk`, `set`). Each protocol can use a
 > separate credential. SQLite, PostgreSQL, MySQL/MariaDB or MongoDB stores the
