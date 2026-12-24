@@ -130,7 +130,7 @@ impl SshClient {
         target: &Target,
         credential: &Credential,
     ) -> Result<(Self, Option<Secret>)> {
-        let addr = format!("{}:{}", target.host, target.port);
+        let addr = target_address(target);
         let russh_config = Arc::new(client::Config {
             inactivity_timeout: None,
             keepalive_interval: Some(Duration::from_secs(30)),
@@ -205,6 +205,41 @@ impl SshClient {
             .handle
             .disconnect(russh::Disconnect::ByApplication, "", "pt-BR")
             .await;
+    }
+}
+
+fn target_address(target: &Target) -> String {
+    if target.host.contains(':') && !target.host.starts_with('[') {
+        format!("[{}]:{}", target.host, target.port)
+    } else {
+        format!("{}:{}", target.host, target.port)
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[test]
+    fn ipv6_target_address_is_bracketed() {
+        let target = Target {
+            host: "2001:db8::10".to_owned(),
+            port: 2222,
+            platform: "generic".to_owned(),
+        };
+
+        assert_eq!(target_address(&target), "[2001:db8::10]:2222");
+    }
+
+    #[test]
+    fn hostname_target_address_is_unchanged() {
+        let target = Target {
+            host: "router.example.test".to_owned(),
+            port: 22,
+            platform: "generic".to_owned(),
+        };
+
+        assert_eq!(target_address(&target), "router.example.test:22");
     }
 }
 
