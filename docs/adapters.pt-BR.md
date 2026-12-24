@@ -139,6 +139,8 @@ O teste não mede builds de release, latência do daemon em regime estável nem 
 
 ## Criar e distribuir um adapter
 
+Para criar um adapter Rust da comunidade, consulte o [tutorial e checklist de PR](../adapters/README.md). O PR deve incluir código, manifesto, testes, README com exemplos práticos, permissões justificadas, dependências/licenças, instruções reproduzíveis e o usuário GitHub do mantenedor responsável por compatibilidade, correções e atualizações. O workflow geral de validação roda para qualquer diretório de adapter alterado, não apenas MySQL. CI aprovado não substitui revisão nem garante manutenção futura.
+
 Para workers em Rust, comece pelo [exemplo de eco do SDK](../crates/pongate-adapter-sdk/examples/echo.rs). O SDK fornece tipos IPC v1 e enquadramento com limite de 16 MiB por mensagem.
 
 Empacote o `pongate-adapter.toml` junto do executável para o sistema e a arquitetura de destino. Em `[adapter]`, defina `name`, `version` (SemVer) e `description`. Em `native`, indique o nome do executável, não um caminho. Use `.exe` no Windows e permissão de execução no Unix. Declare as tags de script em `[provides]`. Veja a [implementação nativa de MySQL](../adapters/mysql-native/) e o [protocolo do processo nativo](../PLAN.md#native-worker-protocol).

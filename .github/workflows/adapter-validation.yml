@@ -1,0 +1,100 @@
+name: Adapter validation
+
+on:
+  pull_request:
+    paths:
+      - "adapters/**"
+      - ".github/workflows/adapter-validation.yml"
+      - "scripts/validate_adapters.py"
+  push:
+    branches: [main]
+    paths:
+      - "adapters/**"
+      - ".github/workflows/adapter-validation.yml"
+      - "scripts/validate_adapters.py"
+
+permissions:
+  contents: read
+
+jobs:
+  discover:
+    name: Discover changed adapters
+    runs-on: ubuntu-latest
+    outputs:
+      adapters: ${{ steps.changed.outputs.adapters }}
+      has-adapters: ${{ steps.changed.outputs.has-adapters }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - id: changed
+        name: Find changed adapter directories
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          files="$(git diff --name-only --diff-filter=ACMR "$base" "$head" -- adapters/)"
+          adapters="$(printf '%s\n' "$files" | awk -F/ 'NF >= 3 && $1 == "adapters" { print $1 "/" $2 }' | sort -u | jq -Rsc 'split("\n") | map(select(length > 0))')"
+          echo "adapters=$adapters" >> "$GITHUB_OUTPUT"
+          if [[ "$adapters" == "[]" ]]; then
+            echo "has-adapters=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-adapters=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  validate:
+    name: Validate ${{ matrix.adapter }}
+    needs: discover
+    if: needs.discover.outputs.has-adapters == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: ${{ fromJson(needs.discover.outputs.adapters) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test adapter manifest validator
+        run: python3 -m unittest scripts.tests.test_validate_adapters -v
+
+      - name: Validate manifest and required contribution files
+        env:
+          ADAPTER_DIR: ${{ matrix.adapter }}
+        run: python3 scripts/validate_adapters.py "$ADAPTER_DIR"
+
+      - name: Install Rust
+        if: hashFiles(format('{0}/Cargo.toml', matrix.adapter)) != ''
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check, test, and build Rust adapter
+        if: hashFiles(format('{0}/Cargo.toml', matrix.adapter)) != ''
+        working-directory: ${{ matrix.adapter }}
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+
+      - name: Reject unsupported adapter implementation
+        if: hashFiles(format('{0}/Cargo.toml', matrix.adapter)) == ''
+        env:
+          ADAPTER_DIR: ${{ matrix.adapter }}
+        run: |
+          echo "No validator is configured for $ADAPTER_DIR. Add a deterministic adapter-type validation job before merging." >&2
+          exit 1
+
+  no-adapter-changes:
+    name: No adapter source changed
+    needs: discover
+    if: needs.discover.outputs.has-adapters != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "No adapter package directory changed."
