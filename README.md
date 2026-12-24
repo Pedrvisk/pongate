@@ -1520,6 +1520,40 @@ Ready-made recipes in [`adapters/datacom/examples`](adapters/datacom/examples):
 > uses the dash line, so more or less columns do not break), the commit error messages
 > and the YANG paths if you are going to filter NETCONF.
 
+### Community drivers and native adapters
+
+For equipment that uses an existing transport, share a driver TOML file. Users
+can load it with `--drivers-dir <directory>` without installing an executable.
+
+To ship a driver with a native adapter, put `drivers/acme_cli.toml` in the
+package and declare it in `pongate-adapter.toml`:
+
+```toml
+[provides]
+tags = ["acme"]
+drivers = ["acme_cli"]
+```
+
+The installer checks that declared files exist. Pongate loads the driver files
+from enabled adapters alongside its built-in drivers. Check discovery with
+`pongate drivers`, then select `acme_cli` as the device platform. The CLI picks
+up changes on its next invocation. Restart `pongated` after installing or
+updating an adapter. Pongate reads installed manifests, not remote catalogs.
+
+For a new protocol, ship an OS/architecture-specific executable implementing
+the [native wire format](PLAN.md#813-native-adapters-in-v018). Its tags run in
+the adapter process, not as built-in Pongate transports. See the
+[native MySQL adapter](adapters/mysql-native/) for a working example. Native
+packages are not sandboxed and must be installed with `--trust-native`.
+
+Distribute ready-to-install packages through GitHub Releases: one archive per
+OS and architecture, with `pongate-adapter.toml`, the executable, and any driver
+files. Users download and extract the matching archive, then run
+`pongate adapter install ./extracted-adapter --trust-native`.
+[crates.io](https://crates.io/) is an option for publishing Rust libraries and
+source packages. `cargo install` alone does not install the adapter manifest
+or register the adapter with Pongate.
+
 ### MySQL adapter
 
 **CLI benchmark (v0.18.0):** Windows debug builds, local MySQL 8.4.13,
