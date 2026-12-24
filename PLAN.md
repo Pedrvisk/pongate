@@ -6,7 +6,10 @@ fully customizable scripts.
 
 ## 1. Objective
 
-- Register device (inventory) and each person’s login credentials.
+- Run against a device using explicit connection parameters (host/IP, port, username
+  and password or key), without requiring it to be registered in Pongate.
+- Keep local inventory as an optional convenience. External inventory sources can be
+  added separately; they are not required for direct CLI runs.
 - Write **execution scripts** that mix protocol blocks (`<ssh>`, `<telnet>`,
   `<netconf>`, `<snmp>` ...) and use the output of each block as a **variable** in the
   following blocks.
@@ -33,11 +36,12 @@ pongate/
 │   ├── pongate-runner/        # round execution (CLI, scheduler and API)
 │   ├── pongate-auth/          # API keys (scopes, hash, expiration)
 │   ├── pongate-api/           # REST API (axum) + OpenAPI
-│   ├── transports/
-│   │   ├── pongate-ssh/       # Interactive SSH CLI (russh)
-│   │   ├── pongate-telnet/    # Telnet (own implementation on Tokyo)
-│   │   ├── pongate-netconf/   # NETCONF over SSH subsystem (RFC 6241/6242)
-│   │   └── pongate-snmp/      # SNMP v1/v2c/v3
+│   ├── transports/             # Current built-in transports; migration target is
+│   │                            # separately installable protocol adapters
+│   │   ├── pongate-ssh/       # Current SSH transport (russh)
+│   │   ├── pongate-telnet/    # Current Telnet transport
+│   │   ├── pongate-netconf/   # Current NETCONF over SSH subsystem
+│   │   └── pongate-snmp/      # Current SNMP v1/v2c/v3
 │   ├── pongate-drivers/       # profiles by manufacturer + CliSession (prompt, pagination, enable)
 │   └── pongate-testkit/       # fake device and servers for testing (unpublished)
 └── bins/
@@ -75,7 +79,9 @@ pub trait Transport: Send {
 XML and SNMP varbinds become JSON), `duration` and `status`.
 
 One session per (device, protocol) is opened on demand and reused throughout the entire
-script.
+script. Direct CLI runs must accept host/IP, port and credentials without inventory
+lookup. IPv6 literals are supported, with bracket-aware address formatting wherever an
+address and port are combined (for example `[2001:db8::10]:22`).
 
 ## 3. Script Format
 
@@ -173,7 +179,11 @@ we don't invent a programming language inside the tags.
   to reject wrong key. They never appear in logs, export or the API.
 - References (device group, group credential) are checked in `pongate-inventory`, not by
   foreign key, to be valid equally in all databases.
-- Import/export in YAML (without secrets) to version the inventory in git.
+- Device kinds (built-in and custom) are currently stored with inventory records. The
+  new direct-run path must not require `devices`, `groups` or `credentials` records.
+- External inventory is a future provider interface, not part of the first direct-run
+  slice. Prefer read-only discovery and an explicit credential mapping when providers
+  are introduced; do not silently copy external credentials into the Pongate vault.
 
 ### 4.1 Databases
 
@@ -201,6 +211,11 @@ already exists is tightened to 0600 when possible (v0.13).
 
 ## 5. Manufacturer Drivers (SSH/Telnet)
 
+This section describes the current built-in CLI behavior during the migration. Keep
+manufacturer-specific command parsing in `pongate-drivers`; protocol adapters should
+reuse it rather than embedding vendor prompts into the core. The destination address
+must remain a host/IP plus a separate port, never a host string that is split on `:`.
+
 The hardest part of interactive CLI is knowing when the command has finished. Each
 driver defines:
 
@@ -214,8 +229,16 @@ user to register their own without recompiling (`--drivers-dir`). The dialog log
 the CLI (`CliSession`) is in `pongate-drivers` and works over any stream of bytes, so
 SSH and Telnet use the same code.
 
-## 6. API (pongated) (v0.12)
+- The current `pongate run` command supports direct `--host`, `--port`,
+  `--username`, and credential input as well as `--device`. Direct connection mode
+  must not require inventory registration; passwords and key passphrases must not be
+  exposed in shell history, logs, or run history. Keep inventory mode for schedules,
+  API runs and users who want saved device profiles.
+- A separate history database does not require moving the inventory into it. Keep the
+  existing storage behavior backwards-compatible while direct mode and external inventory
+  providers are introduced deliberately.
 
+## 6. API (pongated) (v0.12)
 `pongated` serves the REST API (axum) and runs the scheduler in the same process, with
 the same lock per device (`DeviceLocks`): API and cron never touch the same device at
 the same time. The execution is in the `pongate-runner` crate, used by the CLI, the
@@ -386,7 +409,7 @@ adapter: it is in the registration (section 4).
 | **Own data** | collections with adapter prefix |
 | **Inventory Source** | synchronize device from an IPAM, CMDB or spreadsheet |
 
-### 8.3 Proposal: standard protocol adapters
+### 8.3 Direction: installable protocol adapters
 
 The adapter owns protocol-specific transaction operations: open/reuse the session,
 commit or discard when the protocol supports it, and execute compensating commands.
@@ -401,16 +424,23 @@ bounded framing and worker loop, manifest validation (`name`, SemVer `version`,
 session and transaction helpers for SSH, Telnet and NETCONF. Keep engine policy
 and protocol implementations out of the SDK.
 
-SSH, Telnet, NETCONF and SNMP remain built-in transports today. Evaluate moving
-them to separately versioned native packages as future work. Support offline
-deployment through packages shipped with the distribution or staged locally,
-with no catalog access required. Preserve existing `.pg` tags, inventory and
-credentials. Define an explicit update and rollback path using local packages.
+SSH, Telnet, NETCONF and SNMP are built-in transports today, but the intended direction
+is to make them separately installable native adapters. Users who need these protocols
+install the corresponding adapter instead of receiving all transports by default.
+`pongate run` must keep a direct-connection path accepting host/IP, port, username and
+password or key without requiring a device record. Adapters receive the target and
+selected credential through the existing host IPC contract. IPv6 must work end to end,
+including SSH connection setup and host-key lookup, not only CLI parsing. Preserve the
+`.pg` tags and define an update and rollback path for packages. The official catalog
+contains only published, reviewed native releases; local package installation remains
+necessary when a release is not yet listed in the catalog.
 
-Start with SNMP to validate the transport contract and offline deployment.
-SSH, Telnet and NETCONF require session affinity across blocks, plus lifecycle
-support for transactions and rollback. The current worker protocol does not
-guarantee that affinity.
+Implement protocol adapters in stages. Start by validating adapter-backed execution
+and direct target/credential passing, then move SNMP. SSH, Telnet and NETCONF require
+session affinity across blocks, plus lifecycle support for transactions and rollback.
+The current worker protocol does not guarantee that affinity, so extend the contract
+before migrating those transports. Keep the built-in implementations available until
+each adapter path is equivalent and verified.
 
 ## 9. Suggested Stack
 
