@@ -4,6 +4,12 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
+### Added
+
+- Pin native workers to adapter session IDs so SSH, Telnet and NETCONF adapter sessions remain process-affine across blocks. Serialize calls within a session, bound live sessions by the worker limit, and tear down pinned workers on close, timeout, cancellation or IPC failure.
+
 - Expand the native adapter SDK with shared worker framing, request setting helpers, reply constructors, and safe malformed-JSON handling.
 - Migrate Datacom and MySQL native workers to the shared SDK IPC implementation and document the author API.
 

@@ -14,7 +14,7 @@ use pongate_adapter_sdk::v1::{
 use pongate_core::{BlockRequest, Credential, Error, Output, Result, Target, Transport, Vars};
 use tokio::io::{AsyncRead, AsyncWriteExt};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
 use crate::{AdapterError, Installed, Limits};
 
@@ -29,7 +29,7 @@ pub(crate) struct Loaded {
     pub(crate) db: Vec<String>,
     secrets: Mutex<BTreeMap<String, SecretValue>>,
     granted_secrets: Vec<String>,
-    native: Native,
+    native: Arc<Native>,
 }
 
 impl Loaded {
@@ -52,11 +52,14 @@ impl Loaded {
             db: permissions.db,
             secrets: Mutex::new(BTreeMap::new()),
             granted_secrets: permissions.secrets,
-            native: Native {
+            native: Arc::new(Native {
                 executable: installed.validate_native()?,
-                idle: Mutex::new(Vec::new()),
-                capacity: Semaphore::new(workers),
-            },
+                #[cfg(test)]
+                test_command: None,
+                sessions: Mutex::new(BTreeMap::new()),
+                create_lock: AsyncMutex::new(()),
+                capacity: Arc::new(Semaphore::new(workers)),
+            }),
         })
     }
 
@@ -94,34 +97,121 @@ impl Loaded {
 
 struct Native {
     executable: PathBuf,
-    idle: Mutex<Vec<Worker>>,
-    capacity: Semaphore,
+    #[cfg(test)]
+    test_command: Option<(String, Vec<String>)>,
+    sessions: Mutex<BTreeMap<u64, Arc<WorkerSession>>>,
+    create_lock: AsyncMutex<()>,
+    capacity: Arc<Semaphore>,
+}
+
+struct WorkerSession {
+    worker: AsyncMutex<Worker>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for WorkerSession {
+    fn drop(&mut self) {
+        let mut worker = self.worker.try_lock().ok();
+        if let Some(worker) = worker.as_mut() {
+            worker._child.start_kill().ok();
+        }
+    }
+}
+
+struct SessionCallGuard {
+    native: std::sync::Weak<Native>,
+    session_id: u64,
+    keep: bool,
+}
+
+impl Drop for SessionCallGuard {
+    fn drop(&mut self) {
+        if !self.keep
+            && let Some(native) = self.native.upgrade()
+        {
+            native.close_session(self.session_id);
+        }
+    }
 }
 
 impl Native {
-    async fn call(&self, request: &Request<'_>) -> std::io::Result<Reply> {
-        let _permit = self
-            .capacity
-            .acquire()
-            .await
-            .map_err(std::io::Error::other)?;
+    async fn call(self: &Arc<Self>, request: &Request<'_>) -> std::io::Result<Reply> {
         let frame = encode_frame(request)?;
-        let idle = self
-            .idle
-            .lock()
-            .map_err(|_| std::io::Error::other("worker pool unavailable"))?
-            .pop();
-        // The worker is dropped on cancellation, so a partial reply is never reused.
-        let mut worker = match idle {
-            Some(worker) => worker,
-            None => Worker::spawn(&self.executable)?,
+        let session_id = request.session;
+        let session = {
+            let existing = self
+                .sessions
+                .lock()
+                .map_err(|_| std::io::Error::other("worker sessions unavailable"))?
+                .get(&session_id)
+                .cloned();
+            if let Some(existing) = existing {
+                existing
+            } else {
+                let _create = self.create_lock.lock().await;
+                let existing = self
+                    .sessions
+                    .lock()
+                    .map_err(|_| std::io::Error::other("worker sessions unavailable"))?
+                    .get(&session_id)
+                    .cloned();
+                if let Some(existing) = existing {
+                    existing
+                } else {
+                    let permit = self.capacity.clone().try_acquire_owned().map_err(|_| {
+                        std::io::Error::other("native adapter session capacity reached")
+                    })?;
+                    let session = Arc::new(WorkerSession {
+                        worker: AsyncMutex::new(Worker::spawn(
+                            &self.executable,
+                            #[cfg(test)]
+                            self.test_command.as_ref(),
+                        )?),
+                        _permit: permit,
+                    });
+                    self.sessions
+                        .lock()
+                        .map_err(|_| std::io::Error::other("worker sessions unavailable"))?
+                        .insert(session_id, Arc::clone(&session));
+                    session
+                }
+            }
         };
+        let mut guard = SessionCallGuard {
+            native: Arc::downgrade(self),
+            session_id,
+            keep: false,
+        };
+        let mut worker = session.worker.lock().await;
         let reply = worker.exchange(&frame).await?;
-        self.idle
-            .lock()
-            .map_err(|_| std::io::Error::other("worker pool unavailable"))?
-            .push(worker);
+        guard.keep = true;
         Ok(reply)
+    }
+
+    fn close_session(&self, session_id: u64) {
+        let removed = self
+            .sessions
+            .lock()
+            .ok()
+            .and_then(|mut sessions| sessions.remove(&session_id));
+        if let Some(session) = removed {
+            match session.worker.try_lock() {
+                Ok(mut worker) => {
+                    worker._child.start_kill().ok();
+                }
+                Err(_) => {
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        let session = Arc::clone(&session);
+                        handle.spawn(async move {
+                            let mut worker = session.worker.lock().await;
+                            worker._child.start_kill().ok();
+                        });
+                        return;
+                    }
+                }
+            }
+            drop(session);
+        }
     }
 }
 
@@ -132,7 +222,19 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(executable: &std::path::Path) -> std::io::Result<Self> {
+    fn spawn(
+        executable: &std::path::Path,
+        #[cfg(test)] test_command: Option<&(String, Vec<String>)>,
+    ) -> std::io::Result<Self> {
+        #[cfg(test)]
+        let mut command = if let Some((program, args)) = test_command {
+            let mut command = Command::new(program);
+            command.args(args).arg(executable);
+            command
+        } else {
+            Command::new(executable)
+        };
+        #[cfg(not(test))]
         let mut command = Command::new(executable);
         command
             .env_clear()
@@ -247,7 +349,7 @@ impl Transport for NativeTransport {
             credential,
         };
         let started = Instant::now();
-        let reply = tokio::time::timeout(timeout, self.adapter.native.call(&request))
+        let reply = tokio::time::timeout(timeout, self.adapter.native.clone().call(&request))
             .await
             .map_err(|_| Error::Timeout(timeout))?
             .map_err(|_| Error::Other(format!("native adapter {} worker failed", self.name())))?;
@@ -263,6 +365,7 @@ impl Transport for NativeTransport {
     }
 
     async fn close(&mut self) -> Result<()> {
+        self.adapter.native.close_session(self.session);
         self.target = None;
         Ok(())
     }
@@ -299,5 +402,94 @@ mod tests {
         assert!(read_reply(ambiguous.as_slice()).await.is_err());
         assert!(read_reply(u32::MAX.to_be_bytes().as_slice()).await.is_err());
         assert!(read_reply(&ok[..ok.len() - 1]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn calls_with_same_session_reuse_the_same_worker() {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("adapter.py");
+        std::fs::write(
+            &executable,
+            "import json,struct,sys,os\ni=sys.stdin.buffer;o=sys.stdout.buffer\nwhile True:\n h=i.read(4)\n if not h: break\n n=struct.unpack('>I',h)[0]; i.read(n); b=json.dumps({'version':1,'output':{'raw':str(os.getpid())}}).encode(); o.write(struct.pack('>I',len(b))+b); o.flush()\n",
+        )
+        .unwrap();
+        let mut command = Command::new("python");
+        command.arg("-u").arg(&executable);
+        let native = Arc::new(Native {
+            executable: executable.clone(),
+            test_command: Some(("python".to_owned(), vec!["-u".to_owned()])),
+            sessions: Mutex::new(BTreeMap::new()),
+            create_lock: AsyncMutex::new(()),
+            capacity: Arc::new(Semaphore::new(2)),
+        });
+        let make_request = |session| Request {
+            version: VERSION,
+            session,
+            tag: Cow::Borrowed("demo"),
+            target: WireTarget {
+                host: Cow::Borrowed("localhost"),
+                port: 22,
+                platform: Cow::Borrowed("generic"),
+            },
+            body: Cow::Borrowed("show"),
+            attrs: Cow::Owned(BTreeMap::new()),
+            vars: Cow::Owned(serde_json::Map::new()),
+            config: Cow::Owned(BTreeMap::new()),
+            db: Cow::Owned(Vec::new()),
+            credential: None,
+        };
+        let first = native.call(&make_request(42)).await.unwrap();
+        let second = native.call(&make_request(42)).await.unwrap();
+        let other = native.call(&make_request(43)).await.unwrap();
+        let first_pid = first.output.unwrap().raw;
+        let second_pid = second.output.unwrap().raw;
+        let other_pid = other.output.unwrap().raw;
+        assert_eq!(first_pid, second_pid);
+        assert_ne!(first_pid, other_pid);
+        native.close_session(42);
+        native.close_session(43);
+    }
+
+    #[tokio::test]
+    async fn live_sessions_are_bounded_by_worker_capacity() {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir.path().join("adapter.py");
+        std::fs::write(
+            &executable,
+            "import json,struct,sys\ni=sys.stdin.buffer;o=sys.stdout.buffer\nwhile True:\n h=i.read(4)\n if not h: break\n n=struct.unpack('>I',h)[0]; i.read(n); b=b'{\"version\":1,\"output\":{\"raw\":\"ok\"}}'; o.write(struct.pack('>I',len(b))+b); o.flush()\n",
+        )
+        .unwrap();
+        let native = Arc::new(Native {
+            executable: executable.clone(),
+            test_command: Some(("python".to_owned(), vec!["-u".to_owned()])),
+            sessions: Mutex::new(BTreeMap::new()),
+            create_lock: AsyncMutex::new(()),
+            capacity: Arc::new(Semaphore::new(1)),
+        });
+        let request = Request {
+            version: VERSION,
+            session: 1,
+            tag: Cow::Borrowed("demo"),
+            target: WireTarget {
+                host: Cow::Borrowed("localhost"),
+                port: 22,
+                platform: Cow::Borrowed("generic"),
+            },
+            body: Cow::Borrowed("show"),
+            attrs: Cow::Owned(BTreeMap::new()),
+            vars: Cow::Owned(serde_json::Map::new()),
+            config: Cow::Owned(BTreeMap::new()),
+            db: Cow::Owned(Vec::new()),
+            credential: None,
+        };
+        native.call(&request).await.unwrap();
+        let other = Request {
+            session: 2,
+            ..request
+        };
+        assert!(native.call(&other).await.is_err());
+        native.close_session(1);
+        assert!(native.call(&other).await.is_ok());
+        native.close_session(2);
     }
 }
