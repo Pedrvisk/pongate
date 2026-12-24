@@ -504,6 +504,8 @@ mod tests {
         assert!(read_reply(&ok[..ok.len() - 1]).await.is_err());
     }
 
+    const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+
     #[tokio::test]
     async fn calls_with_same_session_reuse_the_same_worker() {
         let dir = tempfile::tempdir().unwrap();
@@ -513,11 +515,9 @@ mod tests {
             "import json,struct,sys,os\ni=sys.stdin.buffer;o=sys.stdout.buffer\nwhile True:\n h=i.read(4)\n if not h: break\n n=struct.unpack('>I',h)[0]; i.read(n); b=json.dumps({'version':1,'output':{'raw':str(os.getpid())}}).encode(); o.write(struct.pack('>I',len(b))+b); o.flush()\n",
         )
         .unwrap();
-        let mut command = Command::new("python");
-        command.arg("-u").arg(&executable);
         let native = Arc::new(Native {
             executable: executable.clone(),
-            test_command: Some(("python".to_owned(), vec!["-u".to_owned()])),
+            test_command: Some((PYTHON.to_owned(), vec!["-u".to_owned()])),
             sessions: Mutex::new(BTreeMap::new()),
             create_lock: AsyncMutex::new(()),
             capacity: Arc::new(Semaphore::new(2)),
@@ -562,7 +562,7 @@ mod tests {
         .unwrap();
         let native = Arc::new(Native {
             executable: executable.clone(),
-            test_command: Some(("python".to_owned(), vec!["-u".to_owned()])),
+            test_command: Some((PYTHON.to_owned(), vec!["-u".to_owned()])),
             sessions: Mutex::new(BTreeMap::new()),
             create_lock: AsyncMutex::new(()),
             capacity: Arc::new(Semaphore::new(1)),
