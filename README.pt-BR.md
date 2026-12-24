@@ -50,6 +50,8 @@ git clone https://github.com/Pedrvisk/pongate-adapters.git
 pongate run .\pongate-adapters\adapters\ssh\examples\show-version.pg --device sw01
 ```
 
+Mantenha `PONGATE_DB` definido para o inventário. Só o `--db` após `adapter allow` ou `adapter deny` seleciona um destino de banco do adapter. Exemplo: `pongate adapter allow mysql --db db.example.com:3306`.
+
 Os pacotes, a validação e as releases ficam em [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters), incluindo [Telnet](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/telnet) e [NETCONF](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/netconf).
 
 Instale apenas executáveis confiáveis. Adapters nativos podem receber a senha ou a comunidade SNMP selecionada para o dispositivo. Com Pongate 1.6 e `provides.device_credentials`, o SSH também pode receber chave e frase secreta do cofre, e SSH ou Telnet podem receber a senha de enable. Credenciais no script ficam em texto puro. Não versione valores reais.

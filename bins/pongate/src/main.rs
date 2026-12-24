@@ -74,8 +74,13 @@ enum Command {
     /// Restore a device configuration from a run backup (show the diff first)
     Rollback(Box<rollback::RollbackArgs>),
     /// Manage adapters that add script tags or device drivers
-    #[command(subcommand)]
-    Adapter(adapter::AdapterCommand),
+    Adapter {
+        // Stop Clap from propagating the inventory --db into permission subcommands.
+        #[arg(long, hide = true)]
+        db: Option<String>,
+        #[command(subcommand)]
+        command: adapter::AdapterCommand,
+    },
     /// List database backends built into this binary
     Databases,
     /// List available drivers
@@ -112,7 +117,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Apikey(c) => block_on(apikey::apikey(c, &cli.store)),
         Command::History(c) => block_on(history::history(c, &cli.store)),
         Command::Rollback(args) => block_on(rollback::rollback(*args, &cli.store)),
-        Command::Adapter(c) => adapter::adapter(c, &cli.store),
+        Command::Adapter { command, .. } => adapter::adapter(command, &cli.store),
         Command::Databases => {
             for name in pongate_store::backends() {
                 println!("{name}");

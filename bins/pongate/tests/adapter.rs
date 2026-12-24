@@ -21,6 +21,7 @@ fn pongate(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pongate"))
         .args(args)
         .env("PONGATE_ADAPTERS_DIR", dir.join("adapters"))
+        .env("PONGATE_DB", dir.join("inventory.db"))
         .output()
         .unwrap()
 }
@@ -76,6 +77,37 @@ fn configure_disable_and_remove_trusted_adapter() {
         serde_json::from_str(&ok(d, &["adapter", "show", "sample", "--json"])).unwrap()
     };
     assert_eq!(show(d)["enabled"], true);
+    ok(
+        d,
+        &["adapter", "allow", "sample", "--net", "api.example.com:443"],
+    );
+    assert_eq!(show(d)["permissions"]["db"], serde_json::json!([]));
+    ok(
+        d,
+        &[
+            "--db",
+            "inventory.db",
+            "adapter",
+            "deny",
+            "sample",
+            "--net",
+            "api.example.com:443",
+        ],
+    );
+    assert_eq!(show(d)["permissions"]["net"], serde_json::json!([]));
+    ok(
+        d,
+        &["adapter", "allow", "sample", "--db", "db.example.com:3306"],
+    );
+    assert_eq!(
+        show(d)["permissions"]["db"],
+        serde_json::json!(["db.example.com:3306"])
+    );
+    ok(
+        d,
+        &["adapter", "deny", "sample", "--db", "db.example.com:3306"],
+    );
+    assert_eq!(show(d)["permissions"]["db"], serde_json::json!([]));
     assert_eq!(show(d)["tags"], serde_json::json!(["sample"]));
     ok(d, &["adapter", "config", "sample", "prefix=$"]);
     assert_eq!(show(d)["config"]["prefix"], "$");

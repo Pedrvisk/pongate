@@ -76,7 +76,7 @@ pub enum AdapterCommand {
 pub struct PermArgs {
     /// Database `host:port` (repeatable, accepts `*.domain:port` and `host:*`)
     #[arg(long = "db", value_name = "HOST:PORT")]
-    db: Vec<String>,
+    db_destinations: Vec<String>,
     /// HTTP(S) destination `host:port` (repeatable)
     #[arg(long = "net", value_name = "HOST:PORT")]
     net: Vec<String>,
@@ -90,7 +90,7 @@ impl PermArgs {
         let perms = Permissions {
             net: self.net,
             secrets: self.secret,
-            db: self.db,
+            db: self.db_destinations,
         };
         if perms.is_empty() {
             bail!("Specify --db, --net, or --secret");
