@@ -7,6 +7,16 @@ use std::process::{Command, Output};
 
 use pongate_runner::pongate_adapter_host::Registry;
 
+fn stage_worker(source: &Path) {
+    let worker = source.join("sample.exe");
+    std::fs::write(&worker, b"metadata fixture").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
 fn pongate(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pongate"))
         .args(args)
@@ -37,7 +47,7 @@ fn native_install_requires_a_terminal_and_leaves_registry_empty() {
     )
     .unwrap();
     // The terminal check must reject the package before trying to execute it.
-    std::fs::write(source.join("sample.exe"), b"not an executable").unwrap();
+    stage_worker(&source);
     let out = pongate(d, &["adapter", "install", source.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success());
@@ -57,7 +67,7 @@ fn configure_disable_and_remove_trusted_adapter() {
     )
     .unwrap();
     // Management commands do not launch the fixture.
-    std::fs::write(source.join("sample.exe"), b"metadata fixture").unwrap();
+    stage_worker(&source);
     Registry::new(d.join("adapters"))
         .install_with_trust(&source, env!("CARGO_PKG_VERSION"), true)
         .unwrap();
