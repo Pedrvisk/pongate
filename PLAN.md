@@ -234,6 +234,9 @@ SSH and Telnet use the same code.
   must not require inventory registration; passwords and key passphrases must not be
   exposed in shell history, logs, or run history. Keep inventory mode for schedules,
   API runs and users who want saved device profiles.
+- SSH host-key verification can be explicitly disabled with `--host-key accept-any`.
+  This is an unsafe lab-only mode and must remain an explicit opt-in; normal runs keep
+  `accept-new` as the default and reject changed keys.
 - A separate history database does not require moving the inventory into it. Keep the
   existing storage behavior backwards-compatible while direct mode and external inventory
   providers are introduced deliberately.
@@ -438,9 +441,15 @@ necessary when a release is not yet listed in the catalog.
 Implement protocol adapters in stages. Start by validating adapter-backed execution
 and direct target/credential passing, then move SNMP. SSH, Telnet and NETCONF require
 session affinity across blocks, plus lifecycle support for transactions and rollback.
-The current worker protocol does not guarantee that affinity, so extend the contract
-before migrating those transports. Keep the built-in implementations available until
-each adapter path is equivalent and verified.
+Although v1 requests carry a `session` number, the host currently checks out any idle
+worker for every call, so that number does not guarantee process affinity. Extend the
+host router to pin a worker to a session until an explicit close/end-session operation;
+serialize calls per session, bound the number of live sessions, and release the worker
+on close, adapter failure, timeout or cancellation. Define versioned open/execute/close
+operations and preserve compatibility for stateless v1 adapters. Test interleaved
+sessions, worker failure, cancellation, capacity limits and cleanup before migrating
+SSH, Telnet or NETCONF. Keep the built-in implementations available until each adapter
+path is equivalent and verified.
 
 ## 9. Suggested Stack
 
