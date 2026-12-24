@@ -316,7 +316,7 @@ fn inline_only(script: &pongate_script::Script, installed: impl Fn(&str) -> bool
                 .is_some_and(|u| !u.trim().is_empty())
                 && present("password");
             match tag {
-                "ssh" => login,
+                "ssh" | "telnet" | "netconf" => login,
                 "snmp" => present("community"),
                 "mysql" => {
                     login
@@ -707,6 +707,8 @@ mod tests {
         let source = r#"<mysql user="u" password="p">select 1</mysql>
 <mysql url="mysql://u@db/test">select 2</mysql>
 <ssh user="u" password="p">show version</ssh>
+<telnet username="u" password="p">show version</telnet>
+<netconf user="u" password="p" op="get-config" />
 <snmp community="public">get sysName</snmp>"#;
         let script = pongate_script::parse(source).unwrap();
         assert!(inline_only(&script, |_| true));

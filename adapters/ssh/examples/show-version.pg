@@ -1,3 +1,0 @@
-<ssh timeout="30s">
-  show version
-</ssh>

@@ -397,8 +397,8 @@ adapter: it is in the registration (section 4).
   network access are limited only by the OS permissions of the host account.
   Manifest permissions control what pongate passes to the worker, not the
   worker's operating system access. The worker implements its own data access.
-- `adapters/mysql` provides `<mysql>` and enforces the database allowlist
-  supplied with each request. `adapters/datacom` provides the `datacom_dmos`
+- The external MySQL package provides `<mysql>` and enforces the database allowlist
+  supplied with each request. The Datacom package provides the `datacom_dmos`
   driver and `<datacom>` parser. The Datacom worker processes output from the
   script and does not connect to the device.
 
@@ -422,15 +422,13 @@ rollback failures. Preserve existing `.pg` tags, inventory and credentials.
 
 #### Follow-up: `pongate-adapter-sdk`
 
-Create a small Rust package for adapter authors. Share the versioned IPC types,
-bounded framing and worker loop, manifest validation (`name`, SemVer `version`,
-`description`), and test fixtures. Demonstrate it with SNMP before extracting
-session and transaction helpers for SSH, Telnet and NETCONF. Keep engine policy
-and protocol implementations out of the SDK.
+The SDK and host stay in Pongate. [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters)
+owns the native packages, shared session helpers, examples, package validation,
+CLI integrations, target-specific releases and reviewed catalog. Its builds use a
+sibling Pongate checkout. Pongate builds without an adapter checkout.
 
-SSH, Telnet, NETCONF and SNMP are built-in transports today, but the intended direction
-is to make them separately installable native adapters. Users who need these protocols
-install the corresponding adapter instead of receiving all transports by default.
+SSH, Telnet, NETCONF and SNMP can be installed independently. Installed adapters
+override matching tags. Disable them to use built-in capabilities such as key authentication.
 `pongate run` must keep a direct-connection path accepting host/IP, port, username and
 password or key without requiring a device record. Adapters receive the target and
 selected credential through the existing host IPC contract. IPv6 must work end to end,

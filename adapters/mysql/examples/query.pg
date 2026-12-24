@@ -1,3 +1,0 @@
-<mysql p1="{{ device.name }}" limit="10" as="query">
-  SELECT ? AS device_name
-</mysql>

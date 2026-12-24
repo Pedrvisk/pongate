@@ -414,7 +414,13 @@ mod tests {
             "[adapter]\nname = 'sample'\nversion = '1.0.0'\nnative = 'sample.exe'\n[provides]\ntags = ['sample']",
         ).unwrap();
         // Verification must not try to execute this file.
-        std::fs::write(source.path().join("sample.exe"), b"not an executable").unwrap();
+        let worker = source.path().join("sample.exe");
+        std::fs::write(&worker, b"not an executable").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
 
         let args = [
             "pongate",

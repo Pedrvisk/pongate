@@ -1,5 +1,0 @@
-<!-- Replace CHANGE-ME. Follow network setup in examples/README.md. -->
-<snmp op="get" community="CHANGE-ME" version="2c" as="uptime">
-  1.3.6.1.2.1.1.3.0
-</snmp>
-<log>Uptime: {{ uptime.structured.first.value }}</log>

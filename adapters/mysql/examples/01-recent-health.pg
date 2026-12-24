@@ -1,7 +1,0 @@
-<mysql url="mysql://db.example.com:3306/inventory" user="collector" password="CHANGE-ME" p1="{{ device.name }}" limit="10" as="recent">
-  SELECT id, status, checked_at
-  FROM device_health
-  WHERE device_name = ?
-  ORDER BY checked_at DESC
-</mysql>
-<log>{{ recent.structured.count }} health record(s)</log>

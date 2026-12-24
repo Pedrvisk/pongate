@@ -4,6 +4,20 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+### Added
+
+- Run installed Telnet and NETCONF adapters with a vault login or inline username and password.
+
+### Changed
+
+- Native adapter sources, examples, validation and releases now live in [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters). Built-in transports remain available.
+
+### Fixed
+
+- Give the Unix installation fixture executable permissions so the test reaches the interactive trust check.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

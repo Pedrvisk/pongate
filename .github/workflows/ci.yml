@@ -98,13 +98,6 @@ jobs:
       - name: Test storage, inventory, and history across all four databases
         run: cargo test -p pongate-store -p pongate-inventory -p pongate-history --all-features
 
-      - name: Test the native MySQL adapter against a real database
-        run: |
-          cargo build --locked --manifest-path adapters/mysql/Cargo.toml --target-dir "$RUNNER_TEMP/pongate-native"
-          export PONGATE_NATIVE_MYSQL_BIN="$RUNNER_TEMP/pongate-native/debug/pongate-mysql"
-          cargo test --locked -p pongate-adapter-host --test mysql
-          cargo test --locked -p pongate --test mysql
-
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
@@ -216,35 +209,6 @@ jobs:
 
       - name: Check all features and targets
         run: cargo check --workspace --all-targets --all-features --locked
-
-  adapters:
-    name: Native adapter (${{ matrix.adapter }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        adapter: [datacom, mysql, snmp, ssh]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Check, test, and build native worker
-        working-directory: adapters/${{ matrix.adapter }}
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked
-
-      - name: Test Datacom CLI recipes against fake DmOS
-        if: matrix.adapter == 'datacom'
-        env:
-          PONGATE_NATIVE_DATACOM_BIN: ${{ github.workspace }}/adapters/datacom/target/debug/pongate-datacom
-        run: cargo test --locked -p pongate --test datacom
 
   audit:
     name: Security audit

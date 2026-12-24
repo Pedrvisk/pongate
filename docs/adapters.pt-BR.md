@@ -6,26 +6,26 @@ Adapters adicionam tags `.pg` e podem trazer drivers de CLI. O tipo do equipamen
 
 ## Instalar e gerenciar
 
-O código inclui um adapter SNMP instalável em `adapters/snmp`. O manifest usa
+O repositório pongate-adapters inclui um adapter SNMP instalável em `adapters/snmp`. O manifest usa
 `127.0.0.1:161` como destino de exemplo. Antes de instalar para um equipamento, compile
 o executável para a plataforma de destino e ajuste `permissions.net` no manifest ao
 host e à porta UDP desejados. O worker recebe a comunidade SNMP selecionada e o destino
 pela requisição do adapter, e confere o destino contra a permissão declarada.
-Veja o [guia com login e cinco exemplos SNMP](../adapters/snmp/examples/README.md).
+Veja o [guia com login e cinco exemplos SNMP](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/snmp/examples/README.md).
 
-Instale por nome a partir do [catálogo oficial](https://github.com/Pedrvisk/pongate-adapters), quando houver um pacote compatível. O índice aponta para os arquivos da release de cada plataforma. O Pongate verifica o tamanho e o SHA-256 dos arquivos antes de pedir confirmação. Se não houver pacote, ou se o download ou a verificação falhar, o Pongate interrompe a instalação. Para instalar offline, obtenha com antecedência o pacote para seu sistema e arquitetura, extraia e indique a pasta ou o `pongate-adapter.toml` do pacote. **Toda instalação ou atualização exige confirmação em um terminal interativo**, inclusive offline. Não há modo de instalação sem confirmação.
+Instale por nome a partir do [catálogo oficial](https://github.com/Pedrvisk/pongate-adapters), quando houver um pacote compatível. O índice aponta para os arquivos da release de cada plataforma. O Pongate verifica o tamanho e o SHA-256 dos arquivos antes de pedir confirmação. Se não houver pacote, ou se o download ou a verificação falhar, o Pongate interrompe a instalação. Para instalar offline, salve o manifesto como `pongate-adapter.toml` e o executável com o nome de `adapter.native` (com permissão de execução no Unix) na mesma pasta e indique a pasta ou o `pongate-adapter.toml` do pacote. **Toda instalação ou atualização exige confirmação em um terminal interativo**, inclusive offline. Não há modo de instalação sem confirmação.
 
 Escolha um comando de instalação:
 
 ```bash
 pongate adapter install mysql
-# Alternativa offline, depois de extrair o pacote:
+# Alternativa offline, depois de preparar o pacote:
 pongate adapter install ./mysql-package
 ```
 
 ```powershell
 pongate adapter install mysql
-# Alternativa offline, depois de extrair o pacote:
+# Alternativa offline, depois de preparar o pacote:
 pongate adapter install .\mysql-package
 ```
 
@@ -55,20 +55,20 @@ Por padrão, os adapters ficam na subpasta `adapters` da pasta de dados do usuá
 
 O adapter Datacom fornece o driver de CLI `datacom_dmos` e o analisador `<datacom>` para equipamentos DmOS como DM4610, DM4615 e DM4170. Os comandos continuam sendo executados por SSH, Telnet ou NETCONF. `<datacom>` só interpreta o texto da saída.
 
-Extraia o pacote nativo do Datacom para sua plataforma. No checkout do Pongate, execute:
+Prepare `datacom-package` com o manifesto, o executável e `drivers/datacom_dmos.toml`. Execute na pasta que contém o clone de `pongate-adapters`:
 
 ```bash
 pongate adapter install ./datacom-package
 pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos \
   --kind olt --credential noc
-pongate run adapters/datacom/examples/onus.pg --device olt-centro --var porta=1/1/1
+pongate run pongate-adapters/adapters/datacom/examples/onus.pg --device olt-centro --var porta=1/1/1
 ```
 
 ```powershell
 pongate adapter install .\datacom-package
 pongate device add olt-centro --host 10.0.0.20 --platform datacom_dmos `
   --kind olt --credential noc
-pongate run adapters\datacom\examples\onus.pg --device olt-centro --var porta=1/1/1
+pongate run pongate-adapters\adapters\datacom\examples\onus.pg --device olt-centro --var porta=1/1/1
 ```
 
 Crie primeiro a credencial `noc` no cofre. O driver usa `config`, `commit` e `end`. Se um comando ou o commit for recusado, ele envia `abort`. Em `<transaction>`, use `<rollback>` para desfazer os passos anteriores que deram certo. `paginate false` desativa a paginação. `--backup` captura `show running-config`.
@@ -90,12 +90,12 @@ Use `from="variavel"` para ler a saída de um bloco anterior ou insira o texto n
 <log>{{ pon.structured.down }} ONU(s) fora em {{ porta }}</log>
 ```
 
-Os [exemplos do Datacom](../adapters/datacom/examples) incluem `onus.pg` (resumo da porta), `onu.pg` (detalhes e RSSI da ONU), `saude.pg` (firmware, placas e alarmes), `descricao.pg` (alteração de descrição com rollback e backup) e `netconf.pg` (consulta da configuração). Os comandos seguem o DmOS 12.6 do DM4610. Os testes usam um equipamento simulado. Valide os formatos de saída, os erros de commit e os caminhos YANG na sua versão antes de usar em produção.
+Os [exemplos do Datacom](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/datacom/examples) incluem `onus.pg` (resumo da porta), `onu.pg` (detalhes e RSSI da ONU), `saude.pg` (firmware, placas e alarmes), `descricao.pg` (alteração de descrição com rollback e backup) e `netconf.pg` (consulta da configuração). Os comandos seguem o DmOS 12.6 do DM4610. Os testes usam um equipamento simulado. Valide os formatos de saída, os erros de commit e os caminhos YANG na sua versão antes de usar em produção.
 
 ## MySQL e MariaDB
 
-Os [exemplos de MySQL](../adapters/mysql/examples/README.md) mostram consultas, gravações e resultados estruturados.
-`<mysql>` executa o SQL escrito no corpo da tag. O processo conecta diretamente por TCP, verifica a lista de destinos permitidos e usa a URL do bloco ou da configuração do adapter, não o endereço do equipamento no inventário. O [guia do adapter MySQL](../adapters/mysql/README.md) explica como compilar ou instalar o pacote de release. Use uma conta de banco com privilégios mínimos, armazene a senha no cofre e libere apenas o destino e a credencial necessários.
+Os [exemplos de MySQL](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/mysql/examples/README.md) mostram consultas, gravações e resultados estruturados.
+`<mysql>` executa o SQL escrito no corpo da tag. O processo conecta diretamente por TCP, verifica a lista de destinos permitidos e usa a URL do bloco ou da configuração do adapter, não o endereço do equipamento no inventário. O [guia do adapter MySQL](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/mysql/README.md) explica como compilar ou instalar o pacote de release. Use uma conta de banco com privilégios mínimos, armazene a senha no cofre e libere apenas o destino e a credencial necessários.
 
 Depois de instalar `mysql`, execute no Bash ou no PowerShell:
 
@@ -132,7 +132,7 @@ Salve como `coleta.pg` e execute `pongate run coleta.pg --device olt-centro`, co
 | `limit` | Limite de linhas na consulta (padrão: 1.000, máximo: 100.000). |
 | `timeout` | Prazo, por exemplo `500ms`, `10s` ou `2m` (padrão: 30 s). |
 
-Consultas retornam `columns`, `rows`, `count`, `first` e `truncated` em `structured`. Escritas retornam `affected` e `last_insert_id`. Não dependa do estado da conexão entre blocos. Reduza o resultado se ultrapassar o limite da mensagem entre processos. Veja [`coleta.pg`](../adapters/mysql/examples/coleta.pg) para um exemplo completo.
+Consultas retornam `columns`, `rows`, `count`, `first` e `truncated` em `structured`. Escritas retornam `affected` e `last_insert_id`. Não dependa do estado da conexão entre blocos. Reduza o resultado se ultrapassar o limite da mensagem entre processos. Veja [`coleta.pg`](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/mysql/examples/coleta.pg) para um exemplo completo.
 
 ### Benchmark histórico de MySQL (v0.18.0)
 
@@ -147,12 +147,12 @@ O teste não mede builds de release, latência do daemon em regime estável nem 
 
 ## Criar e distribuir um adapter
 
-Para criar um adapter Rust da comunidade, consulte o [tutorial e checklist de PR](../adapters/README.md). O PR deve incluir código, manifesto, testes, README com exemplos práticos, permissões justificadas, dependências/licenças, instruções reproduzíveis e o usuário GitHub do mantenedor responsável por compatibilidade, correções e atualizações. O workflow geral de validação roda para qualquer diretório de adapter alterado, não apenas MySQL. CI aprovado não substitui revisão nem garante manutenção futura.
+Para criar um adapter Rust da comunidade, consulte o [tutorial e checklist de PR](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/README.md). O PR deve incluir código, manifesto, testes, README com exemplos práticos, permissões justificadas, dependências/licenças, instruções reproduzíveis e o usuário GitHub do mantenedor responsável por compatibilidade, correções e atualizações. O workflow geral de validação roda para qualquer diretório de adapter alterado, não apenas MySQL. CI aprovado não substitui revisão nem garante manutenção futura.
 
 Para workers em Rust, comece pelo [exemplo de eco do SDK](../crates/pongate-adapter-sdk/examples/echo.rs). O SDK fornece tipos IPC v1 e enquadramento com limite de 16 MiB por mensagem.
 
-Empacote o `pongate-adapter.toml` junto do executável para o sistema e a arquitetura de destino. Em `[adapter]`, defina `name`, `version` (SemVer) e `description`. Em `native`, indique o nome do executável, não um caminho. Use `.exe` no Windows e permissão de execução no Unix. Declare as tags de script em `[provides]`. Veja a [implementação de MySQL](../adapters/mysql/) e o [protocolo do processo nativo](../PLAN.md#native-worker-protocol).
+Empacote o `pongate-adapter.toml` junto do executável para o sistema e a arquitetura de destino. Em `[adapter]`, defina `name`, `version` (SemVer) e `description`. Em `native`, indique o nome do executável, não um caminho. Use `.exe` no Windows e permissão de execução no Unix. Declare as tags de script em `[provides]`. Veja a [implementação de MySQL](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/mysql/) e o [protocolo do processo nativo](../PLAN.md#native-worker-protocol).
 
 Para os transportes SSH ou Telnet existentes, um driver TOML pode bastar. Carregue drivers independentes com `--drivers-dir <diretório>`, sem instalar um executável. Para distribuir um driver com o adapter, inclua `drivers/acme_cli.toml` no pacote e declare `drivers = ["acme_cli"]` em `[provides]`. Confira com `pongate drivers` e selecione `acme_cli` como `platform` no inventário.
 
-Publique um pacote por plataforma, com manifesto, executável e arquivos de driver. Os usuários podem extrair o pacote e instalar a partir de uma pasta local. Envie os arquivos da release e os hashes SHA-256 ao catálogo oficial para instalação por nome. `cargo install` sozinho não registra o adapter.
+Publique um pacote por plataforma, com manifesto, executável e arquivos de driver. Os usuários podem instalar os arquivos a partir de uma pasta local. Envie os arquivos da release e os hashes SHA-256 ao catálogo oficial para instalação por nome. `cargo install` sozinho não registra o adapter.

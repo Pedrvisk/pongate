@@ -1,9 +1,0 @@
-<mysql url="mysql://db.example.com:3306/inventory" user="collector" password="CHANGE-ME" p1="{{ device.name }}" limit="20" as="ports">
-  SELECT interface_name, admin_state, oper_state, last_change
-  FROM interface_status
-  WHERE device_name = ?
-  ORDER BY interface_name
-</mysql>
-<log>{% for port in ports.structured.rows %}
-{{ port.interface_name }}: admin={{ port.admin_state }}, oper={{ port.oper_state }}
-{% endfor %}</log>
