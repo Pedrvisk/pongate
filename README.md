@@ -32,7 +32,7 @@ See the [quick start](docs/getting-started.md) for more options.
 | [Scripting](docs/scripting.md) | Protocol tags, variables, timeouts, transactions |
 | [Operations](docs/operations.md) | Cron schedules, execution history, backups and rollback |
 | [REST API and daemon](docs/api.md) | API keys, service setup and requests |
-| [Adapters](docs/adapters.md) | Native packages, online or offline installation, permissions |
+| [Adapters](docs/adapters.md) | Native packages, online or offline installation, permissions, worker concurrency |
 | [Development](docs/development.md) | Architecture, build, tests and roadmap |
 
 [Apache 2.0](LICENSE)

@@ -59,6 +59,31 @@ fn native_package_loads_tags_after_required_config_is_set() {
 }
 
 #[test]
+fn native_worker_count_is_configurable_and_bounded() {
+    let storage = tempfile::tempdir().unwrap();
+    let registry = Registry::new(storage.path());
+    for workers in [0, 65] {
+        let limits = Limits {
+            native_workers: workers,
+            ..Limits::default()
+        };
+        assert!(matches!(
+            Adapters::load(&registry, VERSION, limits),
+            Err(AdapterError::Config(_))
+        ));
+    }
+    let limits = Limits {
+        native_workers: 1,
+        ..Limits::default()
+    };
+    assert!(
+        Adapters::load(&registry, VERSION, limits)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn driver_package_upgrade_preserves_state_and_rejects_missing_files() {
     let source = tempfile::tempdir().unwrap();
     let storage = tempfile::tempdir().unwrap();

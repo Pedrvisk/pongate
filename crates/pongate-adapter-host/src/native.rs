@@ -18,7 +18,6 @@ use tokio::sync::Semaphore;
 
 use crate::{AdapterError, Installed, Limits};
 
-const WORKERS: usize = 4;
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct Loaded {
@@ -34,7 +33,15 @@ pub(crate) struct Loaded {
 }
 
 impl Loaded {
-    pub(crate) fn new(installed: &Installed) -> std::result::Result<Self, AdapterError> {
+    pub(crate) fn new(
+        installed: &Installed,
+        workers: usize,
+    ) -> std::result::Result<Self, AdapterError> {
+        if workers == 0 || workers > 64 {
+            return Err(AdapterError::Config(
+                "native worker count must be between 1 and 64".to_owned(),
+            ));
+        }
         let permissions = installed.permissions();
         Ok(Self {
             name: installed.name().to_owned(),
@@ -48,7 +55,7 @@ impl Loaded {
             native: Native {
                 executable: installed.validate_native()?,
                 idle: Mutex::new(Vec::new()),
-                capacity: Semaphore::new(WORKERS),
+                capacity: Semaphore::new(workers),
             },
         })
     }

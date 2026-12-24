@@ -50,15 +50,20 @@ pub enum AdapterError {
     },
 }
 
+pub const MAX_NATIVE_WORKERS: usize = 64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub call_timeout: Duration,
+    /// Maximum concurrent native adapter worker processes per adapter.
+    pub native_workers: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             call_timeout: Duration::from_secs(30),
+            native_workers: 4,
         }
     }
 }
@@ -132,6 +137,11 @@ impl Adapters {
         pongate_version: &str,
         limits: Limits,
     ) -> Result<Self, AdapterError> {
+        if limits.native_workers == 0 || limits.native_workers > MAX_NATIVE_WORKERS {
+            return Err(AdapterError::Config(format!(
+                "native worker count must be between 1 and {MAX_NATIVE_WORKERS}"
+            )));
+        }
         let enabled: Vec<Installed> = registry
             .list()?
             .into_iter()
@@ -171,7 +181,7 @@ impl Adapters {
                 owners.push((tag.clone(), name.clone()));
             }
             drivers.extend(installed.driver_files());
-            loaded.push(Arc::new(Loaded::new(installed)?));
+            loaded.push(Arc::new(Loaded::new(installed, limits.native_workers)?));
         }
         Ok(Self {
             limits,

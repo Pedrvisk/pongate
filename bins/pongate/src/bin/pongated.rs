@@ -47,6 +47,10 @@ struct Args {
     #[arg(long, env = "PONGATE_ADAPTERS_DIR", value_name = "DIR")]
     adapters_dir: Option<PathBuf>,
 
+    /// Maximum concurrent native workers per adapter (1-64)
+    #[arg(long, env = "PONGATE_ADAPTER_WORKERS", default_value_t = 4, value_parser = parse_worker_count)]
+    adapter_workers: usize,
+
     /// known_hosts file for SSH and NETCONF connections. Defaults to
     /// ~/.ssh/known_hosts for the service user
     #[arg(long, env = "PONGATE_KNOWN_HOSTS", value_name = "FILE")]
@@ -59,6 +63,17 @@ struct Args {
     /// Increase log verbosity (-v, -vv)
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
+}
+
+fn parse_worker_count(value: &str) -> Result<usize, String> {
+    let workers = value
+        .parse::<usize>()
+        .map_err(|_| "worker count must be an integer".to_owned())?;
+    if (1..=64).contains(&workers) {
+        Ok(workers)
+    } else {
+        Err("worker count must be between 1 and 64".to_owned())
+    }
 }
 
 /// Loga as rodadas do agendador.
@@ -167,7 +182,7 @@ async fn serve(args: Args) -> anyhow::Result<()> {
         None => config::default_adapters_dir()
             .context("data directory not found. Set --adapters-dir")?,
     };
-    let adapters = pongate_runner::load_adapters(&adapters_dir)
+    let adapters = pongate_runner::load_adapters_with_workers(&adapters_dir, args.adapter_workers)
         .with_context(|| format!("could not load adapters from {}", adapters_dir.display()))?;
     for (name, version) in adapters.names() {
         tracing::info!("loaded adapter {name} {version}");

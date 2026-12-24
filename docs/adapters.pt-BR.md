@@ -40,7 +40,7 @@ pongate adapter remove mysql
 
 `CHAVE=` restaura o padrão do manifesto. Uma atualização preserva a configuração, as liberações e o estado de ativação. `deny` remove uma liberação adicional, não uma permissão declarada no manifesto. Para ver os detalhes em JSON, use `pongate adapter show mysql --json`.
 
-Por padrão, os adapters ficam na subpasta `adapters` da pasta de dados do usuário. Para compartilhar a pasta entre a CLI e o daemon, use `--adapters-dir` ou `PONGATE_ADAPTERS_DIR` com o mesmo caminho. Reinicie o `pongated` após instalar ou alterar um adapter. `GET /api/v1/adapters` lista os adapters carregados.
+Por padrão, os adapters ficam na subpasta `adapters` da pasta de dados do usuário. Para compartilhar a pasta entre a CLI e o daemon, use `--adapters-dir` ou `PONGATE_ADAPTERS_DIR` com o mesmo caminho. Configure `--adapter-workers N` ou `PONGATE_ADAPTER_WORKERS=N` para definir o máximo de processos workers nativos concorrentes por adapter. O padrão é 4; valores permitidos vão de 1 a 64. O limite é independente para cada adapter. Reinicie o `pongated` após instalar ou alterar um adapter. `GET /api/v1/adapters` lista os adapters carregados.
 
 `available` consulta o catálogo para a plataforma atual. Instalações WASM antigas não são carregadas nem aparecem em `list`. Instale um pacote nativo com o mesmo nome para manter a configuração salva ou use `remove NOME` para apagar a instalação.
 

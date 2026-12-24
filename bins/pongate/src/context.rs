@@ -29,9 +29,40 @@ pub struct StoreArgs {
     /// Installed adapter directory. Defaults to adapters in the user data directory
     #[arg(long, global = true, env = "PONGATE_ADAPTERS_DIR", value_name = "DIR")]
     pub adapters_dir: Option<PathBuf>,
+
+    /// Maximum concurrent native workers per adapter (1-64)
+    #[arg(long, global = true, env = "PONGATE_ADAPTER_WORKERS", default_value_t = 4, value_parser = parse_worker_count)]
+    pub adapter_workers: usize,
+}
+
+/// Parse worker count and reject values outside the supported process limit.
+fn parse_worker_count(value: &str) -> Result<usize, String> {
+    let workers = value
+        .parse::<usize>()
+        .map_err(|_| "worker count must be an integer".to_owned())?;
+    if (1..=64).contains(&workers) {
+        Ok(workers)
+    } else {
+        Err("worker count must be between 1 and 64".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_worker_count;
+
+    #[test]
+    fn worker_count_parser_enforces_bounds() {
+        assert_eq!(parse_worker_count("1").unwrap(), 1);
+        assert_eq!(parse_worker_count("64").unwrap(), 64);
+        for invalid in ["0", "65", "many"] {
+            assert!(parse_worker_count(invalid).is_err());
+        }
+    }
 }
 
 /// De onde veio a chave mestra.
+#[derive(Debug, Clone)]
 pub enum KeySource {
     Env,
     File(PathBuf),
@@ -113,7 +144,7 @@ impl StoreArgs {
     /// Compila os adapters ligados.
     pub fn adapters(&self) -> anyhow::Result<Adapters> {
         let dir = self.adapters_path()?;
-        pongate_runner::load_adapters(&dir)
+        pongate_runner::load_adapters_with_workers(&dir, self.adapter_workers)
             .with_context(|| format!("could not load adapters from {}", dir.display()))
     }
 

@@ -42,7 +42,7 @@ pongate adapter remove mysql
 
 `available` queries the catalog for the current platform. Old WASM installs are not loaded or shown by `list`. Install a native package with the same name to preserve its saved settings, or use `remove NAME` to delete it.
 
-The default adapter directory is `adapters` under the user data directory. To share it between CLI and daemon, set `--adapters-dir` or `PONGATE_ADAPTERS_DIR` to the same directory. Restart `pongated` after installing or changing an adapter. `GET /api/v1/adapters` lists the loaded adapters.
+The default adapter directory is `adapters` under the user data directory. To share it between CLI and daemon, set `--adapters-dir` or `PONGATE_ADAPTERS_DIR` to the same directory. Set `--adapter-workers N` or `PONGATE_ADAPTER_WORKERS=N` to control the maximum number of concurrent native worker processes per adapter. The default is 4; allowed values are 1 through 64. The limit is independent for each adapter. Restart `pongated` after installing or changing an adapter. `GET /api/v1/adapters` lists the loaded adapters.
 
 ## Datacom (DmOS)
 

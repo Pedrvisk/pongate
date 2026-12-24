@@ -74,10 +74,18 @@ pub fn load_drivers(dir: Option<&Path>, adapters: &Adapters) -> Result<Drivers> 
 
 /// Compila os adapters ligados da pasta (nenhum se ela não existir).
 pub fn load_adapters(dir: &Path) -> Result<Adapters> {
+    load_adapters_with_workers(dir, Limits::default().native_workers)
+}
+
+/// Compila os adapters ligados com o máximo de workers nativos por adapter.
+pub fn load_adapters_with_workers(dir: &Path, native_workers: usize) -> Result<Adapters> {
     Ok(Adapters::load(
         &Registry::new(dir),
         env!("CARGO_PKG_VERSION"),
-        Limits::default(),
+        Limits {
+            native_workers,
+            ..Limits::default()
+        },
     )?)
 }
 
