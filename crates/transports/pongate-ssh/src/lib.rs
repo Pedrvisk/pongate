@@ -41,6 +41,23 @@ pub struct SshConfig {
     pub host_key: HostKeyPolicy,
 }
 
+impl SshConfig {
+    /// Build a worker configuration, rejecting unknown host key policies.
+    pub fn from_policy(connect_timeout: Duration, policy: &str) -> Option<Self> {
+        let host_key = match policy {
+            "accept-new" => HostKeyPolicy::default(),
+            "strict" => HostKeyPolicy::Strict { known_hosts: None },
+            "accept-any" => HostKeyPolicy::AcceptAny,
+            _ => return None,
+        };
+        Some(Self {
+            connect_timeout,
+            host_key,
+            ..Self::default()
+        })
+    }
+}
+
 impl Default for SshConfig {
     fn default() -> Self {
         Self {

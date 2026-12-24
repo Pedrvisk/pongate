@@ -4,6 +4,12 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-24
+
+### Added
+- Build standalone native packages with SDK network grant checks and an optional `session` feature for SSH, Telnet and NETCONF. SSH and NETCONF share `SshConfig::from_policy`.
+- Includes inventory isolation for `adapter allow` and `adapter deny` and vault credentials for native SSH and Telnet workers.
+
 ## [1.6.1] - 2026-12-24
 
 ### Fixed

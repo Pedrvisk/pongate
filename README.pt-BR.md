@@ -50,6 +50,8 @@ git clone https://github.com/Pedrvisk/pongate-adapters.git
 pongate run .\pongate-adapters\adapters\ssh\examples\show-version.pg --device sw01
 ```
 
+Cada adapter compila na própria pasta com as dependências declaradas. Só os workers que mantêm sessões precisam da feature `session` do SDK.
+
 Mantenha `PONGATE_DB` definido para o inventário. Só o `--db` após `adapter allow` ou `adapter deny` seleciona um destino de banco do adapter. Exemplo: `pongate adapter allow mysql --db db.example.com:3306`.
 
 Os pacotes, a validação e as releases ficam em [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters), incluindo [Telnet](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/telnet) e [NETCONF](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/netconf).

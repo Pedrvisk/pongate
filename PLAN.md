@@ -424,8 +424,8 @@ rollback failures. Preserve existing `.pg` tags, inventory and credentials.
 
 #### Follow-up: `pongate-adapter-sdk`
 
-The SDK and host stay in Pongate. [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters)
-owns the native packages, shared session helpers, examples, package validation,
+Pongate owns the host, SDK network grant checks and optional `session` worker loop. The SSH transport parses host key policies for SSH and NETCONF. [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters)
+owns the independent native packages, examples, package validation,
 CLI integrations, target-specific releases and reviewed catalog. Its builds use a
 sibling Pongate checkout. Pongate builds without an adapter checkout.
 
