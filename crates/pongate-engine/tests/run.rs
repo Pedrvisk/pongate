@@ -418,7 +418,7 @@ async fn wait_attributes_are_checked_before_connecting() {
         (r#"<wait regex="(" ><ssh>x</ssh></wait>"#, "invalid regex"),
         (
             r#"<wait on_error="retry(2)"><ssh>x</ssh></wait>"#,
-            "use fail ou continue",
+            "use fail or continue",
         ),
     ] {
         let (result, _) = run_script(&server, source).await;

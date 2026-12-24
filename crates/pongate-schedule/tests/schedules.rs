@@ -35,7 +35,10 @@ fn validation() {
     };
     check(&|s| s.cron = "61 * * * *".to_owned(), "cron");
     check(&|s| s.cron = "amanhã".to_owned(), "cron");
-    check(&|s| s.timezone = Some("Marte/Olympus".to_owned()), "fuso");
+    check(
+        &|s| s.timezone = Some("Marte/Olympus".to_owned()),
+        "unknown time zone",
+    );
     check(&|s| s.max_parallel = 0, "max_parallel");
     check(&|s| s.max_parallel = 65, "max_parallel");
     check(&|s| s.targets = Selector::default(), "no targets");

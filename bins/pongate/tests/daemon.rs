@@ -95,12 +95,12 @@ fn cli_and_daemon_help_are_in_english() {
         (
             env!("CARGO_BIN_EXE_pongate"),
             &["run", "--help"],
-            "Inventory device",
+            "Run a .pg script on a device",
         ),
         (
             env!("CARGO_BIN_EXE_pongated"),
             &["--help"],
-            "Pongate daemon: REST API and scheduler",
+            "pongated daemon with a REST API and scheduler",
         ),
     ];
     for (binary, args, expected) in cases {

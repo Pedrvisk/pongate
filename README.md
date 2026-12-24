@@ -2,6 +2,8 @@
 
 [Leia em português (Brasil)](README.pt-BR.md)
 
+[Changelog](CHANGELOG.md)
+
 Multi-vendor network automation in Rust. Connect to routers, switches, OLTs and
 firewalls over **SSH**, **Telnet**, **NETCONF** and **SNMP**. Run custom scripts
 and pass command output to later steps. Manage devices and encrypted credentials

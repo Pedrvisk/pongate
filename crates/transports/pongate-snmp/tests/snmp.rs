@@ -245,9 +245,9 @@ async fn invalid_blocks_and_credentials() {
     let agent = agent(SnmpAgentOptions::default()).await;
     let mut snmp = connected(&agent, "public").await;
     for (body, attrs, expected) in [
-        ("", vec![], "pelo menos um OID"),
+        ("", vec![], "requires at least one OID"),
         ("1.3.x", vec![], "invalid OID"),
-        ("1.3.6.1", vec![("op", "explode")], "desconhecida"),
+        ("1.3.6.1", vec![("op", "explode")], "unknown op"),
         (
             "1.3.6.1",
             vec![("op", "bulk-walk"), ("version", "1")],

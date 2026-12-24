@@ -689,7 +689,7 @@ async fn wait_seconds_from_template_and_validation() {
     assert!(
         events
             .iter()
-            .any(|e| matches!(e, Event::Wait { message, .. } if message.contains("aguardando")))
+            .any(|e| matches!(e, Event::Wait { message, .. } if message == "waiting 0.01s"))
     );
     // Valor inválido vindo de template: erro na hora de rodar, com a linha.
     let (result, _) = run(

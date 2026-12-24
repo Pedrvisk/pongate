@@ -186,7 +186,7 @@ async fn http_only_to_allowed_destinations() {
     )
     .await
     .unwrap_err();
-    assert!(err.to_string().contains("não aceito"), "{err}");
+    assert!(err.to_string().contains("unsupported scheme"), "{err}");
 }
 
 #[tokio::test]
@@ -204,12 +204,12 @@ async fn device_errors_and_traps() {
     let err = call(&adapters, "texto", "", &[("op", "panic")])
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("falhou"), "{err}");
+    assert!(err.to_string().contains("adapter texto failed"), "{err}");
 
     let err = call(&adapters, "texto", "", &[("op", "memory")])
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("falhou"), "{err}");
+    assert!(err.to_string().contains("adapter texto failed"), "{err}");
 
     let started = std::time::Instant::now();
     let err = call(

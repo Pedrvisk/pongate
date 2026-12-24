@@ -102,7 +102,7 @@ async fn failed_step_undoes_the_previous_ones_in_reverse() {
     let err = result.unwrap_err();
     assert_eq!(err.rolled_back(), Some(true), "{err}");
     assert!(err.to_string().contains("falha aqui"), "{err}");
-    assert!(err.to_string().contains("desfeita"), "{err}");
+    assert!(err.to_string().contains("rolled back"), "{err}");
     assert_eq!(
         bodies(&log),
         [

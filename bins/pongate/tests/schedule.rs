@@ -251,7 +251,7 @@ async fn schedule_runs_matching_devices_with_bounded_parallelism() {
                 "janela=madrugada",
             ],
         );
-        assert!(out.contains("4 device(s)"), "{out}");
+        assert!(out.contains("4 matching device(s)"), "{out}");
         let dry = ok(d, &["schedule", "run-now", "coleta-huawei", "--dry-run"]);
         assert!(
             dry.contains("olt-1") && dry.contains("olt-4") && !dry.contains("olt-5"),

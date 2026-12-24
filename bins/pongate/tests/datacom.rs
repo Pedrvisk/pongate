@@ -94,7 +94,7 @@ async fn catalog_install_and_recipes() {
         let d = d.as_path();
         let (list, _) = ok(d, &["adapter", "available"]);
         assert!(
-            list.contains("datacom") && list.contains("disponível"),
+            list.contains("datacom") && list.contains("available"),
             "{list}"
         );
 

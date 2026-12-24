@@ -331,7 +331,7 @@ fn device_kinds_from_cli() {
     let d = dir.path();
 
     let list = ok(d, &["kind", "list"], &[]);
-    for name in ["router", "switch", "olt", "firewall", "embutido"] {
+    for name in ["router", "switch", "olt", "firewall", "built-in"] {
         assert!(list.contains(name), "{list}");
     }
 

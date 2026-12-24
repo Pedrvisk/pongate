@@ -4,6 +4,13 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-24
+
+### Fixed
+
+- Synced the bundled Datacom and MySQL manifests with their English source manifests.
+- Updated integration checks for English CLI and adapter messages.
+
 ## [0.18.0] - 2026-12-22
 
 ### Added

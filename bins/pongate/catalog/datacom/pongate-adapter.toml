@@ -1,7 +1,7 @@
 [adapter]
 name = "datacom"
 version = "0.1.0"
-description = "Datacom DmOS (OLTs e switches): driver CLI/SSH e leitura das saídas em JSON"
+description = "Datacom DmOS (OLTs and switches): CLI/SSH driver and JSON parsing of command output"
 pongate = ">=0.16"
 wasm = "adapter.wasm"
 
