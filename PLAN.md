@@ -377,6 +377,8 @@ adapter: it is in the registration (section 4).
 
 ### Native worker protocol
 
+`[provides] device_credentials = true` opts a worker into the IPC v1 device credential extension. The host resolves named credentials under the existing grants, otherwise uses the selected device credential. Only SSH receives `private_key` and optional `passphrase` instead of `password`. Only SSH and Telnet receive optional `enable` alongside `password`. The SDK exposes `DeviceRequest` and `device_worker_loop`; legacy workers retain their request schema. Keys never fall back to password fields.
+
 - The host starts up to four persistent workers on demand per loaded adapter.
   Each worker serves one request at a time. The block deadline
   covers waiting for a worker and the exchange. A timeout, cancelled exchange

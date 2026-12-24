@@ -4,6 +4,10 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-24
+
+- Native SSH workers can receive OpenSSH keys and optional passphrases. SSH and Telnet workers can receive vault enable passwords. Workers opt in with `provides.device_credentials`; existing IPC v1 workers retain their password format.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

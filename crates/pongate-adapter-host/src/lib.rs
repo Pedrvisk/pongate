@@ -243,8 +243,47 @@ impl Adapters {
         password: String,
     ) {
         if let Some(a) = self.loaded.iter().find(|a| a.name == adapter) {
-            a.set_secret(name, username, password);
+            a.set_secret(
+                name,
+                pongate_adapter_sdk::v1::DeviceCredential {
+                    username,
+                    password: Some(password),
+                    ..Default::default()
+                },
+            );
         }
+    }
+
+    /// Register a named vault credential with the adapter that requested it.
+    pub fn set_vault_credential(
+        &self,
+        adapter: &str,
+        name: &str,
+        credential: &pongate_core::Credential,
+    ) -> bool {
+        let value = match &credential.kind {
+            pongate_core::CredentialKind::SnmpV3 { username, .. } => {
+                let Some(password) = credential.kind.secret_values().first().copied() else {
+                    return false;
+                };
+                pongate_adapter_sdk::v1::DeviceCredential {
+                    username: Some(username.clone()),
+                    password: Some(password.to_owned()),
+                    ..Default::default()
+                }
+            }
+            _ => {
+                let Some(value) = native::wire_credential(credential) else {
+                    return false;
+                };
+                value
+            }
+        };
+        if let Some(a) = self.loaded.iter().find(|a| a.name == adapter) {
+            a.set_secret(name, value);
+            return true;
+        }
+        false
     }
 
     pub fn secret_values(&self) -> Vec<String> {

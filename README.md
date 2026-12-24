@@ -34,7 +34,7 @@ See the [quick start](docs/getting-started.md) for more options.
 | [REST API and daemon](docs/api.md) | API keys, service setup and requests |
 | [Adapters](docs/adapters.md) | Native packages, online or offline installation, permissions, worker concurrency |
 | [SNMP adapter source](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/snmp/) | Installable native SNMP worker example |
-| [SSH adapter](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/ssh/) | Password-based CLI sessions with stored or inline credentials |
+| [SSH adapter](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/ssh/) | CLI sessions with vault or inline credentials |
 | [Development](docs/development.md) | Architecture, build, tests and roadmap |
 
 With the SSH adapter installed and the destination allowed, use the device's vault login in Bash or PowerShell:
@@ -51,6 +51,6 @@ pongate run .\pongate-adapters\adapters\ssh\examples\show-version.pg --device sw
 
 Find package sources, validation and releases in [pongate-adapters](https://github.com/Pedrvisk/pongate-adapters), including [Telnet](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/telnet) and [NETCONF](https://github.com/Pedrvisk/pongate-adapters/tree/main/adapters/netconf).
 
-Only install trusted workers. Native adapters can receive the selected device password or SNMP community. Inline credentials are plain text. Keep real values out of source control.
+Only install trusted workers. Native adapters can receive the selected device password or SNMP community. With Pongate 1.6 and `provides.device_credentials`, SSH can also receive a vault key and passphrase, and SSH or Telnet can receive an enable password. Inline credentials are plain text. Keep real values out of source control.
 
 [Apache 2.0](LICENSE)

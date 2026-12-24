@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use pongate_adapter_sdk::v1::{
-    Credential as SecretValue, Reply, Request, Target as WireTarget, VERSION, encode_frame,
-    read_frame_async,
+    DeviceCredential as SecretValue, DeviceRequest as Request, Reply, Target as WireTarget,
+    VERSION, encode_frame, read_frame_async,
 };
 use pongate_core::{BlockRequest, Credential, Error, Output, Result, Target, Transport, Vars};
 use tokio::io::{AsyncRead, AsyncWriteExt};
@@ -28,6 +28,7 @@ pub(crate) struct Loaded {
     net: Vec<String>,
     pub(crate) db: Vec<String>,
     secrets: Mutex<BTreeMap<String, SecretValue>>,
+    device_credentials: bool,
     granted_secrets: Vec<String>,
     native: Arc<Native>,
 }
@@ -51,6 +52,7 @@ impl Loaded {
             net: permissions.net,
             db: permissions.db,
             secrets: Mutex::new(BTreeMap::new()),
+            device_credentials: installed.manifest.provides.device_credentials,
             granted_secrets: permissions.secrets,
             native: Arc::new(Native {
                 executable: installed.validate_native()?,
@@ -71,12 +73,12 @@ impl Loaded {
         &self.granted_secrets
     }
 
-    pub(crate) fn set_secret(&self, name: &str, username: Option<String>, password: String) {
+    pub(crate) fn set_secret(&self, name: &str, value: SecretValue) {
         if !self.granted_secrets.iter().any(|s| s == name) {
             return;
         }
         if let Ok(mut secrets) = self.secrets.lock() {
-            secrets.insert(name.to_owned(), SecretValue { username, password });
+            secrets.insert(name.to_owned(), value);
         }
     }
 
@@ -90,7 +92,14 @@ impl Loaded {
     pub(crate) fn secret_values(&self) -> Vec<String> {
         self.secrets
             .lock()
-            .map(|s| s.values().map(|v| v.password.clone()).collect())
+            .map(|s| {
+                s.values()
+                    .flat_map(|v| [&v.password, &v.enable, &v.private_key, &v.passphrase])
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default()
     }
 }
@@ -221,19 +230,46 @@ struct Worker {
     output: ChildStdout,
 }
 
-fn wire_credential(credential: &Credential) -> Option<pongate_adapter_sdk::v1::Credential> {
-    let (username, password) = match &credential.kind {
-        pongate_core::CredentialKind::Password {
-            username, password, ..
-        } => (Some(username.clone()), password.expose().to_owned()),
-        pongate_core::CredentialKind::SnmpCommunity { community } => {
-            (None, community.expose().to_owned())
+pub(crate) fn wire_credential(credential: &Credential) -> Option<SecretValue> {
+    use pongate_core::CredentialKind;
+    let mut wire = SecretValue::default();
+    match &credential.kind {
+        CredentialKind::Password {
+            username,
+            password,
+            enable,
+        } => {
+            wire.username = Some(username.clone());
+            wire.password = Some(password.expose().to_owned());
+            wire.enable = enable.as_ref().map(|s| s.expose().to_owned());
         }
-        pongate_core::CredentialKind::Key { .. } | pongate_core::CredentialKind::SnmpV3 { .. } => {
-            return None;
+        CredentialKind::Key {
+            username,
+            private_key,
+            passphrase,
+        } => {
+            wire.username = Some(username.clone());
+            wire.private_key = Some(private_key.expose().to_owned());
+            wire.passphrase = passphrase.as_ref().map(|s| s.expose().to_owned());
         }
-    };
-    Some(pongate_adapter_sdk::v1::Credential { username, password })
+        CredentialKind::SnmpCommunity { community } => {
+            wire.password = Some(community.expose().to_owned())
+        }
+        CredentialKind::SnmpV3 { .. } => return None,
+    }
+    Some(wire)
+}
+
+fn for_worker(mut value: SecretValue, tag: &str, extended: bool) -> Result<SecretValue> {
+    if value.private_key.is_some() && !(extended && tag == "ssh") {
+        return Err(Error::Unsupported(
+            "adapter does not support SSH keys".into(),
+        ));
+    }
+    if !extended || !matches!(tag, "ssh" | "telnet") {
+        value.enable = None;
+    }
+    Ok(value)
 }
 
 impl Worker {
@@ -367,6 +403,9 @@ impl Transport for NativeTransport {
         } else {
             None
         };
+        let credential = credential
+            .map(|value| for_worker(value, &self.tag, self.adapter.device_credentials))
+            .transpose()?;
         let request = Request {
             version: VERSION,
             session: self.session,
@@ -424,17 +463,39 @@ mod tests {
         };
         let wire = wire_credential(&password).unwrap();
         assert_eq!(wire.username.as_deref(), Some("operator"));
-        assert_eq!(wire.password, "pw");
+        assert_eq!(wire.password.as_deref(), Some("pw"));
+        for tag in ["ssh", "telnet"] {
+            assert_eq!(
+                for_worker(wire.clone(), tag, true)
+                    .unwrap()
+                    .enable
+                    .as_deref(),
+                Some("enable")
+            );
+            assert!(
+                for_worker(wire.clone(), tag, false)
+                    .unwrap()
+                    .enable
+                    .is_none()
+            );
+        }
+        assert!(for_worker(wire, "mysql", true).unwrap().enable.is_none());
 
         let key = Credential {
             name: "ssh-key".to_owned(),
             kind: pongate_core::CredentialKind::Key {
                 username: "admin".to_owned(),
                 private_key: pongate_core::Secret::new("PRIVATE KEY"),
-                passphrase: None,
+                passphrase: Some(pongate_core::Secret::new("phrase")),
             },
         };
-        assert!(wire_credential(&key).is_none());
+        let wire = wire_credential(&key).unwrap();
+        assert!(for_worker(wire.clone(), "telnet", true).is_err());
+        assert!(for_worker(wire.clone(), "ssh", false).is_err());
+        let key = for_worker(wire, "ssh", true).unwrap();
+        assert!(key.password.is_none());
+        assert_eq!(key.private_key.as_deref(), Some("PRIVATE KEY"));
+        assert_eq!(key.passphrase.as_deref(), Some("phrase"));
 
         let community = Credential {
             name: "snmp".to_owned(),
@@ -444,7 +505,7 @@ mod tests {
         };
         let wire = wire_credential(&community).unwrap();
         assert_eq!(wire.username, None);
-        assert_eq!(wire.password, "public");
+        assert_eq!(wire.password.as_deref(), Some("public"));
     }
 
     #[test]
@@ -457,6 +518,7 @@ mod tests {
             net: vec![],
             db: vec![],
             secrets: Mutex::new(BTreeMap::new()),
+            device_credentials: false,
             granted_secrets: vec![],
             native: Arc::new(Native {
                 executable: PathBuf::new(),

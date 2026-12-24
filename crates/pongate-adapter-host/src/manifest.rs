@@ -91,6 +91,9 @@ pub(crate) fn validate_native_filename(name: &str) -> Result<(), AdapterError> {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provides {
+    /// Accept structured SSH keys and CLI enable passwords over native IPC.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub device_credentials: bool,
     /// Block tags (`<zabbix>`), also available qualified (`<adapter:zabbix>`).
     #[serde(default)]
     pub tags: Vec<String>,

@@ -114,10 +114,7 @@ pub enum CredentialKind {
 }
 
 impl CredentialKind {
-    /// Os segredos curtos (senhas, enable, community, passphrase), para
-    /// quem precisa escondê-los de um texto (ex.: o histórico mascara a
-    /// community que aparece num `show running-config`). A chave privada
-    /// fica de fora: ela não aparece em saída de equipamento.
+    /// Values to redact from recorded output, including native worker replies.
     pub fn secret_values(&self) -> Vec<&str> {
         let mut out = Vec::new();
         match self {
@@ -127,7 +124,12 @@ impl CredentialKind {
                 out.push(password.expose());
                 out.extend(enable.as_ref().map(Secret::expose));
             }
-            CredentialKind::Key { passphrase, .. } => {
+            CredentialKind::Key {
+                private_key,
+                passphrase,
+                ..
+            } => {
+                out.push(private_key.expose());
                 out.extend(passphrase.as_ref().map(Secret::expose));
             }
             CredentialKind::SnmpCommunity { community } => out.push(community.expose()),

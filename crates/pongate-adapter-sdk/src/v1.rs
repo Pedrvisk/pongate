@@ -12,7 +12,7 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 
 /// Requests can borrow host data when encoding. Decoding owns all fields.
 #[derive(Serialize, Deserialize)]
-pub struct Request<'a> {
+pub struct RequestFrame<'a, C> {
     pub version: u8,
     pub session: u64,
     pub tag: Cow<'a, str>,
@@ -24,10 +24,13 @@ pub struct Request<'a> {
     pub db: Cow<'a, [String]>,
     #[serde(default)]
     pub net: Cow<'a, [String]>,
-    pub credential: Option<Credential>,
+    pub credential: Option<C>,
 }
 
-impl Request<'_> {
+pub type Request<'a> = RequestFrame<'a, Credential>;
+pub type DeviceRequest<'a> = RequestFrame<'a, DeviceCredential>;
+
+impl<C> RequestFrame<'_, C> {
     /// Look up an attribute, ignoring blank values.
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
@@ -58,6 +61,20 @@ pub struct Target<'a> {
 pub struct Credential {
     pub username: Option<String>,
     pub password: String,
+}
+
+/// Extended credentials for workers declaring `provides.device_credentials`.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct DeviceCredential {
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enable: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -160,7 +177,24 @@ impl Write for Frame {
 pub fn worker_loop(
     input: &mut impl Read,
     output: &mut impl Write,
-    mut handle: impl FnMut(io::Result<Request<'static>>) -> Reply,
+    handle: impl FnMut(io::Result<Request<'static>>) -> Reply,
+) -> io::Result<()> {
+    serve(input, output, handle)
+}
+
+/// Serve device requests, including legacy username/password frames.
+pub fn device_worker_loop(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    handle: impl FnMut(io::Result<DeviceRequest<'static>>) -> Reply,
+) -> io::Result<()> {
+    serve(input, output, handle)
+}
+
+fn serve<T: DeserializeOwned>(
+    input: &mut impl Read,
+    output: &mut impl Write,
+    mut handle: impl FnMut(io::Result<T>) -> Reply,
 ) -> io::Result<()> {
     loop {
         let mut header = [0; 4];
@@ -173,7 +207,7 @@ pub fn worker_loop(
         input.read_exact(&mut header[1..])?;
         let mut payload = vec![0; payload_length(header)?];
         input.read_exact(&mut payload)?;
-        let request = decode_payload::<Request<'static>>(&payload);
+        let request = decode_payload::<T>(&payload);
         let reply = handle(request);
         reply.validate()?;
         output.write_all(&encode_frame(&reply)?)?;
