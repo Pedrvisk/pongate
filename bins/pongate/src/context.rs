@@ -47,20 +47,6 @@ fn parse_worker_count(value: &str) -> Result<usize, String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::parse_worker_count;
-
-    #[test]
-    fn worker_count_parser_enforces_bounds() {
-        assert_eq!(parse_worker_count("1").unwrap(), 1);
-        assert_eq!(parse_worker_count("64").unwrap(), 64);
-        for invalid in ["0", "65", "many"] {
-            assert!(parse_worker_count(invalid).is_err());
-        }
-    }
-}
-
 /// De onde veio a chave mestra.
 #[derive(Debug, Clone)]
 pub enum KeySource {
@@ -169,5 +155,19 @@ impl StoreArgs {
             Err(err) => eprintln!("warning: could not read adapter secrets: {err:#}"),
         }
         Ok(adapters)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_worker_count;
+
+    #[test]
+    fn worker_count_parser_enforces_bounds() {
+        assert_eq!(parse_worker_count("1").unwrap(), 1);
+        assert_eq!(parse_worker_count("64").unwrap(), 64);
+        for invalid in ["0", "65", "many"] {
+            assert!(parse_worker_count(invalid).is_err());
+        }
     }
 }
