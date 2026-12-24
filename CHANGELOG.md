@@ -4,6 +4,16 @@ Notable changes to pongate. Versions apply to all crates in the workspace.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Added
+
+- Official GitHub adapter catalog with platform selection and SHA-256 verification. Use --bundled for offline WASM installs.
+
+### Fixed
+
+- Keep the bundled Datacom driver in sync with its source and preserve subsecond wait precision.
+
 ## [0.18.2] - 2026-12-24
 
 ### Changed

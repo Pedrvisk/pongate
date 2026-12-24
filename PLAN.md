@@ -378,8 +378,11 @@ adapter: it is in the registration (section 4).
 - The registry loads WASM components or trusted native executables. A native
   package names a platform-specific executable beside `pongate-adapter.toml`
   with `native = "worker"` under `[adapter]`. Installation and updates require
-  explicit terminal confirmation, even with `--yes`. The registry records this trust in
-  `state.toml` and rejects untrusted native packages at load time.
+  explicit terminal confirmation, even with `--yes`. The registry records this
+  trust in `state.toml` and rejects untrusted native packages at load time.
+- Named installs consult the separate `Pedrvisk/pongate-adapters` index. The
+  CLI selects packages for its platform, verifies pinned SHA-256 hashes, then
+  passes the staged package to the registry. `--bundled` installs offline.
 - The host starts up to four persistent workers on demand per loaded adapter.
   Each worker serves one request at a time. The block deadline
   covers waiting for a worker and the exchange. A timeout, cancelled exchange

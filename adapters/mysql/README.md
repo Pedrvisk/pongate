@@ -7,7 +7,7 @@ as JSON. No databases are allowed by default. An administrator must allow
 each one after installation.
 
 ```bash
-pongate adapter install mysql
+pongate adapter install mysql --bundled
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 PONGATE_PASSWORD='S3nha-do-banco' pongate credential add banco-noc -u coleta
 ```

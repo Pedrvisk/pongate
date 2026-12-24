@@ -1538,7 +1538,7 @@ The installer checks that declared files exist. Pongate loads the driver files
 from enabled adapters alongside its built-in drivers. Check discovery with
 `pongate drivers`, then select `acme_cli` as the device platform. The CLI picks
 up changes on its next invocation. Restart `pongated` after installing or
-updating an adapter. Pongate reads installed manifests, not remote catalogs.
+updating an adapter. Driver discovery only reads installed manifests.
 
 For a new protocol, ship an OS/architecture-specific executable implementing
 the [native wire format](PLAN.md#813-native-adapters-in-v018). Its tags run in
@@ -1549,12 +1549,21 @@ packages are not sandboxed and must be confirmed in an interactive terminal.
 Distribute ready-to-install packages through GitHub Releases: one archive per
 OS and architecture, with `pongate-adapter.toml`, the executable, and any driver
 files. Users download and extract the matching archive, then run
-`pongate adapter install ./extracted-adapter`.
+`pongate adapter install ./extracted-adapter`. For installation by name, submit
+release assets and their SHA-256 hashes to the [official catalog](https://github.com/Pedrvisk/pongate-adapters).
+`pongate adapter available` lists bundled adapters without contacting GitHub.
 [crates.io](https://crates.io/) is an option for publishing Rust libraries and
 source packages. `cargo install` alone does not install the adapter manifest
 or register the adapter with Pongate.
 
 ### MySQL adapter
+
+`pongate adapter install mysql` prefers the native package listed in the
+[official adapter catalog](https://github.com/Pedrvisk/pongate-adapters), when
+available for your platform. Pongate verifies each file's SHA-256 before asking
+for trust. If there is no matching package, it uses the bundled WASM adapter.
+Download or integrity errors stop installation. Use `--bundled` to select WASM
+without contacting GitHub.
 
 **CLI benchmark (v0.18.0):** Windows debug builds, local MySQL 8.4.13,
 20 runs per adapter and workload, alternating order. Each run starts a fresh
@@ -1570,8 +1579,8 @@ This benchmark does not measure release builds, steady-state daemon latency,
 or concurrent throughput.
 
 Use `<mysql>` to query or write to MySQL or MariaDB from a script. The tag body
-contains the SQL statement. The commands below install the sandboxed WASM adapter
-from the catalog. If you need the optional trusted executable, see the
+contains the SQL statement. The commands below explicitly install bundled WASM.
+For the native package, see the
 [native MySQL adapter](adapters/mysql-native/README.md) for Bash and PowerShell
 build and install instructions. Both use the name `mysql`, so installing one
 replaces the other.
@@ -1580,7 +1589,7 @@ On a fresh installation, no database destinations are allowed. Grant the databas
 destination (`host:port`) and, if using the vault, the credential:
 
 ```bash
-pongate adapter install mysql
+pongate adapter install mysql --bundled
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
 # Bank username and password are kept in the vault (the safest way)
@@ -1591,7 +1600,7 @@ pongate adapter config mysql url=mysql://10.0.0.5:3306/inventario credential=ban
 ```
 
 ```powershell
-pongate adapter install mysql
+pongate adapter install mysql --bundled
 pongate adapter allow mysql --db 10.0.0.5:3306 --secret banco-noc
 
 $env:PONGATE_PASSWORD = 'S3nha-do-banco'

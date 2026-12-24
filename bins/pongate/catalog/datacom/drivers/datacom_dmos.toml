@@ -1,6 +1,6 @@
 # Datacom DmOS (DM4610, DM4615, DM4170, DM4370...): CLI estilo commit.
 name = "datacom_dmos"
-description = "Datacom DmOS (OLTs e switches)"
+description = "Datacom DmOS (OLTs and switches)"
 
 # OLT#, OLT(config)#, OLT(config-gpon-onu-1/1/1/0)# ...
 prompt = '^(?P<host>[\w.\-@/:+]{1,63})(?:\([\w.\-@/:+ ]{1,80}\))?#\s*$'

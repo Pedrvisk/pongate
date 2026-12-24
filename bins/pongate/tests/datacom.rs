@@ -99,7 +99,7 @@ async fn catalog_install_and_recipes() {
         );
 
         // Sem rede nem segredos: instala sem pedir confirmação.
-        let (_, stderr) = ok(d, &["adapter", "install", "datacom"]);
+        let (_, stderr) = ok(d, &["adapter", "install", "datacom", "--bundled"]);
         assert!(stderr.contains("datacom 0.1.0 installed"), "{stderr}");
         let (list, _) = ok(d, &["adapter", "available", "--json"]);
         let list: serde_json::Value = serde_json::from_str(&list).unwrap();
@@ -141,19 +141,19 @@ async fn catalog_install_and_recipes() {
         "{out}"
     );
     assert!(
-        out.contains("fora: ONU 1 DACM00001A02 (cliente maria) motivo Dying gasp"),
+        out.contains("Down: ONU 1 DACM00001A02 (cliente maria), reason: Dying gasp"),
         "{out}"
     );
     // onu.pg
     assert!(
         out.contains(
-            "ONU ZTEG00C0FFEE (F601): Up, 1 [km], RX na ONU -23.8 dBm, RX na OLT -22.29 dBm"
+            "ONU ZTEG00C0FFEE (F601): Up, 1 [km], RX at ONU -23.8 dBm, RX at OLT -22.29 dBm"
         ),
         "{out}"
     );
     // saude.pg
     assert!(
-        out.contains("firmware ativo 12.6.0; 3 item(ns) na plataforma; 2 alarme(s), 1 crítico(s)"),
+        out.contains("Active firmware: 12.6.0, platform items: 3, 2 alarme(s), 1 crítico(s)"),
         "{out}"
     );
     assert!(
@@ -162,7 +162,7 @@ async fn catalog_install_and_recipes() {
     );
     // descricao.pg
     assert!(
-        out.contains("gigabit-ethernet 1/1/1 com a descrição CLIENTE-X: true"),
+        out.contains("gigabit-ethernet 1/1/1 has description CLIENTE-X: true"),
         "{out}"
     );
 
@@ -181,7 +181,7 @@ async fn refused_commit_aborts_and_rolls_back() {
 
     let out = tokio::task::spawn_blocking(move || {
         let d = d.as_path();
-        ok(d, &["adapter", "install", "datacom"]);
+        ok(d, &["adapter", "install", "datacom", "--bundled"]);
         let out = run(
             d,
             port,

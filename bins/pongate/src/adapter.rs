@@ -27,6 +27,9 @@ pub enum AdapterCommand {
     Install {
         /// Catalog name, package directory, or path to pongate-adapter.toml
         source: PathBuf,
+        /// Install the bundled WASM adapter without contacting GitHub
+        #[arg(long)]
+        bundled: bool,
         /// Skip the permission prompt for sandboxed adapters
         #[arg(long, short = 'y')]
         yes: bool,
@@ -189,21 +192,36 @@ pub fn adapter(command: AdapterCommand, store: &StoreArgs) -> anyhow::Result<Exi
     let registry = store.registry()?;
     match command {
         AdapterCommand::Available { json } => available(&registry, json),
-        AdapterCommand::Install { source, yes } => {
-            // Prefer a local package over a matching catalog name.
-            let name = source.to_string_lossy().into_owned();
-            match catalog::find(&name).filter(|_| !source.exists()) {
-                Some(entry) => {
-                    std::fs::create_dir_all(registry.dir()).with_context(|| {
-                        format!("could not create {}", registry.dir().display())
-                    })?;
-                    let dir = entry.extract(registry.dir())?;
-                    let result = install(&registry, &dir, yes);
-                    let _ = std::fs::remove_dir_all(&dir);
-                    result
-                }
-                None => install(&registry, &source, yes),
+        AdapterCommand::Install {
+            source,
+            bundled,
+            yes,
+        } => {
+            if !bundled && source.exists() {
+                return install(&registry, &source, yes, None);
             }
+            let name = source
+                .to_str()
+                .filter(|_| source.file_name() == Some(source.as_os_str()));
+            if let Some(name) = name {
+                if !bundled && let Some(package) = catalog::resolve_remote(name)? {
+                    require_native_terminal()?;
+                    std::fs::create_dir_all(registry.dir())?;
+                    let dir = package.stage(registry.dir())?;
+                    return install(&registry, dir.path(), yes, Some(package.origin()));
+                }
+                if let Some(entry) = catalog::find(name) {
+                    let dir = entry.extract()?;
+                    return install(&registry, dir.path(), yes, None);
+                }
+            }
+            if bundled {
+                bail!("No bundled adapter named {}", source.display());
+            }
+            if let Some(name) = name {
+                bail!("No adapter package named {name:?} is available for this platform");
+            }
+            install(&registry, &source, yes, None)
         }
         AdapterCommand::List { json } => {
             let adapters = registry.list()?;
@@ -354,17 +372,30 @@ fn available(registry: &Registry, json: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn install(registry: &Registry, source: &std::path::Path, yes: bool) -> anyhow::Result<ExitCode> {
+fn require_native_terminal() -> anyhow::Result<()> {
+    anyhow::ensure!(
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+        "Native adapter installation requires confirmation in an interactive terminal; --yes does not bypass it"
+    );
+    Ok(())
+}
+
+fn install(
+    registry: &Registry,
+    source: &std::path::Path,
+    yes: bool,
+    origin: Option<&str>,
+) -> anyhow::Result<ExitCode> {
     let (source_dir, manifest) = Registry::inspect(source)?;
     print_request(&manifest);
     let native = manifest.adapter.native.is_some();
     if native {
-        if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
-            bail!(
-                "Native adapter installation requires confirmation in an interactive terminal; --yes does not bypass it"
-            );
+        require_native_terminal()?;
+        if let Some(origin) = origin {
+            eprintln!("Native package: {origin}");
+        } else {
+            eprintln!("Native package: {}", source_dir.display());
         }
-        eprintln!("Native package: {}", source_dir.display());
         eprintln!(
             "This executable runs without a sandbox, with your account's permissions. Install it only if you trust its source."
         );

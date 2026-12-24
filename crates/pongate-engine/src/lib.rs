@@ -765,7 +765,7 @@ fn human_secs(seconds: f64) -> String {
     } else if seconds.fract() == 0.0 {
         format!("{seconds:.0}s")
     } else {
-        format!("{seconds:.1}s")
+        format!("{seconds}s")
     }
 }
 

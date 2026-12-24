@@ -42,7 +42,7 @@ fn install_allow_and_deny() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     // Nada liberado no manifesto: instala sem perguntar.
-    let (_, stderr) = ok(d, &["adapter", "install", "mysql"], &[]);
+    let (_, stderr) = ok(d, &["adapter", "install", "mysql", "--bundled"], &[]);
     assert!(stderr.contains("mysql 0.1.0 installed"), "{stderr}");
 
     let out = pongate(d, &["adapter", "allow", "mysql"], &[]);
@@ -124,7 +124,7 @@ fn script_reads_and_writes_real_mysql() {
     };
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    ok(d, &["adapter", "install", "mysql"], &[]);
+    ok(d, &["adapter", "install", "mysql", "--bundled"], &[]);
     ok(
         d,
         &[
